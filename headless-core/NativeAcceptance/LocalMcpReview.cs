@@ -170,6 +170,26 @@ sealed partial class Scenarios
             await p.Click(UI("worker-reject"));await p.Wait(Model+".mcpState.proposals.some(x=>x.task==="+J(reject["task"].S())+"&&x.rejected)");
             await p.Wait(Inside("!helperAssignments.size")+"&&!("+fromList+")");
             That(Frames(store).Count==5,"Rejected MCP changed project");
+            // A pending choice is not a committed receipt. Switching to
+            // another proposal cannot leave the previous approval active.
+            var partial=await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new[]{
+                new{id=one,field="Count",version=version+1,value=46},new{id=two,field="Count",version=version2+1,value=47}}});
+            await Review(partial["task"].S());
+            await p.Fill(UI("mcp-proposals"),reject["task"].S());
+            await p.Wait(UI("worker-review")+".hidden&&"+UI("worker-approve")+".disabled&&!"+Model+".workerReview");
+            That(Frames(store).Count==5,"Changing selection wrote a delta");
+            await Review(partial["task"].S());
+            string choice="document.querySelector('#worker-group-review input[data-worker-index]')";
+            await p.PointerClick(choice);
+            await p.Wait("!"+choice+".checked");
+            await p.PointerClick(UI("worker-approve"));
+            await p.Wait(Model+".workerReview?.confirmedRevision===6&&"+Inside(f1+".saved.value===42&&"+f2+".saved.value===47"));
+            await peer.Confirm(two,"Count",47);
+            var accepted=Frames(store).Last().Commit["Changes"]!.AsArray();
+            That(accepted.Count==1&&accepted.Single()!["Value"].I()==47,"Unselected field entered journal");
+            await p.Wait("document.querySelectorAll('#worker-group-review [data-review-document]').length===1&&document.querySelector('#worker-group-review [data-review-document]').dataset.reviewDocument==="+J(two));
+            await p.Capture(Path.Combine(tools.Evidence,"review-subset.png"));
+            Console.WriteLine("REVIEW partial single delta 43 -> 47, skipped 42 retained, only adopted target linked");
             await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new[]{new{id=one,field="Count",version=version+1,value=45}}});
             await p.Wait(Inside("!!"+badge));
             await p.Eval(Inside("window.oldLocation="+badge+";true"));
@@ -177,7 +197,7 @@ sealed partial class Scenarios
             await client.Tool("workspace_read",new{scopeId=scope,projectId=project,id=one,field="Count"},error:true);
             await p.Wait(Inside("!helperAssignments.size&&!"+badge));
             await p.Eval(Inside("oldLocation.click()"));
-            That((await p.Eval("!"+Model+".workerReview"))!.GetValue<bool>()&&Frames(store).Count==5,"Stale location retained review");
+            That((await p.Eval("!"+Model+".workerReview"))!.GetValue<bool>()&&Frames(store).Count==6,"Stale location retained review");
             if(host.Trace is { } trace)
             {
                 string activity=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)offset));
@@ -190,9 +210,10 @@ sealed partial class Scenarios
         await using(var client=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:environment)))
         {
             await client.Initialize();var engines=await client.Tool("confectory_instances",new{});That(engines["instances"]![0]!["scope"] is null,"MCP scope or pending approval survived restart");
-            await using var p=await Owner(host);await p.Eval(Inside(Page.OpenAction(one)));await p.Wait(Inside(Page.State(one,"Count")+".saved.value===42"));await host.GracefulQuit();
+            await using var p=await Owner(host);await p.Eval(Inside(Page.OpenAction(one)));await p.Wait(Inside(Page.State(one,"Count")+".saved.value===42"));
+            await p.Eval(Inside(Page.OpenAction(two)));await p.Wait(Inside(Page.State(two,"Count")+".saved.value===47"));await host.GracefulQuit();
         }
-        Same(source,original);That(Frames(store).Count==5,"MCP or normal Save revision count grew");
+        Same(source,original);That(Frames(store).Count==6,"MCP or normal Save revision count grew");
         pass("actual existing stdio MCP adapter, same-user owner grant/read-only/revoke/restart, confirmed typed scalar group Review, closed-peer rebuttal and target-only preflight, ordinary human Save, literal source projection and coupled Blueprint removal, no compiler/original writes");
     }
 }

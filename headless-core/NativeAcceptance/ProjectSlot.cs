@@ -15,12 +15,41 @@ sealed partial class Scenarios
         var sites=(await List())["methodAuthoring"]!;
         string pack=sites["projectPack"].S(),site=sites["declarationSite"].S();
         That(pack+"::"==ns&&sites["packs"]!.AsArray().Count==0,"Unexpected managed namespace");
+        string Inside(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
+        string Link(string id)=>"document.querySelector("+J("#worker-group-review [data-review-document='"+id+"']")+")";
+        await p.Viewport(1440,970);
         async Task Approve(JsonNode proposal,int revision)
         {
             await review(proposal["task"].S(),true);
             That(Frames(store).Count==revision-1,"Premature project write");
-            await p.Click("document.getElementById('worker-approve')");
-            await p.Wait(model+".info.revision==="+revision);
+            var name=revision switch{2=>owner,3=>ns+"Dashboard",4=>feature,5=>rules,7=>bound,9=>ns+"Device",_=>null};
+            const string summary="document.querySelector('#worker-group-review').textContent";
+            if(name!=null)That((await p.Eval("!"+Link(name)))!.GetValue<bool>(),"Unconfirmed declaration offered a document");
+            if(revision is >=4 and <=8){
+                string text=(await p.Eval(summary)).S();
+                That(!text.Contains("$module-")&&!text.Contains("contract:create:")&&!text.Contains("$declaration")&&!text.Contains("{\""),"Low-level command leaked into review "+text);
+                string term=revision switch{4=>"points + 7",5=>"기본 구현",6=>"연결 모듈",7=>"수신자",_=>"points ← 상태"};
+                That(text.Contains(term),"Missing change "+term+" in "+text);
+            }
+            await p.PointerClick("document.getElementById('worker-approve')");
+            await p.Wait(model+".info.revision==="+revision+"&&"+model+".workerReview?.confirmedRevision==="+revision);
+            if(revision is 4 or 5 or 8 or 10)await p.Capture(Path.Combine(tools.Evidence,"review-r"+revision+".png"));
+            if(name!=null){
+                await p.Wait("!!"+Link(name)+"&&"+Inside(Listed(name)));
+                if(revision==4){
+                    await p.Eval(Link(name)+".focus()");await p.Enter();
+                }else await p.PointerClick(Link(name));
+                await p.Wait("!"+model+".mcpOpen&&"+Inside("windows.has("+J(name)+")"));
+                That(Frames(store).Count==revision,"Navigation changed confirmed project");
+                Console.WriteLine("REVIEW ordinary document r"+revision+" "+name);
+                await ReviewPanel(p,true);
+            }
+            if(revision==10){
+                await p.Wait("!!"+Link(owner)+"&&!!"+Link(ns+"Device"));
+                await p.PointerClick(Link(owner));
+                await p.Wait("!"+model+".mcpOpen&&"+Inside("activePanel==="+J(owner)));
+                await p.Capture(Path.Combine(tools.Evidence,"review-return.png"));
+            }
             That(Frames(store).Last().Commit["WorkerOrigin"]!["Helper"].S()=="local-mcp","Lost proposal origin");
             Console.WriteLine("PROJECT reviewed r"+revision);
         }

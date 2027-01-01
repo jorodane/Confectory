@@ -39,6 +39,9 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 #codex-allow{background:#12635b;color:white;border-color:#87dbcc}
 #helper-roster{display:flex;gap:.4rem;flex-wrap:wrap;margin:.5rem 0}
 .helper-tile{display:flex;gap:.35rem;align-items:center;padding:.35rem .5rem}.helper-tile[aria-pressed=true]{border-color:var(--mint)}
+#worker-group-review{overflow-wrap:anywhere}
+#worker-group-review [data-review-document]{background:none;border:0;color:var(--accent);padding:.2rem;text-decoration:underline;text-underline-offset:.2em;overflow-wrap:anywhere}
+#worker-group-review .review-values{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.2rem .6rem;margin:.3rem 0;white-space:pre-wrap}
 .worker-dot{font-size:.85rem;color:#9cabb0}.worker-dot[data-tone=working]{color:#8bddff}.worker-dot[data-tone=review]{color:#ffd898}.worker-dot[data-tone=done]{color:#92ddc9}.worker-dot[data-tone=error]{color:#ff9c9c}
 .worker-hover-dots{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}.worker-hover-dots button{padding:.15rem .45rem}.worker-hover-dots .worker-dot[aria-pressed=true]{border-color:var(--mint)}.worker-hover-detail{margin-top:.4rem;padding:.4rem;border-top:1px solid var(--line);font-size:.9rem}.worker-hover-detail ul{margin:.3rem 0;padding-left:1.2rem}.worker-hover-detail button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}.worker-hover-detail small{display:block;color:#b7c8cd}
 #helper-profile-hover[role=tooltip]{width:min(260px,calc(100vw - 16px));box-sizing:border-box;pointer-events:none}
@@ -1997,6 +2000,7 @@ function clearConversationView(){
   clearReviewView();
 }
 function clearReviewView(){
+  $('worker-review').rendered=null;
   $('worker-review').hidden=true;
   for(const id of ['worker-review-title','worker-before','worker-after','worker-group-review','worker-review-status'])$(id).replaceChildren();
   $('worker-approve').disabled=$('worker-reject').disabled=true;
@@ -4016,6 +4020,10 @@ function setMcpLocations(editor,next){
   publishHelperAssignments(editor);
 }
 function acceptMcpStatus(editor,state){
+  if(!state.active||editor.mcpState?.scopeVersion!==state.scopeVersion){
+    editor.mcpChoice=null;
+    if(editor.workerReview?.mcp)discardMcpReview(editor);
+  }
   editor.mcpState=state;setMcpLocations(editor,state.locations);
 }
 async function followAssignment(source,target,review=false){
@@ -4041,7 +4049,7 @@ async function followAssignment(source,target,review=false){
   if(!active())return false;
   if(review){
     editor.mcpEpoch++;editor.mcpState=state;
-    showMcpPanel(editor);$('mcp-proposals').value=target.assignment;
+    editor.mcpChoice=target.assignment;showMcpPanel(editor);
     if($('mcp-proposals').value!==target.assignment)return false;
     renderMcpPanel(editor);await openWorkerReview(target.assignment,true);
     if(active()&&editor.mcpOpen&&editor.workerReview?.task===target.assignment)$('mcp-proposals').focus({preventScroll:true});
@@ -7320,7 +7328,11 @@ function renderMcpPanel(editor){
     }));
   }
   const rows=value?.proposals||[],list=$('mcp-proposals'),key=JSON.stringify([editor.id,rows]);
-  if(list.dataset.key!==key){const prior=list.value;list.dataset.key=key;list.replaceChildren(...rows.map(row=>new Option(row.subject+' / '+row.field+' · '+row.count+'개'+(row.rejected?' · 반려':''),row.task)));if(rows.some(row=>row.task===prior))list.value=prior;}
+  if(list.dataset.key!==key){
+    list.dataset.key=key;
+    list.replaceChildren(...rows.map(row=>new Option(reviewName(row.subject)+' / '+row.field+' · '+row.count+'개'+(row.rejected?' · 반려':''),row.task)));
+  }
+  if(editor.mcpChoice&&rows.some(row=>row.task===editor.mcpChoice))list.value=editor.mcpChoice;
   $('mcp-review-open').disabled=!!editor.mcpSending||!value?.active||!rows.some(row=>row.task===list.value&&!row.rejected);
   $('mcp-toggle').textContent='MCP Review'+(rows.filter(row=>!row.rejected).length?' · '+rows.filter(row=>!row.rejected).length:'');
 }
@@ -7375,7 +7387,16 @@ $('mcp-context').onchange=()=>{
   const e=editors.get(selected);if(!e?.mcpActions||e.mcpState?.active)return;
   e.mcpAdditional=[];e.mcpContext=e.contextChoices?.[$('mcp-context').value]||null;renderMcpPanel(e);
 };
-$('mcp-proposals').onchange=()=>{const editor=editors.get(selected);if(editor)renderMcpPanel(editor)};
+function discardMcpReview(editor){
+  editor.reviewVisit=null;editor.workerReview=null;editor.workerSelection=null;
+  if(editors.get(selected)===editor)clearReviewView();
+}
+$('mcp-proposals').onchange=()=>{
+  const editor=editors.get(selected);if(!editor?.mcpOpen)return;
+  const task=$('mcp-proposals').value;
+  if(task!==editor.mcpChoice&&(!editor.workerReview||editor.workerReview.mcp))discardMcpReview(editor);
+  editor.mcpChoice=task;renderMcpPanel(editor);
+};
 $('mcp-refresh').onclick=()=>refreshMcp(editors.get(selected),true);
 $('mcp-minutes').onchange=()=>{const editor=editors.get(selected);if(editor)editor.mcpMinutes=Number($('mcp-minutes').value)};
 $('mcp-grant').onclick=async()=>{
@@ -7454,13 +7475,93 @@ function appendCallLayout(parent,calls,definition=null){
   pre.textContent=lines.join('\n');parent.append(pre);
   for(const d of calls[0].localFunctions||[])if(d.calls)appendCallLayout(parent,d.calls,d);
 }
+// Review and Finder use the same project document and personal draft.
+// Resolve links only from a server review, including the exact accepted
+// subset on a receipt. A new name alone is never a navigation target.
+function reviewDocuments(review){
+  const ids=new Set();
+  for(const row of review.rows||review.deltas||[review]){
+    if(row.documentId)ids.add(row.documentId);
+    if(row.relatedId)ids.add(row.relatedId);
+  }
+  return ids;
+}
+async function visitReviewedDocument(editor,review,id){
+  const visit=editor.reviewVisit,epoch=statusEpoch,scope=editor.mcpState?.scopeVersion;
+  const current=()=>selected===editor.id&&statusEpoch===epoch&&reviewCurrent(editor,visit)&&
+    editor.ready&&editor.mcpOpen&&editor.workerReview===review&&!editor.mcpSending&&
+    editor.mcpState?.active&&editor.mcpState.expiresAt>Date.now()&&editor.mcpState.scopeVersion===scope&&editor.mcpChoice===review.task;
+  if(!current())return;
+  try{
+    const next=await request('/home/mcp/review',{id:editor.id,task:review.task,approve:false});
+    if(!current())return;
+    if(next.confirmedRevision===review.confirmedRevision&&reviewDocuments(next).has(id)&&
+       await editor.frame.contentWindow.visitCatalogItem(id,{valid:current})){
+      if(current()){
+        editor.mcpOpen=false;renderLocalPanels(editor);
+        editor.frame.contentWindow.focus();
+      }
+      return;
+    }
+  }catch{/* A grant or a document may be gone. Do not visit a namesake. */}
+  if(current())$('worker-review-status').textContent='현재 문서를 열 수 없습니다. 권한과 변경 내역을 다시 확인하세요.';
+}
+function appendReviewDocuments(editor,review){
+  const ids=reviewDocuments(review);if(!ids.size)return;
+  const names=[...ids].map(id=>id.split('::').at(-1));
+  const line=document.createElement('p');
+  for(const id of ids){
+    const name=id.split('::').at(-1);
+    const caption=names.indexOf(name)===names.lastIndexOf(name)?name:name+' ('+id.split('::')[0]+')';
+    const link=button(caption,()=>void visitReviewedDocument(editor,review,id));
+    link.dataset.reviewDocument=id;link.title=caption+' 문서 열기';link.type='button';
+    line.append(link,' ');
+  }
+  $('worker-group-review').append(line);
+}
+function reviewName(id){
+  const parts=id.split('::');
+  return parts.length===2?parts[1]+' ('+parts[0]+')':id;
+}
+function reviewCall(call){
+  const output=[reviewName(call.$ref)+' '+call.signature];
+  for(const arg of call.arguments){
+    const {name,...pins}=arg;
+    for(const [key,value] of Object.entries(pins)){
+      const label=({source:'상태',literal:'값',resource:'자료'})[key]||key;
+      output.push(name+' ← '+label+' '+reviewValue(value));
+    }
+  }
+  if(call.result!=null)output.push('반환 → '+call.result);
+  for(const item of call.outputs||[])output.push(item.name+' → '+item.state);
+  for(const [key,value] of Object.entries(call))
+    if(!['$ref','signature','arguments','outputs','result'].includes(key))output.push(key+' · '+reviewValue(value));
+  return output.join('\n');
+}
+function reviewPair(line,row){
+  const values=document.createElement('span');values.className='review-values';
+  const display=value=>value==null?'없음':value===''?'빈 문자열':
+    typeof value?.$ref==='string'&&Object.keys(value).length===1?'참조 · '+value.$ref.split('::').reverse().join(' · '):
+    typeof value?.$ref==='string'&&Array.isArray(value.arguments)?reviewCall(value):reviewValue(value);
+  for(const [label,value] of [['현재',row.before],['제안',row.after]]){
+    const caption=document.createElement('small'),text=document.createElement('span');
+    caption.textContent=label;text.textContent=display(value);values.append(caption,text);
+  }
+  line.append(values);
+}
 function renderWorkerReview(editor){
   if(editors.get(selected)!==editor)return;
   if(!editor.helperOpen&&!editor.mcpOpen){clearReviewView();return}
   const review=editor.workerReview;const host=editor.mcpOpen?$('mcp-review-host'):$('helper-panel');if($('worker-review').parentElement!==host)host.append($('worker-review'));
   $('worker-review').hidden=!review||!!review.mcp!==!!editor.mcpOpen;
   if($('worker-review').hidden){clearReviewView();return}
+  // Status polling must not replace a focused checkbox or link while
+  // the user is inspecting an unchanged proposal.
+  const panel=$('worker-review'),prior=panel.rendered;
+  if(review.mcp&&(review.native||review.group)&&prior?.review===review&&prior.message===editor.workerReviewMessage)return;
+  panel.rendered={review,message:editor.workerReviewMessage};
   $('worker-group-review').replaceChildren();
+  if(review.mcp)appendReviewDocuments(editor,review);
   if(review.native){
     $('worker-review-title').textContent='MCP 제안 · '+review.title;
     $('worker-before').textContent='기준 확정 r'+review.basisRevision;
@@ -7468,7 +7569,8 @@ function renderWorkerReview(editor){
     if(review.nativeKind==='project-view')$('worker-after').textContent='프로젝트 View 메뉴에 추가합니다. 개인 도구·대화·실행 권한과 시작 화면은 변경하지 않습니다.';
     if(review.nativeKind==='schema-add')$('worker-after').textContent='기존 객체에 같은 초기값을 한 번 적용합니다. 새 객체는 값을 별도로 지정합니다. 값 변경의 Undo는 필드 선언을 삭제하지 않습니다.';
     const selectable=review.selectableCalls;
-    if(selectable)$('worker-after').textContent='선택한 변경은 한 번에 확정하고 함께 되돌립니다.';
+    if(selectable)$('worker-after').textContent=review.confirmedRevision==null?'선택한 변경은 한 번에 확정하고 함께 되돌립니다.':
+      '확정 '+review.rows.filter(row=>row.applied).length+' / '+review.rows.length+'개 · 미선택 항목 유지';
     const explanation=document.createElement('p');
     explanation.textContent=review.declaration?'새 공개 함수 '+review.declaration.id+' '+review.declaration.signature+' · '+review.declaration.body+' · 선택한 호출만 함께 옮깁니다. 기존 ID와 다른 사용처는 유지됩니다. 개인 도구는 빌드 후 별도 등록합니다. Undo는 호출 연결만 복원하고 새 선언을 남깁니다.':review.nativeKind==='composition-batch'?'본문별로 선택합니다. 같은 공개 ID와 서명을 유지하며 호출과 지역 정의를 함께 변경합니다.':review.nativeKind==='language'?'명칭·문장별로 선택합니다. 같은 선언의 번역, 활용과 슬롯은 함께 바뀝니다. 선택하지 않은 선언은 유지됩니다.':selectable?'적용할 변경을 선택하세요. 같은 번호로 표시된 입력과 자료 속성은 함께 선택됩니다. 미선택 항목은 그대로 유지됩니다.':'의존 변경은 반드시 함께 승인 · 부분 선택 불가 · 원본 파일 보존';
     $('worker-group-review').append(explanation);
@@ -7523,10 +7625,8 @@ function renderWorkerReview(editor){
         line.append(row.label,text);$('worker-group-review').append(line);continue;
       }
       if(review.declaration){
-        const show=v=>[v.$ref+' '+v.signature,...v.arguments.map(a=>a.name+' ← '+(a.source??JSON.stringify(a.literal))),
-          '반환 → '+v.result,...(v.outputs||[]).map(a=>a.name+' → '+a.state)].join(' · ');
         const text=document.createElement('pre');text.style.whiteSpace='pre-wrap';
-        text.textContent=show(row.before)+'\n→ '+show(row.after);line.append(row.label,text);
+        text.textContent=reviewCall(row.before)+'\n→ '+reviewCall(row.after);line.append(row.label,text);
         $('worker-group-review').append(line);continue;
       }
       if(review.nativeKind==='composition-batch'){
@@ -7564,7 +7664,8 @@ function renderWorkerReview(editor){
         }
         appendCallLayout(line,after?.calls);
       }
-      line.append(row.subject+' / '+row.label+' · '+(row.before==null?'없음':reviewValue(row.before))+' → '+reviewValue(row.after));
+      line.append(row.subject+' / '+row.label);
+      reviewPair(line,row);
       $('worker-group-review').append(line);
     }
     $('worker-review-status').textContent=editor.workerReviewMessage||(review.confirmedRevision!=null?'확정 r'+review.confirmedRevision:review.current?'기준 r'+review.basisRevision:'대상 변경됨 · 새 제안 필요');
@@ -7626,7 +7727,7 @@ function renderWorkerReview(editor){
       const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.dataset.workerIndex=index;
       box.checked=delta.applied||(!review.confirmedRevision&&delta.current&&(editor.workerSelection?.includes(index)??true));box.disabled=review.confirmedRevision!=null||!delta.current;
       box.onchange=()=>{editor.workerSelection=[...$('worker-group-review').querySelectorAll('input:checked:not(:disabled)')].map(box=>Number(box.dataset.workerIndex));choose()};
-      label.append(box,document.createTextNode(delta.subject+' / '+(delta.fieldLabel||delta.field)+' · '+reviewValue(delta.before)+' → '+reviewValue(delta.after)+(delta.applied?' · 확정':delta.current?'':' · 현재 버전 아님')));
+      label.append(box,document.createTextNode(delta.subject+' / '+(delta.fieldLabel||delta.field)+' · '+reviewValue(delta.before)+' → '+reviewValue(delta.after)+(delta.applied?' · 확정':review.confirmedRevision!=null?' · 미선택':delta.current?'':' · 현재 버전 아님')));
       const row=document.createElement('p');row.append(label);$('worker-group-review').append(row);
     });
     $('worker-review-status').textContent=editor.workerReviewMessage||(review.confirmedRevision!=null?'확정 r'+review.confirmedRevision+(review.complete?' · 전체':' · 일부 채택, 작업 완료 아님'):'선택한 독립 속성만 한 번에 확정');
@@ -7695,10 +7796,13 @@ function reviewCurrent(editor,visit){
 }
 async function openWorkerReview(task,mcp=false){
   const editor=editors.get(selected);if(!editor)return;
+  const scope=editor.mcpState?.scopeVersion;
+  if(mcp)editor.mcpChoice=task;
   const visit=editor.reviewVisit=crypto.randomUUID();
   editor.workerReview=null;clearReviewView();
   try{const next=await request(mcp?'/home/mcp/review':'/home/supervision/review',{id:editor.id,task,approve:false});
     if(editor.reviewVisit!==visit||editors.get(editor.id)!==editor)return;
+    if(mcp&&(!editor.mcpState?.active||editor.mcpState.scopeVersion!==scope||editor.mcpChoice!==task))return;
     editor.workerReview=next;editor.workerReviewMessage='';editor.workerSelection=null;editor.nodeSupport=null}
   catch(error){if(editor.reviewVisit!==visit)return;editor.workerReview=null;if(editors.get(selected)===editor)status(error.message)}
   if(selected===editor.id){
@@ -8285,7 +8389,23 @@ window.addEventListener('message',async event=>{
     editor.helperOpen=true;editor.participantsOpen=false;editor.resourceOpen=false;editor.mcpOpen=false;renderLocalPanels(editor);renderResources(editor);
     void openWorkerReview(event.data.task);
   }
-  if(event.data.kind==='worker-review-result'&&event.data.visit&&reviewCurrent(editor,event.data.visit)){editor.workerReviewMessage=event.data.message;if(selected===editor.id)renderWorkerReview(editor)}
+  if(event.data.kind==='worker-review-result'&&event.data.visit&&reviewCurrent(editor,event.data.visit)){
+    const {visit,message,confirmedRevision}=event.data,prior=editor.workerReview;
+    editor.workerReviewMessage=message;
+    if(prior.mcp&&Number.isSafeInteger(confirmedRevision)){
+      // The submit response is a notification. Only the original task's
+      // journal receipt may identify what was committed and link to it.
+      try{
+        const result=await request('/home/mcp/review',{id:editor.id,task:prior.task,approve:false});
+        if(!reviewCurrent(editor,visit)||editor.workerReview!==prior)return;
+        if(result.confirmedRevision===confirmedRevision){
+          editor.workerReview=result;editor.workerSelection=null;
+          if(result.group&&!result.atomic)editor.workerReviewMessage='';
+        }
+      }catch{/* A withdrawn scope must not repopulate the review. */}
+    }
+    if(selected===editor.id)renderWorkerReview(editor);
+  }
   if(event.data.kind==='public-projection-maintain'&&selected===editor.id)void maintainProjection(editor,event.data.selected);
   if(event.data.kind==='home-context-request'&&selected===editor.id){
     if(event.data.callTarget!==undefined&&event.data.callTarget!==editor.target)

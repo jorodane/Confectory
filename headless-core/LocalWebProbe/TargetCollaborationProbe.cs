@@ -3426,8 +3426,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             {
                 var basis=delta.Target;string subject=basis.Id.Split("::").Last();
                 if(CatalogContains(basis.Id))subject=Describe(roles[Tokens["writerA"]],basis.Id).DisplayName??subject;
-                return new{media=proposal.Media?.Links.Single(m=>m.Slot.Id==basis.Id&&m.Slot.Field==basis.Field),resultPin=proposal.Results?.Pins.Single(p=>p.Id==basis.Id&&p.Field==basis.Field),outputSource=proposal.OutputSources?.GetValueOrDefault(basis.Field),target=basis.Id,subject,field=basis.Field,fieldLabel=ReviewFieldLabel(basis.Field,basis.Type),type=basis.Type,version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=delta.After,
-                    current=receipt is null&&(proposal.Media!=null?current:CurrentDelta(delta,proposal.ExternalMcp)),applied=receipt?.Changes.Any(c=>c.Target==new RevisionTarget(basis.Id,basis.Field))==true};
+                bool applied=receipt?.Changes.Any(c=>c.Target==new RevisionTarget(basis.Id,basis.Field))==true;
+                bool valid=receipt is null&&(proposal.Media!=null?current:CurrentDelta(delta,proposal.ExternalMcp));
+                return new{documentId=ReviewDocument(basis.Id,proposal.ExternalMcp&&(valid||applied)),
+                    media=proposal.Media?.Links.Single(m=>m.Slot.Id==basis.Id&&m.Slot.Field==basis.Field),resultPin=proposal.Results?.Pins.Single(p=>p.Id==basis.Id&&p.Field==basis.Field),outputSource=proposal.OutputSources?.GetValueOrDefault(basis.Field),target=basis.Id,subject,field=basis.Field,fieldLabel=ReviewFieldLabel(basis.Field,basis.Type),type=basis.Type,version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=delta.After,
+                    current=valid,applied};
             }
             if(proposal.Group is not null)return new{proposal.Task,proposal.Worker,proposal.Helper,mcp=proposal.ExternalMcp,current,review,confirmedRevision=receipt?.Revision,
                 complete=receipt?.Changes.Length==proposal.Deltas.Length,proposal.Atomic,proposal.PublicFunction,resultBlocker=current||receipt!=null?null:ResultBlocker(proposal.Results),group=true,deltas=(approve?selection:proposal.Deltas).Select(DescribeDelta).ToArray()};
@@ -3446,6 +3449,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     edgesBefore=before["edges"]!.AsArray().Count,edgesAfter=after["edges"]!.AsArray().Count,retainsSources=true};
             }
             return new{proposal.Task,proposal.Worker,proposal.Helper,mcp=proposal.ExternalMcp,target=basis.Id,subject,field=basis.Field,
+                documentId=ReviewDocument(basis.Id,proposal.ExternalMcp&&(current||receipt!=null)),
                 fieldLabel=basis.NodePlan is { } nodePlan?nodePlan.GetProperty("definition").GetProperty("intent").GetString()+" · "+ReviewFieldLabel(basis.Field,basis.Type):ReviewFieldLabel(basis.Field,basis.Type),type=basis.Type,
                 version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=proposal.Delta.After,current,confirmedRevision=receipt?.Revision,review,
                 nodeSupport=options.Select(row=>new{target=row.Target.ObjectId,field=row.Target.FieldId,version=row.Before.Version,

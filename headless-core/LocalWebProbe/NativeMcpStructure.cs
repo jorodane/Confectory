@@ -342,6 +342,7 @@ internal sealed partial class TargetCollaborationProbe
             !targets.All(t=>CanReceive(role,Key(t)))||!basis.All(t=>CanReceive(role,Key(t))))return null;
         if(creation?.Lifetime?.Valid(changes,creation)==false)return null;
         var before=changes.Select(change=>kind is "script-batch" or "script-pin"?CurrentPin(role,change.Target)!.Value:kind=="language"?presentation.Value(change.Target,journal).Value.Clone():kind is "view-layout" or "view-target"?catalog.ViewSettings.Value(change.Target,journal).Value.Clone():
+            kind=="method-assign"?contracts!.VirtualValue(change.Target,journal).Value.Clone():
             journal.Contains(change.Target)?journal.Get(change.Target).Value.Clone():
             JsonSerializer.SerializeToElement<object?>(change.Target.FieldId==SemanticDeclarationCreation.Presence&&kind=="remove-group"?true:
                 SemanticDeclarationCreation.IsRelation(change.Target)&&kind=="relation"?false:null)).ToArray();
@@ -592,6 +593,25 @@ internal sealed partial class TargetCollaborationProbe
         lock(gate)return CaptureNativeMcp("remove-group",new(root,SemanticDeclarationCreation.Presence),JsonSerializer.SerializeToElement(false),revision);
     }
 
+    internal static string? MethodReviewLabel(string? kind)=>kind switch{
+        "method-bind"=>"수신자 지정 호출",
+        "method-forward"=>"수신자 호출 및 모듈 서명 고정",
+        "method-slot"=>"추상 기능과 공통 구현",
+        "method-provider"=>"구현 추가",
+        "method-module"=>"모듈과 기본 구현",
+        "method-target"=>"타깃 구현",
+        "method-assign"=>"모듈 및 객체 구현 연결",
+        _=>null};
+
+    // A review link is a projection of an admitted document, never a
+    // caller-supplied route or an entitlement to read/change that document.
+    string? ReviewDocument(string id,bool eligible)
+    {
+        if(!eligible||!McpAvailable||journal.IsUncertain)return null;
+        var role=McpRole();
+        return ActiveEntry(role,id)&&functions?.PrivateSlots?.IsPrivate(id)!=true?id:null;
+    }
+
     object DescribeNativeMcp(WorkerScalarProposal proposal,RevisionCommit? receipt,bool current,string? review)
     {
         var plan=proposal.Native!;var role=roles[Tokens["writerA"]];
@@ -603,6 +623,12 @@ internal sealed partial class TargetCollaborationProbe
         var units=plan.Kind=="language"?LanguageUnits(plan.Changes):proposal.Media?.Calls!=null?proposal.Media.Units():null;
         bool graphs=FunctionCreation.GraphRows(plan.Adoption);
         bool batch=plan.Kind=="composition-batch";
+        bool method=plan.Kind.StartsWith("method-",StringComparison.Ordinal);
+        // Preserve pack identity even where two declarations share a caption.
+        string QualifiedName(string id)=>id.Contains("::",StringComparison.Ordinal)?
+            Name(id)+" ("+id.Split("::")[0]+")":Name(id);
+        string MethodValue(JsonElement v,bool inherited)=>v.ValueKind!=JsonValueKind.String?"없음":
+            v.GetString() is {Length:>0} id?QualifiedName(id):inherited?"기본 구현 사용":"없음";
         var rows=plan.Changes.Select((change,index)=>
         {
             string label=change.Target.FieldId==SemanticDeclarationCreation.Presence?"선언 전체":
@@ -610,6 +636,17 @@ internal sealed partial class TargetCollaborationProbe
                 change.Target.FieldId==SemanticDeclarationCreation.Group?"분류 종류":
                 ReviewFieldLabel(change.Target.FieldId,"");
             object? prior=plan.Before[index],after=change.Value;
+            bool applied=receipt?.Changes.Any(c=>c.Target==change.Target)==true;
+            string? related=null;
+            string document=change.Target.ObjectId;
+            if(plan.Kind=="project-view")document=plan.Changes[1].Target.ObjectId;
+            if(plan.Kind=="view-group")document=plan.Subject;
+            if(plan.Kind=="object"&&index==(newSchema?3:2))
+                related=creation!.SchemaFor(creation.MarkerName(plan.Changes[0].Target)!);
+            if(change.Target.FieldId==SemanticDeclarationCreation.Parent&&change.Value.ValueKind==JsonValueKind.String)
+                related=change.Value.GetString();
+            if(SemanticDeclarationCreation.IsRelation(change.Target))
+                related=change.Target.FieldId[(change.Target.FieldId.IndexOf(':')+1)..];
             if(plan.Kind=="view-target"){
                 var parents=Containers(ViewMenu(role),plan.Subject);
                 label="객체 연결 · "+plan.Subject+(parents.Length==0?"":" · 함께 변경되는 상위 창 "+string.Join(", ",parents));
@@ -623,17 +660,44 @@ internal sealed partial class TargetCollaborationProbe
             }else if(plan.Kind=="project-view"&&index==0){
                 var v=change.Value;
                 string destination=v.GetProperty("target").GetString()!;
+                related=destination;
                 var template=v.GetProperty("template").GetString() is {} id?catalog.ViewSettings.Menu(id):null;
-                label="공동 View · "+plan.Subject;
+                label="공동 View · "+QualifiedName(plan.Subject);
                 prior="새 선언";
-                after=v.GetProperty("name").GetString()+" → "+Name(destination)+" ["+destination+"] · "+
+                after=v.GetProperty("name").GetString()+" → "+QualifiedName(destination)+" · "+
                     (template==null?v.GetProperty("menu").GetString():template.Id+" @"+template.Version+" · "+template.Renderer+" 상속");
                 var editor=v.TryGetProperty("tool",out var meta)?ProjectToolView.Parse(meta.GetString()!):
                     catalog.ViewSettings.PackTemplate(template?.Id)?.Contract;
                 if(editor!=null)after+=" · "+editor.Summary()+" · 실행 권한 별도";
-            }else if(plan.Kind.StartsWith("method-",StringComparison.Ordinal)){
-                label=change.Target.ObjectId+" · "+change.Target.FieldId;
-                if(plan.Kind=="method-assign"&&index==0)prior=contracts!.VirtualValue(change.Target,journal).Value;
+            }else if(method){
+                var field=change.Target.FieldId;
+                label=field switch{
+                    FunctionCreation.Contract=>"공개 함수",
+                    "body:common"=>"공통 구현",
+                    "body:windows"=>"Windows 구현",
+                    "body:linux"=>"Linux 구현",
+                    ContractAuthoring.Attachment=>"연결 모듈",
+                    ContractAuthoring.Parent=>"상위 모듈",
+                    _ when field.StartsWith(ContractAuthoring.ProviderPrefix,StringComparison.Ordinal)=>
+                        "기본 구현 · "+QualifiedName(field[ContractAuthoring.ProviderPrefix.Length..]),
+                    _ when field.StartsWith(ContractAuthoring.OverridePrefix,StringComparison.Ordinal)=>
+                        "객체별 구현 · "+QualifiedName(field[ContractAuthoring.OverridePrefix.Length..]),
+                    _=>"진입점 가져오기"};
+                if(plan.Kind=="method-bind"&&index==0){
+                    var boundCall=change.Value.GetProperty("moduleCall");
+                    label="수신자와 호출";
+                    related=boundCall.GetProperty("owner").GetString()!;
+                    after=QualifiedName(related)+" → "+QualifiedName(boundCall.GetProperty("function").GetString()!)+
+                        " · 공급 "+QualifiedName(boundCall.GetProperty("origin").GetString()!)+
+                        (boundCall.TryGetProperty("consumer",out var consumer)?" · 경유 "+QualifiedName(consumer.GetString()!)+
+                         " · "+QualifiedName(boundCall.GetProperty("module").GetString()!)+" "+boundCall.GetProperty("contract").GetString():"");
+                }
+                if(plan.Kind=="method-assign"||plan.Kind=="method-module"&&index>=2){
+                    bool inherited=field.StartsWith(ContractAuthoring.OverridePrefix,StringComparison.Ordinal);
+                    prior=MethodValue(plan.Before[index],inherited);
+                    after=MethodValue(change.Value,inherited);
+                    related=change.Value.GetString();
+                }
             }
             if(plan.Kind=="schema-add"){
                 var added=SchemaAddTarget.Read(plan.Changes[0].Value);
@@ -665,7 +729,11 @@ internal sealed partial class TargetCollaborationProbe
             if(plan.Kind=="widget-button")label=index==0?"화면 · 버튼 · 키 · 배치 · 함수 연결":change.Target.FieldId;
             if(plan.Kind=="widget-screen")label=index==0?"화면과 버튼 선언":change.Target.ObjectId+" · "+change.Target.FieldId;
             if(plan.Kind=="widget-state")label=index switch{0=>"소유 문서와 독립 상태 ID",1=>"표시 이름",2=>"값 형식",_=>"초기값"};
-            if(plan.Kind=="widget-call")label=change.Target.ObjectId+(GameInput(change.Target)?" · 입력 액션":GameDisplay(change.Target)?" · 상태 표시":" · 동작 연결");
+            if(plan.Kind=="widget-call"){
+                label=GameInput(change.Target)?"입력 액션":GameDisplay(change.Target)?"상태 표시":"동작 연결";
+                if(change.Value.ValueKind==JsonValueKind.Object&&change.Value.TryGetProperty("$ref",out var called)&&
+                    called.ValueKind==JsonValueKind.String)related=called.GetString();
+            }
             if(plan.Kind=="reference-function")label=index switch{0=>"제공 객체 · 참조 스키마 · 작업과 초기값",1=>"공개 참조 함수",_=>"공통 구현 · 실행 별도 승인"};
             if(plan.Kind=="widget-function")label=plan.Changes.Length==5?index switch{1=>"공개 함수",2=>"순서와 값 연결",3=>"결과 셀",4=>"진입점 가져오기",_=>"선언"}:index switch{1=>"공개 함수",2=>"공통 구현",3=>"진입점 가져오기",_=>"선언"};
             if(plan.Binding is {} link){
@@ -759,28 +827,25 @@ internal sealed partial class TargetCollaborationProbe
                 label=journal.Get(new(change.Target.ObjectId,"Text")).Value.GetString()+" ["+change.Target.ObjectId+"] · 호출 변경";
             }
             return new{subject=plan.Kind=="schema-add"?Name(change.Target.ObjectId)+" ["+change.Target.ObjectId+"]":Name(change.Target.ObjectId),label,composition=plan.Kind=="language"&&presentation.LanguageMetadata(change.Target)&&!presentation.CaptionTarget(change.Target)&&!presentation.BoundSurface(change.Target),before=prior,after,unit=graphs?(index-4)/2:plan.Adoption!=null?index-4:batch?index/2:units?[index],
-                applied=receipt?.Changes.Any(c=>c.Target==change.Target)==true,
-                visible=plan.Panel?.ExistingSignature!=null?index==0:(plan.Kind is not ("project-view" or "view-group")||index==0)&&(plan.Adoption==null||index>=4&&(!graphs||index%2==0))&&(!batch||index%2==0)&&!(plan.Kind=="widget-button"&&index!=0)&&!(plan.Kind=="widget-function"&&index==0)&&!(plan.Binding!=null&&(index==0||index>4))&&!(plan.Panel?.Widget==true&&index>4*plan.Panel.Buttons.Length)&&!(plan.Panel!=null&&index<4*plan.Panel.Buttons.Length&&index%4==0)&&!(plan.Site!=null&&index==0)&&!((plan.Kind is "declaration" or "declaration-group" or "object" or "schema-add")&&
+                applied,documentId=ReviewDocument(document,current||applied),
+                relatedId=related is {Length:>0}?ReviewDocument(related,current||applied):null,
+                visible=plan.Kind=="method-module"?index>=2:
+                    (plan.Kind is "method-provider" or "method-slot" or "method-forward")?index!=0:
+                    plan.Panel?.ExistingSignature!=null?index==0:(plan.Kind is not ("project-view" or "view-group")||index==0)&&(plan.Adoption==null||index>=4&&(!graphs||index%2==0))&&(!batch||index%2==0)&&!(plan.Kind=="widget-button"&&index!=0)&&!(plan.Kind=="widget-function"&&index==0)&&!(plan.Binding!=null&&(index==0||index>4))&&!(plan.Panel?.Widget==true&&index>4*plan.Panel.Buttons.Length)&&!(plan.Panel!=null&&index<4*plan.Panel.Buttons.Length&&index%4==0)&&!(plan.Site!=null&&index==0)&&!((plan.Kind is "declaration" or "declaration-group" or "object" or "schema-add")&&
                     (index==0||change.Target.FieldId is "$declaration" or "$schema-state"||semantic?.Marker(change.Target) is not null))};
         }).Where(row=>row.visible).ToArray();
         string title=plan.Kind switch{
             "view-group"=>"공동 합성 창 생성 · "+plan.Subject,
             "view-layout"=>"공동 합성 창 배치 · "+plan.Subject,
             "view-target"=>"공동 창 대상 변경 · "+plan.Subject,
-            "project-view"=>"프로젝트 객체 편집창 생성 · "+plan.Subject,
+            "project-view"=>"프로젝트 객체 편집창 생성 · "+QualifiedName(plan.Subject),
             "script-region"=>"문서 지역 함수 · "+plan.Subject,
             "script-field"=>"실행선에 연산 추가 · "+plan.Subject,
             "script-batch" or "script-pin"=>"시각 함수 연결 변경 · "+plan.Subject,
             "language"=>"언어 정의 선택 · 원문과 구성 함께 저장",
             "composition-batch"=>"공개 서명 유지 · 본문 선택 · "+plan.Subject,
-            "method-bind"=>"수신자 지정 호출 · "+plan.Subject,
-            "method-forward"=>"수신자 호출 및 모듈 서명 고정 · "+plan.Subject,
-            "method-slot"=>"추상 기능과 공통 구현 · "+plan.Subject,
-            "method-provider"=>"구현 추가 · "+plan.Subject,
-            "method-module"=>"모듈과 기본 구현 · "+plan.Subject,
-            "method-target"=>"타깃 구현 · "+plan.Subject,
-            "method-assign"=>"모듈 및 객체 구현 연결 · "+plan.Subject,
-            "reference-function"=>"객체 참조 함수 선언 · "+plan.Subject,"motion"=>"동작 재생 설정 · "+plan.Subject,"expression-edit"=>"공개 함수 본문 변경 · "+plan.Subject,"composition-edit"=>"합성 함수 호출·입력 변경","widget-presence"=>"버튼·상태 변경 · "+plan.Subject,"widget-button"=>"기존 함수로 버튼 추가 · "+plan.Subject,"widget-screen"=>"게임 화면 추가 · "+plan.Subject,"widget-state"=>"독립 게임 상태 추가 · "+plan.Subject,"widget-call"=>"화면 동작 및 상태 표시 · "+plan.Subject,"widget-function"=>"공개 함수 추가 · "+plan.Subject,"widget-binding"=>"화면에 상태와 버튼 연결 · "+plan.Subject,"game-panel"=>(plan.Panel!.Buttons.Length==1?"새 게임 화면 및 버튼 한 개 · ":"새 게임 화면 및 버튼 두 개 · ")+plan.Subject,"game-function"=>"새 공개 함수 및 호출 · "+plan.Subject,"declaration"=>"새 "+(semantic!.Marker(plan.Changes[0].Target)?.Kind=="category"?"분류":"개념")+" · "+plan.Subject,
+            var kind when MethodReviewLabel(kind) is {} label=>label+" · "+QualifiedName(plan.Subject),
+            "reference-function"=>"객체 참조 함수 선언 · "+plan.Subject,"motion"=>"동작 재생 설정 · "+plan.Subject,"expression-edit"=>"공개 함수 본문 변경 · "+plan.Subject,"composition-edit"=>"합성 함수 호출·입력 변경","widget-presence"=>"버튼·상태 변경 · "+plan.Subject,"widget-button"=>"기존 함수로 버튼 추가 · "+plan.Subject,"widget-screen"=>"게임 화면 추가 · "+plan.Subject,"widget-state"=>"독립 게임 상태 추가 · "+plan.Subject,"widget-call"=>"화면 동작 및 상태 표시 · "+QualifiedName(plan.Subject),"widget-function"=>"공개 함수 추가 · "+plan.Subject,"widget-binding"=>"화면에 상태와 버튼 연결 · "+plan.Subject,"game-panel"=>(plan.Panel!.Buttons.Length==1?"새 게임 화면 및 버튼 한 개 · ":"새 게임 화면 및 버튼 두 개 · ")+plan.Subject,"game-function"=>"새 공개 함수 및 호출 · "+plan.Subject,"declaration"=>"새 "+(semantic!.Marker(plan.Changes[0].Target)?.Kind=="category"?"분류":"개념")+" · "+plan.Subject,
             "declaration-group"=>"새 분류 및 개념 · "+plan.Subject,
             "schema-add"=>"스키마 필드 추가 · "+plan.Subject+" · 기존 객체 "+(plan.Changes.Length-2)+"개",
             "object"=>(newSchema?"새 스키마와 첫 객체 · ":"새 객체 · ")+plan.Subject+" / "+Name(creation!.SchemaFor(creation.MarkerName(plan.Changes[0].Target)!)),
