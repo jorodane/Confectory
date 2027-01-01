@@ -19,6 +19,12 @@ button:disabled{opacity:.5}
 .project-action-bubble .action-badge{position:absolute;top:-5px;right:-5px;min-width:20px;height:20px;padding:0 3px;display:grid;place-items:center;border:1px solid #171717;border-radius:12px;background:#ffdbA3;color:#171717;font-size:12px;font-weight:900;line-height:1}
 #issue-count[data-severity=critical]{background:#ff8b95}#issue-count[data-severity=high]{background:#f5b96f}#issue-count[data-severity=normal]{background:#ffdbA3}#issue-count[data-severity=low]{background:#a4c2d8}
 #issue-inbox:not([open]),#conflict-log:not([open]){display:none}
+#conflict-log[open],#issue-inbox[open]{flex:none;max-height:42dvh;overflow:auto;overflow-wrap:anywhere;padding:.5rem}
+#conflict-cases details{border-top:1px solid var(--edge);padding:.45rem 0}
+#conflict-cases summary{cursor:pointer}
+#conflict-cases p{margin:.35rem 0}
+#conflict-cases [data-change-target]{text-align:left;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+#conflict-cases output{display:block;white-space:pre-wrap;margin:.25rem .5rem}
 #shared-chat{position:fixed;z-index:2147482000;right:.8rem;bottom:.8rem;width:min(28rem,calc(100vw - 1.6rem));background:var(--surface);border:1px solid var(--edge);padding:.5rem;border-radius:.4rem;box-shadow:0 4px 15px #0006;max-height:60vh;overflow:auto}
 #shared-chat:not([open]){width:auto}#shared-chat summary{cursor:pointer}#chat-unread{color:#ffd898}
 /* Home owns the selected tab. Keep the composer, files and recipients in
@@ -1251,7 +1257,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
   <button id="issue-refresh">현재 사건 확인</button><div id="issue-rebuttals"></div><small id="issue-status" role="status"></small>
 </details>
 <details id="conflict-log" hidden><summary>전투 로그 · 실제 협의</summary>
-  <p>사람 간 충돌/격돌은 당사자의 명시적 작업 양보로 협의합니다. HP/턴은 Worker 전용 판정 공급자가 없는 상태입니다.</p>
+  <p>작업을 양보해도 저장되지 않습니다. 합의한 사람이 다시 제안할 때 겹치는 변경을 확인합니다.</p>
   <button id="conflict-refresh">현재 협의 확인</button>
   <label>기록 <select id="conflict-filter"><option value="active">진행 중</option><option value="all">전체</option><option value="history">지난 기록</option></select></label>
   <div id="conflict-cases"></div><small id="conflict-status" role="status"></small>
@@ -1396,6 +1402,13 @@ function clearTeam(){
 $('team-box').onclose=clearTeam;
 $('team-open').onclick=()=>{$('team-box').showModal();refreshTeam()};
 $('team-dismiss').onclick=()=>$('team-box').close();
+// Keep the invitation label readable and distinguish duplicate names
+// with the same suffix as the project team list. Actions retain the full ID.
+function participantCaption(id,people){
+  const label=value=>value.replace(/-[0-9A-F]{12}$/,'');
+  const same=people.some(other=>other!==id&&label(other)===label(id));
+  return label(id)+(same?' · '+id.slice(-6):'');
+}
 async function refreshTeam(change){
   const box=$('team-box'),root=$('team-list'),stamp=++teamRead,begin=session;
   if(!box.open||!connected)return;
@@ -1409,13 +1422,12 @@ async function refreshTeam(change){
     teamVersion=reply.teamStamp;
     const {groups,people}=reply.view;
     root.replaceChildren();
-    const label=id=>id.replace(/-[0-9A-F]{12}$/,'');
+    const participants=people.map(p=>p.id);
     const name=id=>groups.find(g=>g.id===id)?.name;
     add('small',groups.length?groups.map(g=>g.name+(g.lead?' (관리·위임)':g.manage?' (관리)':'')).join(' · '):'표시할 그룹이 없습니다.');
     for(const m of people){
       const section=add('section','',root);
-      const same=people.some(p=>p.id!==m.id&&label(p.id)===label(m.id));
-      add('strong',[label(m.id)+(same?' · '+m.id.slice(-6):''),m.title].filter(Boolean).join(' · '),section);
+      add('strong',[participantCaption(m.id,participants),m.title].filter(Boolean).join(' · '),section);
       add('p',[...m.groups.map(name),...m.lead.map(id=>'그룹장 '+name(id)),...m.manage.map(id=>'멤버 관리 '+name(id))].join(' · '),section);
       for(const g of groups.filter(g=>g.manage)){
         const toggle=(text,edge,enabled)=>{
@@ -6203,6 +6215,7 @@ function renderAffected(field){
     }));
   }
   render(field);for(const other of relatedFields(field))render(other);
+  if($('conflict-log').open)for(const output of $('conflict-cases').querySelectorAll('output'))output.refresh();
   if(field.compoundForm)field.row.fields.get('$local-new')?.localCreation?.refreshOrigin(field);
   if(field.callKey||field.localEditor){
     for(const group of documentFunctions(field.row))if(group!==field)render(group);
@@ -10390,7 +10403,24 @@ function trackDraft(field){
   updateClosedDrafts();
 }
 let issueWorker=[],issueFailures=[],issueLiveFailures=[],issueArchiveJobs=[],issueDisposition=new Map(),issueObservation={awaiting:[],rebuttals:[]},issueEpoch=0,incidentEpochSeen=null;
-function issueLabel(id,field){return (catalogEntries.get(id)?.displayName||shortName(id))+' / '+field}
+function issueLabel(id,field){
+  const name=catalogEntries.get(id)?.displayName||shortName(id);
+  const f=documents.get(id)?.fields.get(field);
+  const path=f?.typedForm&&nativeTablePath(f);
+  let label=path?path.join(' › '):deskFind.fieldName(field,f?.section);
+  if(/^\$(path|data):/.test(field)&&!path)label=field.slice(field.indexOf(':')+1).split('/').join(' › ');
+  if(/^\$(use|contain):/.test(field))label=(field.startsWith('$use:')?'사용':'포함')+' → '+shortName(field.slice(field.indexOf(':')+1));
+  if(field==='$description')label='설명';
+  if(field==='$declaration'||field==='$semantic-presence')label='선언';
+  if(field==='$schema-state')label='스키마';
+  if(creationTarget(field)||semanticCreationTarget(field)||functionCreationTarget(field)||/^(contract|view|kind):create:/.test(field))
+    label='선언 · '+field.split(':').at(-1);
+  return name+' / '+label;
+}
+function visitChange(id,field){
+  if(!connected||!homeActive||!catalogEntries.has(id))return;
+  deskFind.visitChange(id,field);
+}
 function resetIssues(){issueEpoch++;incidentEpochSeen=null;issueWorker=[];issueFailures=[];issueLiveFailures=[];issueArchiveJobs=[];issueDisposition.clear();issueObservation={awaiting:[],rebuttals:[]};$('project-actions').hidden=true;$('issue-inbox').hidden=true;$('issue-inbox').open=false;$('issue-status').textContent='';renderIssues()}
 function renderIssues(){
   const current=[...incomingProposals.values()].filter(f=>f.incoming?.needsDecision);
@@ -10407,8 +10437,11 @@ function renderIssues(){
   for(const f of (['all','high'].includes(filter)?current:[])){
     const incoming=f.incoming,proof=issueObservation.awaiting.find(p=>p.proposal===incoming.id);
     const row=document.createElement('div');row.dataset.issueProposal=incoming.id;
-    row.textContent='충돌 응답 · '+issueLabel(incoming.targetId,incoming.targetField)+(incoming.targetId!==f.row.id||incoming.targetField!==f.name?' · 내 초안 '+issueLabel(f.row.id,f.name):'')+' · '+(proof?'조회 시 남은 '+Math.ceil(proof.remainingMs/1000)+'초':'응답 기한 있음')+' · ';
-    row.append(button('대상 열기',()=>showRow(f.row)),button('승인',()=>vote(f,true)),button('반박',()=>vote(f,false)));active.append(row);
+    row.textContent='충돌 응답 · '+issueLabel(incoming.targetId,incoming.targetField)+(incoming.targetId!==incoming.overlap.id||incoming.targetField!==incoming.overlap.field?' · 내 초안 '+issueLabel(incoming.overlap.id,incoming.overlap.field):'')+' · '+(proof?'조회 시 남은 '+Math.ceil(proof.remainingMs/1000)+'초':'응답 기한 있음')+' · ';
+    row.append(button('대상 열기',()=>{
+      const local=incoming.overlap;
+      visitChange(local.id,local.field);
+    }),button('승인',()=>vote(f,true)),button('반박',()=>vote(f,false)));active.append(row);
   }
   $('issue-worker').replaceChildren(...(['all','normal'].includes(filter)?issueWorker:[]).map(t=>{
     const row=document.createElement('div');row.dataset.issueTask=t.task;row.textContent='보통 · 승인 요청 · Worker 검토 대기 · '+t.helper+' · '+t.goal+' · 기한 미정 ';
@@ -10436,8 +10469,16 @@ function renderIssues(){
     return row
   }));
   $('issue-rebuttals').replaceChildren(...(['all','high'].includes(filter)?issueObservation.rebuttals:[]).filter(r=>catalogEntries.has(r.id)).map(r=>{
-    const row=document.createElement('div');row.dataset.issueReceipt=r.proposal;row.textContent='반박됨 · '+issueLabel(r.id,r.field)+' · '+r.author+' / '+r.responder+' · 기준 '+r.version+' · '+new Date(r.observedAt).toLocaleTimeString()+' · 확정 없음 ';
-    row.append(button('대상 열기',()=>openObject(r.id)));return row
+    const row=document.createElement('div');row.dataset.issueReceipt=r.proposal;row.textContent='반박됨 · '+issueLabel(r.id,r.field)+' · '+[r.author,r.responder].map((id,_,ids)=>participantCaption(id,ids)).join(' / ')+' · 기준 '+r.version+' · '+new Date(r.observedAt).toLocaleTimeString()+' · 확정 없음 ';
+    row.append(button($('conflict-log').hidden?'대상 열기':'반박 내용 보기',async()=>{
+      const active=session;
+      if(!$('conflict-log').hidden)await refreshNegotiations();
+      if(!connected||session!==active||!homeActive||!$('issue-inbox').open)return;
+      const found=negotiationObservation.cases.find(c=>c.id===r.proposal);
+      if(!found){visitChange(r.id,r.field);return}
+      $('issue-inbox').open=false;$('conflict-filter').value='all';$('conflict-log').open=true;
+      renderNegotiations(found.id);
+    }));return row
   }));
 }
 function mergeIncidentJobs(){
@@ -10474,8 +10515,47 @@ $('issue-refresh').onclick=refreshIssues;
 // the input signature, a draft list, or panel lifecycle to the host.
 let negotiationObservation={participant:'',cases:[]},negotiationEpoch=0;
 const negotiationYield=new Map(),negotiationOffers=new Map();
+// Owner browser only. A veto receipt cannot itself authorize a review.
+// Associate the actual proposal with its live task, never infer it by name.
+const conflictReviews=new Map();
+function rememberConflictReview(id,review){
+  if(!id||!review?.mcp||!review.task)return;
+  const assignment=helperAssignments.get(review.target??review.deltas?.[0]?.target)?.find(t=>t.mcp&&t.assignment===review.task);
+  if(!assignment)return;
+  if(conflictReviews.size>=64)conflictReviews.delete(conflictReviews.keys().next().value);
+  conflictReviews.set(id,{task:review.task,scope:assignment.scopeVersion,
+    selected:review.group&&!review.atomic?review.deltas.map(d=>({id:d.target,field:d.field})):null});
+}
+function conflictAssignment(c){
+  const link=conflictReviews.get(c.id);
+  return link&&helperAssignments.get(c.target)?.find(t=>t.mcp&&t.assignment===link.task&&t.scopeVersion===link.scope&&
+    t.field===c.field&&t.version===c.version);
+}
+function describeLocalChange(target){
+  const f=documents.get(target.id)?.fields.get(target.field);
+  if(!f||f.removed||f.reconnectBlocked||f.row.deleted||f.row.reconnectBlocked)return '';
+  const changed=target.version!==f.saved.version?'기준 변경 · ':'';
+  const display=v=>typeof v==='boolean'?v?'참':'거짓':v===''?'빈 문자열':String(v).slice(0,160)+(String(v).length>160?'…':'');
+  if(['int','string','bool','double','float','long'].includes(f.type)){
+    return changed+'현재 확정 '+display(f.saved.value)+(f.dirty?' · 내 초안 '+display(f.input.value):'');
+  }
+  if(f.typedForm){
+    const value=v=>{
+      if(!v.local)return '상속 / 미설정';
+      try{
+        const parsed=JSON.parse(v.text);
+        if(Array.isArray(parsed))return '목록 '+parsed.length+'개';
+        if(parsed?.$ref)return shortName(parsed.$ref);
+        if(parsed!==null&&typeof parsed==='object')return '복합 값';
+        return display(parsed);
+      }catch{return '입력 확인 필요'}
+    };
+    return changed+'현재 확정 '+value(f.saved.value)+(f.dirty?' · 내 초안 '+value(typedDraft(f)):'');
+  }
+  return changed+(f.dirty?'내 초안 있음':'');
+}
 function resetNegotiations(){
-  negotiationEpoch++;negotiationObservation={participant:'',cases:[]};negotiationYield.clear();negotiationOffers.clear();
+  conflictReviews.clear();negotiationEpoch++;negotiationObservation={participant:'',cases:[]};negotiationYield.clear();negotiationOffers.clear();
   $('conflict-log').hidden=true;$('conflict-log').open=false;$('conflict-toggle').hidden=true;$('conflict-attention').hidden=true;$('conflict-cases').replaceChildren();$('conflict-status').textContent='';
 }
 function negotiationField(c){return documents.get(c.target)?.fields.get(c.field)}
@@ -10498,25 +10578,48 @@ function negotiationProof(scope){
 function negotiationActive(c){return ['open','agreed','proposed'].includes(c.state)}
 const negotiationLabels={open:'당사자 협의 중',agreed:'명시적 양보 합의 · 미확정',proposed:'합의 후 새 제안 · 미확정',
   committed:'확정 저장',archived:'과거 반박 기록 · 새 협의 필요',withdrawn:'협의 취소 · 초안 보존',stale:'대상/참여 세션 변경 · 협의 중단',cancelled:'새 제안 취소 · 초안 보존'};
-function renderNegotiations(){
+function renderNegotiations(reveal=null){
   if($('conflict-log').hidden)return;
-  const filter=$('conflict-filter').value,root=$('conflict-cases');root.replaceChildren();
+  const filter=$('conflict-filter').value,root=$('conflict-cases');
+  const expanded=new Set([...root.querySelectorAll('details[open]')].map(row=>row.dataset.negotiationId));
+  const focused=document.activeElement?.closest('#conflict-cases details')?.dataset.negotiationId;
+  root.replaceChildren();
   for(const c of negotiationObservation.cases){
-    if(filter==='active'&&!negotiationActive(c)||filter==='history'&&negotiationActive(c))continue;
-    const row=document.createElement('article');row.dataset.negotiationId=c.id;row.dataset.negotiationState=c.state;
-    row.textContent=(c.participants.length>=3?'격돌':'충돌')+' · '+(c.group?'묶음 '+c.targets.length+'개 · ':'')+issueLabel(c.target,c.field)+' · '+(negotiationLabels[c.state]||c.state)+' · 기준 '+c.version;
-    const people=document.createElement('p');people.textContent='참여 '+c.participants.join(' / ')+(c.waiting?' · 응답 대기 '+c.waiting:'');row.append(people);
-    const choice=document.createElement('small');choice.textContent=Object.entries(c.choices).map(([actor,target])=>actor+' → '+target).join(' · ');
-    if(c.winner)choice.textContent+=(choice.textContent?' · ':'')+'합의 대상 '+c.winner;
+    const assignment=conflictAssignment(c),active=!!assignment||negotiationActive(c);
+    if(filter==='active'&&!active||filter==='history'&&active)continue;
+    const row=document.createElement('details');row.dataset.negotiationId=c.id;row.dataset.negotiationState=c.state;
+    const summary=document.createElement('summary');
+    summary.textContent=(c.participants.length>=3?'격돌':'충돌')+' · '+(c.group?'묶음 '+c.targets.length+'개 · ':'')+issueLabel(c.target,c.field)+' · '+
+      (assignment?'반박 · MCP 검토 대기':negotiationLabels[c.state]||c.state);
+    row.append(summary);row.open=c.id===reveal||expanded.has(c.id);
+    const caption=id=>participantCaption(id,c.participants)+(id===negotiationObservation.participant?' (나)':'');
+    const people=document.createElement('p');people.textContent='참여 '+c.participants.map(caption).join(' / ')+(c.waiting?' · 응답 대기 '+c.waiting:'');row.append(people);
+    const choice=document.createElement('small');choice.textContent=Object.entries(c.choices).map(([actor,target])=>caption(actor)+' → '+caption(target)).join(' · ');
+    if(c.winner)choice.textContent+=(choice.textContent?' · ':'')+'합의 대상 '+caption(c.winner);
     if(c.confirmedRevision!=null)choice.textContent+=' · 확정 r'+c.confirmedRevision;row.append(choice);
-    if(c.group)for(const t of c.targets)row.append(button(issueLabel(t.id,t.field)+' · 기준 '+t.version,()=>openObject(t.id)));
-    else row.append(button('대상 열기',()=>openObject(c.target)));
+    const targets=[...c.targets,...c.basis.filter(t=>documents.get(t.id)?.fields.get(t.field)?.dirty)];
+    for(const target of targets){
+      const {id,field,version}=target;
+      const review=assignment&&target===c.targets[0];
+      const title=review?'확정 검토':!c.targets.includes(target)?'연결된 내 초안':'변경 확인';
+      const open=button(title+' · '+issueLabel(id,field)+' · 기준 '+version,async()=>{
+        if(!connected||!homeActive||!row.isConnected)return;
+        if(!review){visitChange(id,field);return}
+        const current=conflictAssignment(c);
+        if(current&&await parent.followAssignment(window,current,true,conflictReviews.get(c.id).selected))$('conflict-log').open=false;
+        else if(row.isConnected)$('conflict-status').textContent='제안 또는 권한이 변경되었습니다.';
+      });
+      open.dataset.changeTarget=field;
+      const description=document.createElement('output');
+      description.refresh=()=>{description.textContent=describeLocalChange(target)};
+      description.refresh();row.append(open,description);
+    }
     if(c.state==='open'&&c.invited){
       const local=negotiationOffers.get(c.id),join=button('협의 참가',()=>negotiationAction(c,'join'));join.dataset.action='join';
       join.disabled=!local?.dirty;const pass=button('상관없음',()=>negotiationAction(c,'pass'));pass.dataset.action='pass';row.append(join,pass);
     }else if(c.state==='open'&&!c.waiting){
       for(const actor of c.participants){
-        const choose=button(actor===negotiationObservation.participant?'내 작업 수락':actor+'에게 작업 양보',()=>negotiationAction(c,'choose',actor));
+        const choose=button(actor===negotiationObservation.participant?'내 작업 수락':caption(actor)+'에게 작업 양보',()=>negotiationAction(c,'choose',actor));
         choose.dataset.candidate=actor;choose.setAttribute('aria-pressed',String(c.choices[negotiationObservation.participant]===actor));row.append(choose);
       }
     }
@@ -10538,6 +10641,10 @@ function renderNegotiations(){
       });save.dataset.action='handoff';row.append(save);
     }
     root.append(row);
+    if(c.id===reveal||c.id===focused){
+      summary.focus({preventScroll:true});
+      if(reveal)summary.scrollIntoView({block:'nearest'});
+    }
   }
 }
 async function refreshNegotiations(){
@@ -10576,7 +10683,7 @@ function handleNegotiation(event){
 }
 $('conflict-toggle').onclick=()=>{$('conflict-log').open=!$('conflict-log').open};
 $('conflict-log').ontoggle=()=>{$('conflict-toggle').setAttribute('aria-expanded',String($('conflict-log').open));if($('conflict-log').open)void refreshNegotiations()};
-$('conflict-refresh').onclick=refreshNegotiations;$('conflict-filter').onchange=renderNegotiations;
+$('conflict-refresh').onclick=refreshNegotiations;$('conflict-filter').onchange=()=>renderNegotiations();
 function updateClosedDrafts(){
   renderIssues();
   const host=$('closed-drafts');
@@ -17710,6 +17817,8 @@ if(homeProjectId&&window.parent!==window){
       }
       for(const open of document.querySelectorAll('.browse-row [data-finder-open]'))
         browserAssignment(open.closest('.browse-row'),catalogEntries.get(open.dataset.finderOpen));
+      for(const [key,link] of conflictReviews)if(!event.data.assignments?.some(t=>t.mcp&&t.assignment===link.task&&t.scopeVersion===link.scope))conflictReviews.delete(key);
+      if($('conflict-log').open)renderNegotiations();
       deskFind.tasksChanged();scheduleBrowser();
     }
     if(event.data.kind==='home-worker-location'){
@@ -17729,7 +17838,7 @@ if(homeProjectId&&window.parent!==window){
         if(field&&field.type===review.type&&!dependentDirty&&!field.dirty&&!field.pending&&!field.incoming&&available(field)&&
             field.saved.version===review.version&&JSON.stringify(field.saved.value)===JSON.stringify(review.before)){
           field.workerDraftOrigin=true;field.input.value=String(review.after);field.input.oninput();field.workerReview=review.review;
-          await propose(field);message='검토된 Worker 대상 제안 · 협업 응답 대기 또는 확정';
+          rememberConflictReview(await propose(field),review);message='검토된 Worker 대상 제안 · 협업 응답 대기 또는 확정';
         }else if(field?.dirty||dependentDirty)message='내 미저장 초안 보존 · 먼저 저장 또는 취소하세요';
       }
       workerGroupMessage(review,message);
@@ -18005,6 +18114,7 @@ async function proposeWorkerGroup(review){
     const response=await call('/api/propose',request);
     if(workerGroup!==group)return;
     group.id=response.proposal;
+    rememberConflictReview(group.id,review);
     if(group.cancelled.has(group.id)){endWorkerGroup(group,'묶음 제안 반박 · 검토 유지');return}
     if(response.ready||group.ready.has(group.id))void submitWorkerGroup(group);
     else workerGroupMessage(review,'묶음 협업 응답 대기');
@@ -18297,10 +18407,11 @@ async function propose(field,negotiation=null,afterSave=null,replacePicture=unde
     if(field.pending!==local)return;
     local.id=response.proposal;
     if(local.cancelledIds.has(local.id)){
-      field.pending=null;field.state.textContent='제안 취소 · 초안 보존';renderAffected(field);return;
+      field.pending=null;field.state.textContent='제안 취소 · 초안 보존';renderAffected(field);return local.id;
     }
     if(response.ready||local.readyIds.has(local.id))submit(field,local);
     else if(!local.sent)field.state.textContent='참여자 응답 대기';
+    return local.id;
   }catch(error){
     if(field.pending===local){
       field.pending=null;
@@ -21921,7 +22032,7 @@ function handleProposal(event){
       (creationTarget(event.field)?row?.fields.get('object:new'):null)||conflict;
   }
   if(control.incoming){autoVote(event,false);return}
-  control.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
+  control.incoming={overlap:{id:conflict.row.id,field:conflict.name},id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
   const advanced=control.section.closest('details[data-blueprint-advanced]');if(advanced)advanced.open=true;
   incomingProposals.set(event.proposal,control);
   control.state.textContent=event.participant+' · 겹치는 초안';renderAffected(control);updateClosedDrafts();if($('issue-inbox').open)void refreshIssues();
@@ -35643,6 +35754,13 @@ const deskFind=(()=>{
       $('office-host').querySelector('.office-scene>canvas')?.focus({preventScroll:true});
       return;
     }
+    if(old?.changeLog){
+      if(old.changeSession!==session||!connected||!homeActive||$(old.changeLog).hidden)return;
+      if(embeddedWorkspace)restorePosition(old);
+      const log=$(old.changeLog);
+      log.open=true;log.querySelector('summary').focus();log.scrollIntoView({block:'nearest'});
+      return;
+    }
     restorePosition(old);
     const room=old?.jointRoom;
     if(room&&room.view===officeState.view&&room.session===session&&connected&&homeActive){
@@ -36024,17 +36142,17 @@ const deskFind=(()=>{
       let row=item.row;
       if(!row){
         const current=()=>valid()&&permitted(item.id)&&assigned();
-        row=await visitCatalogItem(item.id,{valid:current,accept:r=>!item.field||!!documentUnit(r,item.field)});
+        row=await visitCatalogItem(item.id,{valid:current,accept:r=>!item.field||!!documentUnit(r,item.field)||item.change&&!r.source});
         if(!current())return false;
       }
       if(!row||!live(row))return false;
       focusPanel(row,true);
-      if(!item.field){highlight(row.header);return true}
+      if(!item.field||item.change&&!documentUnit(row,item.field)){highlight(row.header);return true}
       const field=(row.source||row).fields.get(item.field);
       if(!field||item.ref&&item.ref!==field||item.version!==undefined&&item.version!==field.saved.version)return false;
       if(item.hit&&textOf(parts(row,field)?.input)!==item.value)return false;
       const found=locateField(row,field,term,item.hit,item.confirmed);
-      if(item.task&&found===true)parts(row,field)?.input?.focus({preventScroll:true});
+      if((item.task||item.change)&&found===true)parts(row,field)?.input?.focus({preventScroll:true});
       return found;
     };
     run().catch(()=>false).then(ok=>{
@@ -36053,6 +36171,17 @@ const deskFind=(()=>{
     if(!$('office-host').hidden)showPanels();
     stop();origin=remember();
     show([{id,field,task,title:caption(catalogEntries.get(id))+' · '+fieldName(field)}],0,'');
+  }
+  function visitChange(id,field){
+    if(!permitted(id))return;
+    if(!$('office-host').hidden)showPanels();
+    // Participant pages share the document model but have no Home desk
+    // or tab strip. Return to the originating local log in either host.
+    stop();origin=embeddedWorkspace?remember():{};
+    origin.changeLog=$('issue-inbox').open?'issue-inbox':'conflict-log';
+    origin.changeSession=session;
+    $('issue-inbox').open=$('conflict-log').open=false;
+    show([{id,field,change:true,title:issueLabel(id,field)}],0,'');
   }
   function fromFinder(id,query,matches,selected){
     if(!permitted(id))return;
@@ -36354,7 +36483,7 @@ const deskFind=(()=>{
     sentenceOrigin.clear();
     if(dialog?.querySelector('[data-find-layout]')||origin?.visitingLayout)stop();
   }
-  return {open,stop,invalidateLayout,invalidateJoints,leaveOffice:()=>{if(origin?.office)stop()},visitAssignment,fromFinder,fieldName,snippet,first,occurrences,remember,restorePosition,tasksChanged:()=>refreshWorkers?.(),officeChanged:()=>{if(dialog)refreshWorkers?.(true)}};
+  return {open,stop,invalidateLayout,invalidateJoints,leaveOffice:()=>{if(origin?.office)stop()},visitAssignment,visitChange,fromFinder,fieldName,snippet,first,occurrences,remember,restorePosition,tasksChanged:()=>refreshWorkers?.(),officeChanged:()=>{if(dialog)refreshWorkers?.(true)}};
 })();
 // The static glossary has no project access. This adapter belongs to this
 // editor session only. Never resolve a stale reference by its display name.

@@ -43,6 +43,7 @@ sealed partial class Scenarios
         }
         async Task Choose(Page p,string id,string actor,bool owner=false)
         {
+            await InspectConflict(p,owner?Inside(Card(id)):Card(id),owner);
             string click=Card(id)+"?.querySelector("+J("[data-candidate='"+actor+"']")+")";
             await p.Click(owner?Inside(click):click);
         }
@@ -53,8 +54,8 @@ sealed partial class Scenarios
             port=host.Port;await using var owner=await Owner(host);
             var admitted=await Invite(host,"A");await using var a=admitted.Page;aToken=admitted.Token;
             var bAdmission=await Invite(host,"B");await using var b=bAdmission.Page;
-            foreach(var p in new[]{a,b}){await p.Open(one);await p.Open(two);await p.Eval(E("conflict-log")+".open=true");}
-            await owner.Eval(Inside(E("conflict-log")+".open=true"));
+            foreach(var p in new[]{a,b}){await p.Open(one);await p.Open(two);await p.PointerClick(E("conflict-toggle"));}
+            await FlowPointer(owner,Inside(E("conflict-toggle")),"owner group log");
             await owner.Fill(Inside(E("catalog-search")),"Anchor");
             foreach(var id in new[]{one,two})await owner.Click(Inside("document.querySelector("+J("[data-select-id='"+id+"']")+")"));
             await owner.Click(Inside(E("table-open")));await owner.Wait(Inside("tableState.open&&!tableState.loading&&tableState.ids.length===2"));
@@ -75,7 +76,7 @@ sealed partial class Scenarios
             first=(await a.Eval(Closed(two,"Count")+".incoming.id")).S();
             await a.Click("[...document.querySelectorAll('#closed-drafts button')].find(x=>x.textContent==='반박')");
             await owner.Wait(Inside("tableGroup===null&&"+Case(first)+"?.group===true&&"+Case(first)+".targets.length===2"));
-            await b.Wait(Case(first)+"?.invited===true");await b.Click(Card(first)+".querySelector('[data-action=join]')");
+            await b.Wait(Case(first)+"?.invited===true");await InspectConflict(b,Card(first));await b.Click(Card(first)+".querySelector('[data-action=join]')");
             await owner.Wait(Inside(Case(first)+".participants.length===3&&"+Case(first)+".waiting===0"));
             That(Frames(store).Count==0,"Group veto committed data");
             await Choose(owner,first,bAdmission.Id,true);await owner.Wait(Inside("negotiationYield.has("+J(first)+")"));
@@ -110,6 +111,10 @@ sealed partial class Scenarios
             second=(await a.Eval(Closed(two,"$path:Payload/Flag")+".incoming.id")).S();
             await a.Click("[...document.querySelectorAll('#closed-drafts button')].find(el=>el.textContent==='반박')");
             await owner.Wait(Inside("tableGroup===null&&"+Case(second)+"?.basis.length>0&&"+Case(second)+".waiting===0"));
+            await InspectConflict(a,Card(second));
+            await a.Wait(Card(second)+".textContent.includes('Payload › Flag')&&!"+Card(second)+".textContent.includes('$path:')");
+            await a.Capture(Path.Combine(tools.Evidence,"conflict-structure.png"));
+            Console.WriteLine("CONFLICT local nested Payload / Flag located in group basis");
             await Choose(a,second,"owner");await a.Wait("negotiationYield.has("+J(second)+")");
             await Choose(owner,second,"owner",true);await owner.Wait(Inside(Case(second)+".state==='agreed'"));
             await owner.Click(Inside(Card(second)+".querySelector('[data-action=handoff]')"));
@@ -151,7 +156,13 @@ sealed partial class Scenarios
             await owner.Fill(Inside(E("issue-filter")),"all");await owner.Wait(Inside(failRow+"!==null"));
             await owner.Click(Inside("[..."+failRow+".querySelectorAll('button')].find(b=>b.textContent==='무시')"));
             await owner.Wait(Inside("issueDisposition.get("+J(failedId)+")==='ignored'"));
-            await using var guest=await browser.NewPage(host.Url+"project/shared/");await guest.Login(aToken);
+            // A restarted Home retires previous room credentials. Check
+            // denial explicitly, then check archive privacy as a real guest.
+            await using var previous=await browser.NewPage(host.Url+"project/shared/");
+            await previous.Fill(E("token"),aToken);await previous.Click(E("connect"));
+            await previous.Wait(E("status")+".textContent.includes('room_closed')&&"+E("workspace")+".hidden");
+            await using var guest=(await Invite(host,"A")).Page;
+            Console.WriteLine("CONFLICT restart retired the old invitation, new participant joined");
             That((await guest.Eval("(async()=>{const i=await call('/api/issues'),c=await call('/api/conflicts');return i.jobs.length===0&&i.rebuttals.length===0&&c.cases.length===0})()"))!.GetValue<bool>(),"Guest rejoin exposed owner archive");
             That(Frames(store).Count==2,"Archive replay/disposition wrote project");Same(source,original);
         }

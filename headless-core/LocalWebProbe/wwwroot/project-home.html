@@ -4026,7 +4026,7 @@ function acceptMcpStatus(editor,state){
   }
   editor.mcpState=state;setMcpLocations(editor,state.locations);
 }
-async function followAssignment(source,target,review=false){
+async function followAssignment(source,target,review=false,selectedTargets=null){
   const editor=editors.get(selected),epoch=statusEpoch;
   const current=()=>editor?.ready&&editor.frame.contentWindow===source&&statusEpoch===epoch&&editors.get(selected)===editor;
   const matches=t=>t.id===target.id&&t.field===target.field;
@@ -4051,7 +4051,7 @@ async function followAssignment(source,target,review=false){
     editor.mcpEpoch++;editor.mcpState=state;
     editor.mcpChoice=target.assignment;showMcpPanel(editor);
     if($('mcp-proposals').value!==target.assignment)return false;
-    renderMcpPanel(editor);await openWorkerReview(target.assignment,true);
+    renderMcpPanel(editor);await openWorkerReview(target.assignment,true,selectedTargets);
     if(active()&&editor.mcpOpen&&editor.workerReview?.task===target.assignment)$('mcp-proposals').focus({preventScroll:true});
   }
   return true;
@@ -7794,7 +7794,7 @@ function renderWorkerReview(editor){
 function reviewCurrent(editor,visit){
   return editors.get(editor.id)===editor&&editor.reviewVisit===visit&&!!editor.workerReview;
 }
-async function openWorkerReview(task,mcp=false){
+async function openWorkerReview(task,mcp=false,selectedTargets=null){
   const editor=editors.get(selected);if(!editor)return;
   const scope=editor.mcpState?.scopeVersion;
   if(mcp)editor.mcpChoice=task;
@@ -7803,7 +7803,10 @@ async function openWorkerReview(task,mcp=false){
   try{const next=await request(mcp?'/home/mcp/review':'/home/supervision/review',{id:editor.id,task,approve:false});
     if(editor.reviewVisit!==visit||editors.get(editor.id)!==editor)return;
     if(mcp&&(!editor.mcpState?.active||editor.mcpState.scopeVersion!==scope||editor.mcpChoice!==task))return;
-    editor.workerReview=next;editor.workerReviewMessage='';editor.workerSelection=null;editor.nodeSupport=null}
+    // Re-entering a vetoed subset must never select previously omitted rows.
+    editor.workerSelection=mcp&&next.group&&!next.atomic&&selectedTargets?
+      next.deltas.flatMap((d,i)=>selectedTargets.some(t=>t.id===d.target&&t.field===d.field)?[i]:[]):null;
+    editor.workerReview=next;editor.workerReviewMessage='';editor.nodeSupport=null}
   catch(error){if(editor.reviewVisit!==visit)return;editor.workerReview=null;if(editors.get(selected)===editor)status(error.message)}
   if(selected===editor.id){
     renderWorkerReview(editor);renderAugment(editor);

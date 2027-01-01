@@ -182,6 +182,26 @@ sealed partial class Scenarios
             string choice="document.querySelector('#worker-group-review input[data-worker-index]')";
             await p.PointerClick(choice);
             await p.Wait("!"+choice+".checked");
+            await peer.Open(two);await peer.Input(two,"Count","89");await peer.Close(two);
+            await p.PointerClick(UI("worker-approve"));
+            string overlap="documents.get("+J(two)+").fields.get('Count')";
+            await peer.Wait(overlap+".incoming?.needsDecision===true");
+            string veto=(await peer.Eval(overlap+".incoming.id")).S();
+            await peer.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='반박')");
+            await p.Wait(UI("worker-review-status")+".textContent.includes('반박')");
+            await p.PointerClick(UI("mcp-panel-close"));
+            await FlowPointer(p,At("#conflict-toggle"),"owner rebuttal log");
+            string card=At("[data-negotiation-id='"+veto+"']");
+            await InspectConflict(p,card,true);
+            await p.Wait(card+".textContent.includes('확정 검토')&&!"+card+".textContent.includes('89')");
+            await p.Capture(Path.Combine(tools.Evidence,"conflict-mcp.png"));
+            await FlowPointer(p,card+".querySelector('[data-change-target]')","rebutted subset to MCP Review");
+            await p.Wait(Model+".mcpOpen&&"+Model+".workerReview?.task==="+J(partial["task"].S())+
+                "&&!"+choice+".checked&&document.querySelectorAll('#worker-group-review input:checked').length===1");
+            That(Frames(store).Count==5,"Entering vetoed review committed project");
+            await p.Capture(Path.Combine(tools.Evidence,"conflict-review.png"));
+            await peer.Open(two);await peer.Click(Page.State(two,"Count")+".reset");
+            Console.WriteLine("CONFLICT exact MCP task reopened, prior omission retained, peer value private");
             await p.PointerClick(UI("worker-approve"));
             await p.Wait(Model+".workerReview?.confirmedRevision===6&&"+Inside(f1+".saved.value===42&&"+f2+".saved.value===47"));
             await peer.Confirm(two,"Count",47);

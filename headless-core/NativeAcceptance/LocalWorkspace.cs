@@ -63,7 +63,9 @@ sealed partial class Scenarios
             // An actual selected snapshot response is delayed after the
             // server read. Same-subject changes still vote and converge.
             await p.Eval("(()=>{const original=window.fetch;window.fetch=async(path,options)=>{const response=await original(path,options);if(path==='/api/read'&&JSON.parse(options.body).id==="+J(fresh)+"){window.heldRead=true;await new Promise(resolve=>window.releaseRead=resolve);window.fetch=original}return response}})()");
-            await p.Eval(Page.OpenAction(fresh));await p.Wait("window.heldRead===true");
+            // Opening now returns a promise. The response is deliberately
+            // held until the other participant has saved on this target.
+            await p.Eval("void "+Page.OpenAction(fresh));await p.Wait("window.heldRead===true");
             await q.Open(fresh);await q.Save(fresh,"Count","37",37);
             await p.Eval("window.releaseRead()");await p.Open(fresh);await p.Confirm(fresh,"Count",37);
             // Force the actual replay-floor rejection rather than pretend a
