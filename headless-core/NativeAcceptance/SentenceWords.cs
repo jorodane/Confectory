@@ -44,6 +44,7 @@ sealed partial class Scenarios
         }
         async Task Find(Page p,string name,bool select=false)
         {
+            if((await p.Eval(E("#catalog-group")+".value")).S()=="info")await p.Click(E("#finder-areas [data-area='']"));
             await p.Fill(E("#catalog-search"),name);
             await p.Click(E("[data-"+(select?"select":"browse")+"-id='"+ns+name+"']"));
         }
@@ -174,7 +175,7 @@ sealed partial class Scenarios
             await using(var host=await StartHome(config,traceLinux:false))
             await using(var p=await Open(host)){
                 try{
-                    await p.Click(E("#language-open"));await Check(p,"Greeting");
+                    await BrowseDefinition(p,E,ns+"Greeting");await Check(p,"Greeting");
                     await p.Fill(Row("Greeting","En"),"Hello ");
                     foreach(string word in new[]{"Guide","Twin","Guide"})await Insert(p,word,"singular");
                     await AddCount(p,"En");
@@ -272,7 +273,7 @@ sealed partial class Scenarios
             }}));
             await using(var host=await StartHome(config,traceLinux:false))
             await using(var p=await Open(host)){
-                await p.Click(E("#language-open"));await Check(p,"Greeting");
+                await BrowseDefinition(p,E,ns+"Greeting");await Check(p,"Greeting");
                 await p.Wait(preview+"?.textContent==='Hello GuideGuideGuideHello Guide'&&"+Numeric("En")+".value===''");
                 That(await SnapshotWords(p)==after&&Frames(store).Count==4&&host.Results==0,"Reopened fragment drifted");
                 await OpenClip(p);await Range(p,0,token.Length+6+noun.Length);
@@ -281,7 +282,7 @@ sealed partial class Scenarios
                 await host.ParticipantReply("owner other "+secret,true);
                 await p.Click(Q("#home-button"));await p.Click(Q("[data-open-project=other]"));await p.Wait("editors.get('other')?.ready");
                 string OtherControl(string css)=>"editors.get('other').frame.contentWindow."+Q(css);
-                await p.Click(OtherControl("#language-open"));await p.Click(OtherControl("[data-definition='Sample.Screens::Greeting']"));
+                await BrowseDefinition(p,OtherControl,ns+"Greeting");
                 await p.Click(OtherControl("[data-layout-properties='Sample.Screens::Greeting'] [data-fragment-open=En]"));
                 await p.Wait(OtherControl("[data-fragment]")+"?.value==='Hello'");
                 await p.KeyPress("v","KeyV",86,2);
@@ -300,7 +301,7 @@ sealed partial class Scenarios
                 await Find(p,"Hostconcept");await p.Wait(Locale());
                 await Link(p,"name","Guide");await Link(p,"description","Greeting");await Commit(p,1,1);
                 await p.Fill(Locale(),"en");await Shows(p,"Guide","Hello");
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");await Check(p,"Twin");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");await Check(p,"Twin");
                 await p.Wait(edit);await p.Fill(Row("Greeting","En"),"Hello ");
                 await Insert(p,"Guide","singular",true);
                 await p.Wait(preview+".textContent==='Hello '");
@@ -326,7 +327,7 @@ sealed partial class Scenarios
                 That((await p.Eval(In("readSnapshot('Sample.Screens::Greeting').then(s=>s.fields.En.value==='Hello'&&s.fields['$language-parts:En'].value==='')")))!.GetValue<bool>(),"Preview changed confirmed sentence");
                 await p.Fill(Locale(),"es");await Shows(p,"안내자","안녕하세요");
                 await p.Fill(Locale(),"en");await Shows(p,"Guide",combined);
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");await Check(p,"Twin");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");await Check(p,"Twin");
                 await p.Wait(sample+".value===''");
                 await p.Eval(In("""
                     (()=>{const original=call;call=async function(path,body){
@@ -416,7 +417,7 @@ sealed partial class Scenarios
                 await using(var guest=await browser.NewPage(host.Url+"project/screens/")){
                     await guest.Fill(Q("#token"),invitation["invitation"].S());await guest.Click(Q("#join"));await guest.Wait("connected&&!canWrite");
                     That((await guest.Eval("call('/api/reference-uses?kind=definition&source=Sample.Screens%3A%3AGuide').then(r=>!r.uses.some(u=>u.binding==='sentence'),e=>e.status===403)"))!.GetValue<bool>()&&
-                        (await guest.Eval("$('language-open').hidden"))!.GetValue<bool>(),"Viewer gained sentence context");
+                        (await guest.Eval("!languageBrowser"))!.GetValue<bool>(),"Viewer gained sentence context");
                     That(await Api(guest,"/project/screens/api/propose",new{id=ns+"Greeting",field="$language-parts:En",version=3})==403&&
                          (await guest.Eval("readSnapshot('Sample.Screens::Greeting').then(s=>!s.fields['$language-parts:En'],()=>false)"))!.GetValue<bool>(),"Viewer gained word metadata");
                 }
@@ -466,7 +467,7 @@ sealed partial class Scenarios
         {
             await using var host=await StartHome(config,traceLinux:false);
             await using var p=await Open(host);
-            await p.Click(E("#language-open"));await Check(p,"Greeting");
+            await BrowseDefinition(p,E,ns+"Greeting");await Check(p,"Greeting");
             var full=J("Hello 안내자"+plural);
             var shorter=J("Hello "+plural);
             await p.Wait(preview+".textContent==="+(step==1?shorter:full));
@@ -493,7 +494,7 @@ sealed partial class Scenarios
         await using(var p=await Open(host))
         {
             try{
-                await p.Click(E("#language-open"));await Check(p,"Notice");
+                await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
                 await p.Click(Tool("Notice","edit-words"));
                 await p.Wait(Dialog("literal"));await p.Eval(Dialog("literal")+".setSelectionRange(5,5)");
                 foreach(var name in new[]{"Guide","Twin","Guide"}){
@@ -559,7 +560,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(pair,traceLinux:false))
         await using(var p=await Open(host))
         {
-            await p.Click(E("#language-open"));await Check(p,"Guide");
+            await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");
             await p.Wait(Row("Guide","En")+"?.value==='Guide'");
             await p.Click(Context("Guide"));await p.Wait(Use("Notice","en","button"));
             await p.Click(Use("Notice","en","button"));await p.Wait(Row("Notice","Fr")+"?.value==='Bonjour'");
@@ -576,7 +577,7 @@ sealed partial class Scenarios
             await host.ParticipantReply("owner other "+secret,true);
             await p.Click(Q("#home-button"));await p.Click(Q("[data-open-project=other]"));await p.Wait("editors.get('other')?.ready");
             string Other(string css)=>"editors.get('other').frame.contentWindow."+Q(css);
-            await p.Click(Other("#language-open"));await p.Click(Other("[data-definition='Sample.Screens::Guide']"));
+            await BrowseDefinition(p,Other,ns+"Guide");
             await p.Click(Other("[data-noun-context='Sample.Screens::Guide']"));
             await p.Wait(Other("#noun-contexts [role=status]")+"?.textContent.includes('없습니다')");
             await p.Eval("staleUse.click();void 0");await p.Wait("!"+Other("#noun-contexts article")+"&&"+In("!nounContexts.editing()"));
@@ -615,7 +616,7 @@ sealed partial class Scenarios
         await using(var p=await Open(host))
         {
             try{
-                await p.Click(E("#language-open"));await Check(p,"Notice");
+                await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
                 await p.Wait(notice+"?.textContent==='HelloGuide안내자Guide'");
                 await p.Eval(Row("Notice","En")+".setSelectionRange(0,2)");
                 await p.Click(Tool("Notice","edit-style"));await p.Click(E("#translation-style [data-format=bold]"));
@@ -684,7 +685,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,traceLinux:false))
         await using(var p=await Open(host))
         {
-            await p.Click(E("#language-open"));await Check(p,"Notice");
+            await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
             await p.Wait(notice+"?.textContent==='GuideHelloGuide안내자'&&"+Sample("En",true)+".dataset.previewSlot==="+J(numberId));
             That(await NoticeSaved(p,true)==moved,"Reopened content drift");
             await Check(p,"Guide");await p.Click(Context("Guide"));
@@ -721,7 +722,7 @@ sealed partial class Scenarios
         await using(var p=await Open(host))
         {
             try{
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Twin");await Check(p,"Notice");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Twin");await Check(p,"Notice");
                 await p.Wait(notice+"?.textContent==='GuideHelloGuide안내자'");
                 await p.Fill(Row("Twin","En"),"Guide");await p.Fill(Row("Guide","Fr"),"Guide");
                 await p.Fill(Variant("masculineSingular"),"Guideman");await p.Fill(Variant("feminineSingular"),"Guidess");await p.Fill(Variant("femininePlural"),"Guidesses");
@@ -797,7 +798,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,traceLinux:false))
         await using(var p=await Open(host))
         {
-            await p.Click(E("#language-open"));await Check(p,"Notice");
+            await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
             await p.Wait(notice+"?.textContent==='GuidessesHelloGuidessesGuide'&&"+french+".textContent==='BonjourGuide'");
             That(await NoticeSaved(p,true)==formAfter,"Restart changed inflection data");
             await Check(p,"Guide");await p.Click(Context("Guide"));
@@ -839,7 +840,7 @@ sealed partial class Scenarios
         await using(var p=await Open(host))
         {
             try{
-                await p.Click(E("#language-open"));await Check(p,"Notice");
+                await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
                 await p.Wait(notice+"?.textContent==='GuidessesHelloGuidessesGuide'");
                 await p.Fill(Row("Notice","Es"),"Private");
                 await p.Fill(Sample("En",true),"１２,３４５.６７");await p.Fill(Sample("En",false),"Local");
@@ -916,7 +917,7 @@ sealed partial class Scenarios
         }
         await using(var host=await StartHome(config,traceLinux:false))
         await using(var p=await Open(host)){
-            await p.Click(E("#language-open"));await Check(p,"Notice");
+            await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
             await p.Wait(notice+"?.textContent==='GuidessesHGuideelloGuidessesGuide'&&"+french+".textContent==='BonjourGuide'");
             That(await NoticeSaved(p,true)==completed&&Frames(store).Count==27,"Restart changed inserted parts");
             Same(source,original);Console.WriteLine("COMPLETION fresh Home host r27, no sample leakage, unchanged source PASS");
@@ -933,7 +934,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,traceLinux:false))
         await using(var p=await Open(host)){
             try{
-                await p.Click(E("#language-open"));await Check(p,"Notice");
+                await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
                 await p.Wait(notice+"?.textContent==='GuidessesHGuideelloGuidessesGuide'");
                 await p.Fill(Row("Notice","Es"),"Private");
                 await Promote(p,"En",0,2);
@@ -1017,7 +1018,7 @@ sealed partial class Scenarios
         }
         await using(var host=await StartHome(config,traceLinux:false))
         await using(var p=await Open(host)){
-            await p.Click(E("#language-open"));await Check(p,"Notice");
+            await BrowseDefinition(p,E,ns+"Notice");await Check(p,"Notice");
             await p.Wait(notice+"?.textContent==='GuidessesHGuideeGuidessesGuide'&&"+french+".textContent==='BonjourGuide'&&"+Translation("De")+".textContent==='A  tail'");
             That(await NoticeSaved(p,true)==restored&&Frames(store).Count==34,"Reopen changed slot data");
             await OpenNotice(p);await Search(p,"1234.50",Slot(amountToken));await Search(p,"llo",Slot(textToken));await Apply(p,true);

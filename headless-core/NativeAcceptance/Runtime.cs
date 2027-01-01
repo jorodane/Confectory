@@ -280,6 +280,7 @@ sealed class Browser: IAsyncDisposable
 }
 sealed class Page(Browser browser,string session,string? context,string? persistentTarget=null): IAsyncDisposable
 {
+    public Browser Browser=>browser;
     // Inspect only seat geometry on the live, approved renderer. No product
     // test endpoint, actor reads, task calls or changes to the world.
     int? seatContext;
@@ -423,6 +424,7 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         var node=await browser.Send("DOM.querySelector",new{nodeId=root,selector},session);
         await browser.Send("DOM.setFileInputFiles",new{nodeId=node["nodeId"].I(),files=new[]{path}},session);
     }
+    public async Task BringToFront()=>_ = await browser.Send("Page.bringToFront",session:session);
     public async Task Viewport(int width,int height)=>_ = await browser.Send("Emulation.setDeviceMetricsOverride",new{width,height,deviceScaleFactor=1,mobile=false},session);
     async Task<(double X,double Y)> PointerPosition(string selector,bool hover=false)
     {

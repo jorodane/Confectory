@@ -51,6 +51,7 @@ sealed partial class Scenarios
         }
         async Task Find(Page p,string name,bool select=false)
         {
+            if((await p.Eval(E("#catalog-group")+".value")).S()=="info")await p.Click(E("#finder-areas [data-area='']"));
             await p.Fill(E("#catalog-search"),name);
             await p.Click(E("[data-"+(select?"select":"browse")+"-id='"+ns+name+"']"));
         }
@@ -210,7 +211,7 @@ sealed partial class Scenarios
                 await p.Wait(Row(noun[ns.Length..],"En")+".value===''");
                 await Back(p,noun,"en",true);
                 await Shows(p,"안내인","Base description");
-                await p.Click(E("#language-open"));await Check(p,"Twin");await p.Fill(Row("Twin","En"),"Private other");
+                await BrowseDefinition(p,E,ns+"Twin");await Check(p,"Twin");await p.Fill(Row("Twin","En"),"Private other");
                 await p.Click(E("#layout-close"));
                 await New(p,"description","Sentence","설명입니다","안내 문장");
                 await Place(p,"Lines");

@@ -4,6 +4,27 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    static async Task DefinitionArea(Page page,Func<string,string> find)
+    {
+        if((await page.Eval(find("#finder")+".hidden"))!.GetValue<bool>())await page.Click(find("#finder-toggle"));
+        await page.Click(find("#finder-areas [data-area=info]"));
+    }
+
+    async Task BrowseDefinition(Page page,Func<string,string> find,string id,bool pointer=false)
+    {
+        await DefinitionArea(page,find);
+        await page.Fill(find("#catalog-search"),id.Split("::").Last());
+        var entry=find("[data-browse-id='"+id+"']");
+        if(pointer){
+            await page.Wait(entry+"?.isConnected");
+            await page.Eval(entry+".scrollIntoView({block:'center'})");
+            await page.Capture(Path.Combine(tools.Evidence,"definition-finder.png"));
+            await FlowPointer(page,entry,"open translation from Finder");
+        }else await page.Click(entry);
+        await page.Wait(find("[data-definition='"+id+"']")+"?.checked===true&&"+find("[data-finder-definition-back]"));
+        if(pointer)await page.Capture(Path.Combine(tools.Evidence,"definition-editor.png"));
+    }
+
     public async Task LanguageTable()
     {
         const string ns="Sample.Screens::",model="editors.get('screens')";
@@ -43,6 +64,7 @@ sealed partial class Scenarios
         }
         async Task Find(Page p,string name,bool select=false)
         {
+            if((await p.Eval(E("#catalog-group")+".value")).S()=="info")await p.Click(E("#finder-areas [data-area='']"));
             await p.Fill(E("#catalog-search"),name);
             await p.Click(E("[data-"+(select?"select":"browse")+"-id='"+ns+name+"']"));
         }
@@ -95,7 +117,7 @@ sealed partial class Scenarios
         async Task Report(Page p)
         {
             Console.WriteLine(await p.Eval("JSON.stringify(["+Q("#language-status")+".textContent,"+Q("#language-rows")+".textContent,"+language+".value])"));
-            Console.WriteLine(await p.Eval(In("JSON.stringify({connected,language:$('language-open').hidden,status:$('layout-status').textContent,active:document.activeElement.dataset,selection:[...layoutState.selected],schema:catalogEntries.get('Sample.Screens::Guide')?.schema,rows:[...document.querySelectorAll('[data-sheet-object]')].map(n=>n.textContent),en:[...document.querySelectorAll('[data-table-language-locale=en]')].map(n=>n.textContent)})")));
+            Console.WriteLine(await p.Eval(In("JSON.stringify({connected,language:!languageBrowser,status:$('layout-status').textContent,active:document.activeElement.dataset,selection:[...layoutState.selected],schema:catalogEntries.get('Sample.Screens::Guide')?.schema,rows:[...document.querySelectorAll('[data-sheet-object]')].map(n=>n.textContent),en:[...document.querySelectorAll('[data-table-language-locale=en]')].map(n=>n.textContent)})")));
         }
         await using(var host=await StartHome(config))
         await using(var p=await Open(host))
@@ -251,7 +273,7 @@ sealed partial class Scenarios
                 var invitation=await host.ParticipantReply("invite screens Reader viewer",true);
                 await using(var guest=await browser.NewPage(host.Url+"project/screens/")){
                     await guest.Fill(Q("#token"),invitation["invitation"].S());await guest.Click(Q("#join"));await guest.Wait("connected&&!canWrite");
-                    await guest.Wait("$('language-open').hidden&&!sheetLanguageKind('Sample.Screens::Guide')&&!homeLanguageAccess('screens')");
+                    await guest.Wait("!languageBrowser&&!sheetLanguageKind('Sample.Screens::Guide')&&!homeLanguageAccess('screens')");
                     That(await Api(guest,"/project/screens/api/propose",new{id=ns+"Greeting",field="$language-parts:En",version=0})==403,"Viewer gained edit access");
                 }
                 Same(source,original);

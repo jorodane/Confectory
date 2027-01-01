@@ -131,7 +131,13 @@ async function drawRunSurface(state,packet,raw){
   if(!outputCurrent(state)||state.video!==!!raw)return;
   const canvas=$('run-surface'),label=$('run-surface-status');
   if(!packet.available){
-    if(packet.reason==='busy'&&performance.now()-state.lastSurface<750)return;
+    // The owner's gate is shared with input and audio. A missed read says
+    // nothing about the displayed frame. Hiding its canvas would blur it
+    // and discard queued edges. Only an actual loss invalidates the surface.
+    if(packet.reason==='busy'){
+      if(performance.now()-state.lastSurface>=750)label.textContent='busy';
+      return;
+    }
     state.surfaceProbe=performance.now()+500;clearSurface(state,packet.reason);return;
   }
   const max=packet.resize?.max??640,pixels=packet.resize?.maxPixels??262144;

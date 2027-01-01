@@ -54,6 +54,7 @@ sealed partial class Scenarios
         }
         async Task Find(Page p,string name,bool select=false)
         {
+            if((await p.Eval(E("#catalog-group")+".value")).S()=="info")await p.Click(E("#finder-areas [data-area='']"));
             await p.Fill(E("#catalog-search"),name);
             await p.Click(E("[data-"+(select?"select":"browse")+"-id='"+ns+name+"']"));
         }
@@ -250,8 +251,10 @@ sealed partial class Scenarios
                         await Api(guest,"/project/screens/api/propose",new{id,field=key,version=3})==403&&
                         (await guest.Eval("!catalogEntries.get("+J(id)+")?.conceptLabels"))!.GetValue<bool>(),"Viewer gained language authorship or label projection");
                 }
-                await p.Click(E("#language-open"));
-                await Check(p,"ContentLanguage");await Check(p,"Twin");
+                await DefinitionArea(p,E);
+                foreach(var folder in new[]{"Books","Cast"})
+                    await p.Click(E("[data-browse-id='"+ns+folder+"']"));
+                await BrowseDefinition(p,E,ns+"Twin");await Check(p,"ContentLanguage");await Check(p,"Twin");
                 await p.Click(E("[data-protected-definition='"+ns+"Twin']"));await p.Wait(E("#layout-status")+".textContent.includes('개념의 표시 이름')");
                 That((await p.Eval(In("call('/api/propose',{id:'Sample.Screens::Twin',field:'$semantic-presence',version:0}).then(()=>false,e=>e.code==='protected_definition'&&e.message.includes('개념의 표시 이름'))")))!.GetValue<bool>(),"Protected reference removal reached proposal");
                 await p.Fill(Row("ContentLanguage","DefaultContentLanguage"),"en");
@@ -286,6 +289,7 @@ sealed partial class Scenarios
         await using(var p=await Open(host,"en"))
         {
             try{
+                await p.Click(E("#finder-areas [data-area='']"));
                 await p.Fill(E("#catalog-search"),"Second draft");
                 await p.Wait(E("[data-browse-id='"+id+"'] [data-concept-display]")+"?.textContent.includes('Hello')");
                 await Find(p,"Hostconcept");await Shows(p,"Second draft","Hello");

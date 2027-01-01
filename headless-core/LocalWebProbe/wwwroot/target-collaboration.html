@@ -1216,7 +1216,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
   <div id="visual-tools" hidden><label>시각 종류 <select id="visual-kind"><option value="">전체</option></select></label>
     <small id="visual-notice" role="status"></small></div>
   <section id="peer-media" hidden></section>
-  <button id="language-open" hidden><span data-ui="정의">정의</span> · <span data-ui="문장">문장</span> / <span data-ui="단어">단어</span></button><button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="selection-copy" hidden>선택 복제</button> <button id="copy-undo" hidden title="마지막 복제 직후에만 가능">복제 묶음 되돌리기</button> <button id="table-open" disabled>선택 객체 표</button> <button id="sheet-new" title="선택한 데이터로 새 창 열기 · 선택이 없으면 빈 표">새 표 창</button> <button id="table-reopen" disabled>표 다시 열기</button> <button id="map-open" hidden>개념 맵</button> <button id="office-open" hidden>3D Workspace</button> <button id="layout-open" disabled>화면 배치</button></div><div id="copy-status" role="status"></div><div id="copy-options" hidden><div id="copy-list"></div><button id="copy-confirm">복제 저장</button> <button id="copy-cancel">취소</button></div><button id="office-folder-return" hidden>← 3D 작업실로 복귀</button><p id="browse-path" role="status" tabindex="-1"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
+  <button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="selection-copy" hidden>선택 복제</button> <button id="copy-undo" hidden title="마지막 복제 직후에만 가능">복제 묶음 되돌리기</button> <button id="table-open" disabled>선택 객체 표</button> <button id="sheet-new" title="선택한 데이터로 새 창 열기 · 선택이 없으면 빈 표">새 표 창</button> <button id="table-reopen" disabled>표 다시 열기</button> <button id="map-open" hidden>개념 맵</button> <button id="office-open" hidden>3D Workspace</button> <button id="layout-open" disabled>화면 배치</button></div><div id="copy-status" role="status"></div><div id="copy-options" hidden><div id="copy-list"></div><button id="copy-confirm">복제 저장</button> <button id="copy-cancel">취소</button></div><button id="office-folder-return" hidden>← 3D 작업실로 복귀</button><p id="browse-path" role="status" tabindex="-1"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
   <div id="browse-list" class="browse-results" aria-label="선언 목록"></div>
   <div><button id="browse-prev" disabled data-ui="이전">이전</button><span id="browse-count" role="status"></span><button id="browse-next" disabled data-ui="다음">다음</button></div>
 
@@ -1326,6 +1326,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 const $=id=>document.getElementById(id);
 const homeProjectId=location.pathname.match(/^\/project\/([a-z][a-z0-9-]{0,31})\/$/)?.[1]||null;
 const embeddedWorkspace=!!homeProjectId&&window.parent!==window;
+let languageBrowser=false;
 $('app-language').hidden=embeddedWorkspace;
 const apiBase=homeProjectId?'/project/'+homeProjectId:'';
 let token='',session='',cursor=0,canWrite=false,connected=false,workerGroup=null,tableGroup=null,tableGroupAllowed=false,participantMode=null;
@@ -15971,9 +15972,7 @@ function referenceLocations(kind,source,hash=null,argument=null){
     if(row.binding==='sentence'){
       const key=row.field.slice(partsPrefix.length);
       modal.close();
-      await $('language-open').onclick();
-      if(!layoutState.open||contentKind(row.id)!=='Sentence'||!await readContent(row.id))return;
-      layoutState.selected.add(row.id);renderLayoutPreview();
+      if(!await openDefinition(row.id,'Sentence'))return;
       const source=$('layout-editor').querySelector('[data-layout-properties="'+CSS.escape(row.id)+'"] [data-edit-words="'+CSS.escape(key)+'"]');
       source?.scrollIntoView({block:'center'});source?.focus({preventScroll:true});return;
     }
@@ -16760,7 +16759,7 @@ $('connect').onclick=async()=>{
     if(!resuming||!conceptState)resetConceptState();
     else {conceptState.loaded=false;conceptState.scheduled=false;conceptState.lookup.clear()}
     conceptState.undo=response.linkUndo||null;
-    $('language-open').hidden=!response.languageBrowser;
+    languageBrowser=!!response.languageBrowser;
     visualFinder.reset(response.visualDocuments,response.spriteBrowser);
     resetFinderData();sidebarLocations.clear();finderScroll.clear();finderPosition=null;callFinder.invalidate();browserReference.clear();catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('browse-sort').value='name';pendingCatalogIds.clear();$('catalog-kind').replaceChildren(new Option(appUI.t('전체'),''));$('catalog-search').value='';$('catalog-search-mode').value='name';clearFinderSearch();
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);refreshProjectViews();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;renderIssues();void refreshIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
@@ -16782,6 +16781,7 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   if(!yogiCanClose()){status('YogiBox 개인 보관 또는 진행 작업 확인 후 종료하세요.');window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:false},location.origin);return}
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
   if(officeState.view&&!officeState.view.checkpoint()){status('개인 배치 저장 실패 · 3D 화면에서 재시도 후 종료하세요.');return}
+  languageBrowser=false;
   if(definitionVisit)closeLayoutPreview();
   document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());sourceDialog?.close();rememberLayout();saveTableLayout();closeMemoWorkspace();clearFinderSearch();resetTable();resetFinderData();dropRouteMemory();resetMap();resetOffice();stopNativeViewPreparation();resetNativeViews();nativeElementViewAvailable=false;connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];contextOwners.clear();contextRequest++;projectViews=[];refreshProjectViews();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   $('create-linked-definition')?.refreshLocation(true);
@@ -19278,7 +19278,7 @@ function browserEntry(entry,mode,density,parents,scoped){
           deskFind.fromFinder(entry.id,term,matches,matches?.find(m=>m.field===part));
         }else if(call&&term&&!layoutState.open&&callFinder.hits(term,entry.id).includes(call)){
           void callFinder.visit(call,term);
-        }else visitCatalogItem(entry.id);
+        }else openFinderEntry(entry.id);
       });
       open.className='browse-open';open.dataset.browseId=entry.id;open.title=embeddedWorkspace?entry.displayName||shortName(entry.id):entry.id;
       if(allowsPlacement(entry)||embeddedWorkspace&&entry.kind==='category')bindObjectPlacement(open,entry.id);
@@ -20530,8 +20530,20 @@ function renderFunctionDocument(row){
 $('finder-create').onclick=()=>{
   const menu=$('finder-create-menu');menu.replaceChildren();menu.hidden=!menu.hidden;if(menu.hidden)return;
   visualFinder.creation(menu);
+  if($('catalog-group').value==='info'&&languageBrowser&&canWrite){
+    for(const kind of ['Noun','Sentence']){
+      if(!schemaEditBootstrap.has('Confectory.Language/'+kind))continue;
+      const item=button('',async()=>{
+        if(menu.hidden||!menu.contains(item)||$('catalog-group').value!=='info'||!canWrite)return;
+        menu.hidden=true;
+        if(await beginDefinitions())await newDefinition(kind);
+      });
+      item.dataset.newDefinition=kind;menu.append(appUI.label(item,languageName[kind]+' 생성'));
+    }
+  }
   for(const [operation,field,label] of [['create-schema-object','object:new','객체 / 스키마'],['create-semantic-declaration','semantic:new','개념 / 분류'],['create-kind','kind:new','종류'],['create-contract','contract:new','정보 / 모듈'],['create-function','function:new','함수 / Blueprint'],['create-view','view:new','View']]){
     if(embeddedWorkspace&&$('catalog-group').value==='visual'&&field!=='semantic:new')continue;
+    if(embeddedWorkspace&&$('catalog-group').value==='info'&&!['kind:new','semantic:new'].includes(field))continue;
     const entry=[...catalogEntries.values()].find(e=>e.canWrite&&e.operations?.includes(operation));if(!entry)continue;
     const item=button(label,async()=>{menu.hidden=true;await openObject(entry.id);const row=documents.get(entry.id),target=row?.fields.get(field);if(!target)return;focusPanel(row,true);target.section.scrollIntoView({block:'nearest'});target.section.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus()});
     item.dataset.createField=field;menu.append(item);
@@ -23245,7 +23257,7 @@ function sheetStatus(row){
 // The authorized definition browser owns translation edits. The table only
 // projects exact locale records from the same private document cache.
 function sheetLanguageKind(id){
-  if(!connected||$('language-open').hidden)return null;
+  if(!connected||!languageBrowser)return null;
   const schema=catalogEntries.get(id)?.schema;
   return schema==='Confectory.Language::Sentence'?'Sentence':schema==='Confectory.Language::Noun'?'Noun':null;
 }
@@ -23261,7 +23273,7 @@ function sheetLanguageDocument(id){
 // Home reads the same definition allowlist and private values as the sheet.
 // Scanning unopened definitions must not create documents, panels or drafts.
 function homeLanguageAccess(project){
-  return homePackConnected(project)&&!$('language-open').hidden;
+  return homePackConnected(project)&&languageBrowser;
 }
 async function homeTranslationReview(project,locale,live){
   const ticket=session;
@@ -23406,11 +23418,11 @@ async function visitTranslation(id,kind,locale,valid,notify,label,attribute,rest
   if(layoutState.open||tableGroup){
     notify('열린 배치 또는 정의 편집을 마친 뒤 다시 선택하세요. 기존 초안은 유지됩니다.');return;
   }
-  const opening=$('language-open').onclick(),serial=layoutState.serial;
-  await opening;
+  const opening=beginDefinitions(),serial=layoutState.serial;
+  if(!await opening)return;
   const current=()=>layoutState.open&&layoutState.definitionsOnly&&layoutState.serial===serial&&session===owner;
   if(!current())return;
-  if(!valid()||contentKind(id)!==kind||!await readContent(id)||!current()||!valid()||!readableDefinition(id)){
+  if(!await loadDefinition(id,kind,valid)||!current()||!readableDefinition(id)){
     if(current())closeLayoutPreview();
     notify('번역과 접근 권한을 확인할 수 없습니다. 목록을 다시 확인하세요.');return;
   }
@@ -26431,7 +26443,7 @@ function mountConceptLabels(field,label){
     root.dataset.labelRoot='';up.dataset.labelUp='';
     path.append(root,up,scope);choices.before(path,children);
     function navigate(id,reset=false){
-      if(!here()||!s.loaded||$('language-open').hidden)return;
+      if(!here()||!s.loaded||!languageBrowser)return;
       if(id&&catalogEntries.get(id)?.kind!=='category')return;
       folder=id;
       if(reset)search.value='';
@@ -26444,7 +26456,7 @@ function mountConceptLabels(field,label){
       const heading=appUI.t(description?'표시용 설명':'표시명');
       local.ariaLabel=heading+' · '+appUI.t('직접 입력');search.ariaLabel=heading+' · '+search.placeholder;choices.ariaLabel=heading+' · '+appUI.t('정의');
       choices.replaceChildren(new Option((description?'':appUI.t('단어')+' / ')+appUI.t('문장'),''));
-      const visible=s.loaded&&connected&&s===conceptState&&!$('language-open').hidden;
+      const visible=s.loaded&&connected&&s===conceptState&&languageBrowser;
       const items=[],branches=new Map();
       let location='';
       if(visible)for(const id of s.choices.keys()){
@@ -28610,7 +28622,7 @@ function languageSearch(container,choices,what,key,apply){
 }
 async function newDefinition(kind){
   const schema='Confectory.Language/'+kind,choice=schemaEditBootstrap.get(schema);
-  if(!choice||!canWrite||!layoutState.open||$('language-open').hidden)return;
+  if(!choice||!canWrite||!layoutState.open||!languageBrowser)return;
   const serial=layoutState.serial;
   await openObject(choice.owner);
   const field=documents.get(choice.owner)?.fields.get('object:new');
@@ -28638,10 +28650,6 @@ function languageSelection(tree){
   if(!layoutState.language?.length)return;
   const box=document.createElement('fieldset'),legend=document.createElement('legend');
   legend.textContent='콘텐츠 언어 · 체크한 정의만 함께 저장';box.append(legend);
-  if(!$('language-open').hidden)for(const kind of ['Sentence','Noun']){
-    if(!schemaEditBootstrap.has('Confectory.Language/'+kind))continue;
-    const add=appUI.label(button('',()=>newDefinition(kind)),languageName[kind],'+ ');add.dataset.newDefinition=kind;box.append(add);
-  }
   const labels=new Map();
   const filter=languageSearch(box,layoutState.language,'browser','browser',(id,show)=>labels.get(id).hidden=!show);
   for(const {id,kind} of layoutState.language){
@@ -28649,10 +28657,11 @@ function languageSelection(tree){
     check.type='checkbox';check.dataset.definition=id;check.checked=layoutState.selected.has(id);
     check.onchange=async()=>{
       if(check.checked){
-        if(!await readContent(id))return;
-        layoutState.selected.add(id);
-      }else layoutState.selected.delete(id);
-      renderLayoutPreview();
+        if(!await selectDefinition(id,kind))check.checked=false;
+      }else{
+        layoutState.selected.delete(id);
+        renderLayoutPreview();
+      }
     };
     const line=document.createElement('div');labels.set(id,line);
     label.append(check,appUI.label(document.createElement('span'),languageName[kind]),' · '+widgetTitle(id)+' ');label.title=id;line.append(label);
@@ -33020,16 +33029,60 @@ function renderLayoutPreview(){
   else if(gameDocument&&$('layout-status').textContent.startsWith('버튼 Y는'))$('layout-status').textContent='배치 미리보기 · 초안';
   restoreRejectedTimes();
 }
-$('language-open').onclick=async()=>{
-  if(!connected||$('language-open').hidden)return;
-  if(!layoutState.open||!layoutState.language?.length){
+// Finder, linked references and translation tables share the same authorized
+// document cache. Never replace a running layout or its pending save group.
+async function beginDefinitions(){
+  if(!connected||!languageBrowser||!homeActive||tableGroup||nounContexts.editing())return false;
+  const owner=session;
+  if(!layoutState.open){
     closeLayoutPreview();layoutState.open=true;$('layout-editor').hidden=false;
     layoutState.definitionsOnly=true;$('layout-status').textContent='체크한 정의의 변경만 함께 저장합니다.';
+    const serial=layoutState.serial;
     await refreshLayoutHierarchy();
+    if(serial!==layoutState.serial||session!==owner)return false;
+    if(!connected||!homeActive||!languageBrowser||!layoutState.language?.length){
+      const message=$('layout-status').textContent;
+      closeLayoutPreview();
+      if(connected&&homeActive)status(message);
+      return false;
+    }
   }
+  if(!connected||session!==owner||!homeActive||!languageBrowser||!layoutState.open||layoutState.loading)return false;
+  if(!layoutState.language?.length){status('현재 문서의 편집을 마친 뒤 정의를 열어 주세요. 초안은 유지됩니다.');return false}
   if(embeddedWorkspace&&compactWorkspace.matches)useFinder(false);
-  $('layout-tree').querySelector('[data-language-search=browser]')?.focus();
-};
+  return true;
+}
+async function loadDefinition(id,kind,valid=()=>true){
+  const owner=session,serial=layoutState.serial;
+  const current=()=>connected&&homeActive&&session===owner&&serial===layoutState.serial&&layoutState.open&&
+    !tableGroup&&!nounContexts.editing()&&contentKind(id)===kind&&valid();
+  return current()&&await readContent(id)&&current()&&readableLayout(id);
+}
+async function selectDefinition(id,kind){
+  if(!await loadDefinition(id,kind))return false;
+  layoutState.selected.add(id);
+  renderLayoutPreview();
+  return true;
+}
+async function openDefinition(id,kind){
+  if(!await beginDefinitions()||!await selectDefinition(id,kind))return false;
+  const line=$('layout-properties').querySelector('[data-layout-properties="'+CSS.escape(id)+'"]');
+  line?.scrollIntoView({block:'nearest'});
+  return true;
+}
+function openFinderEntry(id){
+  const kind=$('catalog-group').value==='info'&&sheetLanguageKind(id);
+  if(!kind)return visitCatalogItem(id);
+  const owner=session,space=currentSpace;
+  const valid=()=>connected&&session===owner&&homeActive&&currentSpace===space&&sheetLanguageKind(id)===kind;
+  return visitTranslation(id,kind,()=>appUI.locale,valid,status,'탐색으로','finderDefinitionBack',()=>{
+    if(!valid())return;
+    if($('finder').hidden)useFinder(true);
+    const item=$('browse-list').querySelector('[data-browse-id="'+CSS.escape(id)+'"]');
+    (item||$('catalog-search')).focus({preventScroll:true});
+    item?.scrollIntoView({block:'nearest'});
+  });
+}
 // Start at visible game labels. Reuse the existing layout document and Action draft.
 function gameControlRoots(){return [...catalogEntries.values()].filter(e=>e.operations?.includes('edit-game-controls')).map(e=>e.id)}
 async function openLayoutPreview(selection=finderSelection){

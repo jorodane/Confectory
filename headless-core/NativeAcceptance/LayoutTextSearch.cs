@@ -57,6 +57,7 @@ sealed partial class Scenarios
         }
         Console.WriteLine("Two fixtures on live Home");
         await using var p=await browser.NewPersistentPage(host.Url);
+        await p.Viewport(1420,930);
         await p.Fill(Q("#home-token"),host.Token);await p.Click(Q("#home-connect"));
         await p.Wait("!document.querySelector('#catalog').hidden");await p.Click(Q("#project-list [data-open-project=screens]"));
         await p.Wait("editors.get('screens')?.ready",55);
@@ -67,7 +68,7 @@ sealed partial class Scenarios
         await p.Fill(C("#catalog-search"),"");
         await p.Eval(E("window.addEventListener('unhandledrejection',e=>window.searchFail=String(e.reason?.stack||e.reason));window.addEventListener('error',e=>window.searchFail=String(e.error?.stack||e.message))"));
         // Use the same Home, project session and tab for language and UIOrder.
-        await p.Click(C("#language-open"));
+        await BrowseDefinition(p,C,ns+"Guide",pointer:true);
         async Task Stable()=>await p.Wait(E("!layoutState.scheduled&&!layoutState.loading"));
         foreach(var id in new[]{"Guide","Greeting"}){
             var check=C("[data-definition='"+ns+id+"']");

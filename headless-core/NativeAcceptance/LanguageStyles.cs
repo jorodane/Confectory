@@ -37,6 +37,7 @@ sealed partial class Scenarios
         }
         async Task Find(Page p,string name,bool select=false)
         {
+            if((await p.Eval(E("#catalog-group")+".value")).S()=="info")await p.Click(E("#finder-areas [data-area='']"));
             await p.Fill(E("#catalog-search"),name);
             await p.Click(E("[data-"+(select?"select":"browse")+"-id='"+ns+name+"']"));
         }
@@ -138,7 +139,7 @@ sealed partial class Scenarios
                 await Find(p,"Hostconcept");await p.Wait(Locale());
                 await Link(p,"name","Guide");await Link(p,"description","Greeting");await Commit(p,1,1);
                 await p.Fill(Locale(),"en");await Shows(p,"Guide","Hello");
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");
                 await p.Wait(Tool("Guide","edit-style"));
                 await p.Click(Tool("Guide","edit-style"));
                 await p.Fill(Dialog("format=color"),"red;foo");
@@ -172,7 +173,7 @@ sealed partial class Scenarios
                 await p.Wait(Name("output span")+"?.style.fontStyle==='italic'&&!"+Desc("output span"));
                 await p.Wait(Name("small")+".textContent.includes('es → en')");
                 await p.Fill(Locale(),"en");await Styled(p);
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");
                 await Save(p,2);await Styled(p);
                 await p.Click(Tool("Guide","style-undo"));
                 await p.Wait(E("#layout-status")+".textContent.includes('독립적으로')");
@@ -214,7 +215,7 @@ sealed partial class Scenarios
                 await p.Wait("['completed','failed','cancelled'].includes("+job+".state)",180);
                 That((await p.Eval(job+".state")).S()=="completed","Label Build failed "+host.FailureReason(jobId));
                 Same(source,original);That(Frames(store).Count==8,"Unexpected label revision after replay");
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");
                 await p.Wait(Tool("Guide","edit-style"));
                 string previous=await Values(p);
                 baseline=await Values(p,true);
@@ -246,7 +247,7 @@ sealed partial class Scenarios
                 await p.Click(E("#layout-close"));await p.Fill(Locale(),"ko");await Shows(p,"안내자","안녕하세요");
                 await p.Wait("!"+Name("output span")+"&&!"+Desc("output span"));
                 await p.Fill(Locale(),"en");await MainPreview(p);
-                await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");
                 await Save(p,9);await MainPreview(p);
                 savedMain=await Values(p);
                 That(savedMain!=previous&&await Values(p,true)==baseline&&!savedMain.Contains("main-text")&&!savedMain.Contains("preset"),"Leaked preset link, edited other slots or references");
@@ -264,7 +265,7 @@ sealed partial class Scenarios
             That(await Values(p)==savedMain&&await Values(p,true)==baseline&&Frames(store).Count==11,"Style replay changed persisted values");
             Same(source,original);
             Console.WriteLine("MAIN_STYLE r11 server restart, exact persisted values, concept preview and source snapshot PASS");
-            await p.Click(E("#language-open"));await Check(p,"Guide");await Check(p,"Greeting");
+            await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");await Check(p,"Greeting");
             await p.Click(Tool("Guide","edit-style"));await p.Click(OpenDetail("color"));
             await Reject(p,"color","");await Reject(p,"color","#12458");await Reject(p,"color","red;foo");
             string alpha=E("[data-color-alpha-value]"),plane=E("[data-color-plane]");

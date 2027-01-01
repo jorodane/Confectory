@@ -70,14 +70,15 @@ sealed partial class Scenarios
             }
         }
         async Task CreateDefinitions(Page p){
-            await p.Click(C("#language-open"));
-            await p.Wait(Inside("layoutState.definitionsOnly&&!layoutState.loading&&layoutState.ids.size===0&&layoutState.waves.length===0"));
             foreach(var (kind,id,name,ko,en,count) in new[]{
                 ("Sentence",sentence,"시작 문장","어서 오세요","Hello",1),("Noun",noun,"문지기","관리자","Guide",2)}){
                 string form="documents.get(schemaEditBootstrap.get('Confectory.Language/"+kind+"').owner)?.fields.get('object:new')";
                 string Initial(string key)=>Inside(form+".objectForm.values.get('"+key+"')?.control");
                 try{
+                    await DefinitionArea(p,C);
+                    await p.Click(C("#finder-create"));
                     await p.Click(C("[data-new-definition="+kind+"]"));
+                    await p.Wait(Inside("layoutState.definitionsOnly&&!layoutState.loading&&layoutState.ids.size===0&&layoutState.waves.length===0"));
                     await p.Wait(Inside(form+"?.objectForm?.schemaName.value==='Confectory.Language/"+kind+"'"));
                     var generated=(await p.Eval(Inside(form+".objectForm.name.value"))).S();
                     That(generated.StartsWith(kind,StringComparison.Ordinal)&&generated.Length>kind.Length,"Missing generated identity");
@@ -253,7 +254,7 @@ sealed partial class Scenarios
                 (await editor.Eval("!visualFinder.spriteOwner"))!.GetValue<bool>(),"Sprite authoring escaped the owner scope");
             That(await Api(observer,path+"read",new{id})==403&&await Api(observer,path+"layout-hierarchy",query)==403&&
                 await Api(editor,path+"layout-hierarchy",query)==403&&await Api(editor,path+"propose",new{id=anchor,field="reuse:create:Confectory.Language/Sentence:Extra",version=1})==403&&
-                (await observer.Eval("catalogEntries.size===1&&$('language-open').hidden&&!catalogEntries.has("+J(id)+")"))!.GetValue<bool>(),"Definition leaked outside participant scope");
+                (await observer.Eval("catalogEntries.size===1&&!languageBrowser&&!catalogEntries.has("+J(id)+")"))!.GetValue<bool>(),"Definition leaked outside participant scope");
             await owner.Eval(Inside("openObject("+J(id)+")"));
             string State(string key)=>Inside(Page.State(id,key));
             await owner.Fill(State("Ko")+".input","환영합니다");await owner.Click(State("Ko")+".save");

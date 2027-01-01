@@ -28,6 +28,8 @@ const editorStrings={
   "정렬":["Sort","Ordenar","Trier","Sortieren","Ordina","Ordenar","Сортировать","並べ替え","排序"],
   "표시":["Show","Mostrar","Afficher","Anzeigen","Mostra","Mostrar","Показать","表示","显示"],
   "정의":["Definitions","Definiciones","Définitions","Definitionen","Definizioni","Definições","Определения","定義","定义"],
+  "문장 생성":["Create sentence","Crear oración","Créer une phrase","Satz erstellen","Crea frase","Criar frase","Создать предложение","文を作成","创建句子"],
+  "단어 생성":["Create word","Crear palabra","Créer un mot","Wort erstellen","Crea parola","Criar palavra","Создать слово","単語を作成","创建词语"],
   "문장":["Sentence","Oración","Phrase","Satz","Frase","Frase","Предложение","文","句子"],
   "단어":["Word","Palabra","Mot","Wort","Parola","Palavra","Слово","単語","词语"],
   "미리보기 언어":["Preview Language","Idioma de vista previa","Langue de l’aperçu","Vorschausprache","Lingua dell’anteprima","Idioma da prévia","Язык предпросмотра","プレビュー言語","预览语言"],

@@ -224,114 +224,151 @@ sealed partial class Scenarios
                     const surface=document.getElementById('run-surface');
                     const events=window.outputEvents=[];
                     const record=event=>{
-                        if(events.length===32)events.shift();
+                        if(events.length===100)events.shift();
                         events.push([Math.round(performance.now()),event,document.activeElement.id,surface.checkVisibility(),
+                            document.hasFocus(),document.visibilityState,runOutput?.inputs.length,runOutput?.sending,
+                            Math.round(performance.now()-runOutput?.lastSurface),
                             document.getElementById('run-surface-status').textContent.slice(0,80),
                             document.getElementById('run-audio-status').textContent.slice(0,80)]);
                     };
                     for(const type of ['focus','blur'])surface.addEventListener(type,()=>record(type));
+                    for(const type of ['focus','blur'])window.addEventListener(type,()=>record('window-'+type));
+                    document.addEventListener('visibilitychange',()=>record('document'));
+                    document.addEventListener('keydown',e=>{
+                        if(!e.repeat&&['KeyA','Space'].includes(e.code))record(e.code);
+                    },true);
                     new MutationObserver(()=>record('visibility')).observe(surface,{attributes:true,attributeFilter:['hidden']});
                 })()
                 """);
-            await p.PointerClick(Q("#run-audio-toggle"));await p.Wait("runOutput?.context?.state==='running'&&!!runOutput.audioCursor");
-            await p.Eval(canvas+".focus()");await p.Wait("document.activeElement==="+canvas+"&&"+job+".frame.tapEnabled");
-            await p.KeyPress("b","KeyB",66);
-            var wrong=await p.Eval("(async()=>{const f="+job+".frame;return (await fetch('/home/scene-input',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(run)+",key:'KeyB',epoch:f.epoch,sequence:f.inputSequence,ack:f.inputAck})})).status})()");
-            That(wrong.I()==400,"Unconfirmed key reached runtime");
-            async Task Press(string key,string code,int vk,int ack,int x,byte[] expected){
-                if(vk!=0)await p.KeyPress(key,code,vk);
-                try{await p.Wait(job+".frame.inputAck==="+ack+"&&"+job+".frame.inputOutcome==='applied'&&window.stream.length>="+expected.Length/2+"&&"+canvas+".getContext('2d').getImageData("+x+",0,1,1).data.join(',')==='32,208,112,255'",30);
-                }catch(TimeoutException){
-                    var observed=await p.Eval("({events:window.outputEvents,ack:"+job+".frame.inputAck,mode:"+job+".frame.mode,samples:stream.length,scheduled:runOutput?.samplesScheduled,context:runOutput?.context?.state,label:document.querySelector('#run-audio-status').textContent})");
-                    File.WriteAllText(Path.Combine(tools.Evidence,"widget-audio-timeout.json"),J(new{code,ack,expectedSamples=expected.Length/2,observed}));
-                    throw;
+            try{
+                await p.PointerClick(Q("#run-audio-toggle"));await p.Wait("runOutput?.context?.state==='running'&&!!runOutput.audioCursor");
+                await p.Eval(canvas+".focus()");await p.Wait("document.activeElement==="+canvas+"&&"+job+".frame.tapEnabled");
+                await p.KeyPress("b","KeyB",66);
+                var wrong=await p.Eval("(async()=>{const f="+job+".frame;return (await fetch('/home/scene-input',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(run)+",key:'KeyB',epoch:f.epoch,sequence:f.inputSequence,ack:f.inputAck})})).status})()");
+                That(wrong.I()==400,"Unconfirmed key reached runtime");
+                async Task Press(string key,string code,int vk,int ack,int x,byte[] expected){
+                    if(vk!=0)await p.KeyPress(key,code,vk);
+                    try{await p.Wait(job+".frame.inputAck==="+ack+"&&"+job+".frame.inputOutcome==='applied'&&window.stream.length>="+expected.Length/2+"&&"+canvas+".getContext('2d').getImageData("+x+",0,1,1).data.join(',')==='32,208,112,255'",30);
+                    }catch(TimeoutException){
+                        var observed=await p.Eval("({events:window.outputEvents,ack:"+job+".frame.inputAck,mode:"+job+".frame.mode,samples:stream.length,scheduled:runOutput?.samplesScheduled,context:runOutput?.context?.state,label:document.querySelector('#run-audio-status').textContent})");
+                        File.WriteAllText(Path.Combine(tools.Evidence,"widget-audio-timeout.json"),J(new{code,ack,expectedSamples=expected.Length/2,observed}));
+                        throw;
+                    }
+                    var samples=(await p.Eval("window.stream.splice(0)"))!.AsArray();
+                    That(samples.Count==expected.Length/2&&samples.Select((v,i)=>v!.GetValue<int>()==System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(expected.AsSpan(i*2,2))).All(x=>x),"Actual scheduled PCM differs from "+code);
                 }
-                var samples=(await p.Eval("window.stream.splice(0)"))!.AsArray();
-                That(samples.Count==expected.Length/2&&samples.Select((v,i)=>v!.GetValue<int>()==System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(expected.AsSpan(i*2,2))).All(x=>x),"Actual scheduled PCM differs from "+code);
-            }
-            await Press("a","KeyA",65,1,0,Expected("knock",100));
-            await Press(" ","Space",32,2,6,Expected("bell",50));
-            // Fit the compact and wide surfaces inside a square. A tap on the red
-            // image must resolve the top button, even above the other button.
-            await p.Eval("(()=>{const c="+canvas+";c.style.cssText='width:320px;height:320px;object-fit:contain';c.scrollIntoView({block:'center'});window.downId=0;c.addEventListener('pointerdown',e=>window.downId=e.pointerId)})()");
-            var rect=await p.Eval("(()=>{const r="+canvas+".getBoundingClientRect();return {left:r.left,top:r.top,w:r.width,h:r.height}})()");
-            That(rect!["w"].D()==320&&rect["h"].D()==320,"Expected scaled game viewport");
-            // The authored start may be smaller than the native live resize minimum.
-            await p.Wait("runOutput?.tapSend!=null&&runOutput.tapImage.width===320");
-            await p.TouchContact(rect["left"].D()+216,rect["top"].D()+160);
-            await Press("","compact stretch",0,3,12,Expected("bell",50));
-            await p.Fill(Q("#run-width"),"480");await p.Fill(Q("#run-height"),"270");await p.Click(Q("#run-resize"));await Frame(480,270);
-            await p.Wait("runOutput?.tapSend!=null&&runOutput.tapImage.width===480&&runOutput.resize.sequence===runOutput.resize.ack");
-            await p.Eval(canvas+".scrollIntoView({block:'center'})");
-            rect=await p.Eval("(()=>{const r="+canvas+".getBoundingClientRect();return {left:r.left,top:r.top,w:r.width,h:r.height}})()");
-            That(rect!["w"].D()==320&&rect["h"].D()==320,"Expected scaled wide viewport");
-            double X(int x)=>rect["left"].D()+x*320.0/480;
-            double y=rect["top"].D()+160;
-            await p.Wait("runOutput?.tapSend&&!!runOutput.tapImage");
-            async Task<int> SubmitTap(string change){
-                var r=await p.Eval("(async()=>{const f="+job+".frame;return (await fetch('/home/scene-input',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(run)+",epoch:f.epoch,sequence:f.inputSequence,ack:f.inputAck,tap:{...runOutput.tapImage,x:420,y:135,upX:420,upY:135,"+change+"}})})).status})()");
-                return r.I();
-            }
-            That(await SubmitTap("x:480")==400&&await SubmitTap("publisher:'stale'")==409&&await SubmitTap("resize:0")==409&&await SubmitTap("layout:'stale'")==409&&await SubmitTap("sha256:'stale'")==409,"Invalid or stale surface accepted");
-            await p.PointerClickAt(X(420),rect["top"].D()+15); // letterbox
-            await p.MouseContact(X(420),y,true);
-            await p.Wait(canvas+".hasPointerCapture(window.downId)&&document.activeElement==="+canvas);
-            await p.Eval(canvas+".blur()");
-            await p.MouseContact(X(420),y,false);
-            await p.TouchContact(X(420),y,cancel:true);
-            await p.Wait("!"+canvas+".hasPointerCapture(window.downId)");
-            await p.PointerClickAt(X(420),y);
-            await Press("","mouse on decoration",0,4,18,Expected("knock",100));
-            await p.Wait("runOutput?.tapSend!=null");
-            await p.TouchContact(X(380),y);
-            await Press("","touch on exposed sibling",0,5,24,Expected("bell",50));
-            await p.Wait("runOutput?.tapSend!=null");
-            await p.PointerClickAt(X(460),y); // panel only
-            await p.Wait(job+".frame.inputAck===6&&runOutput?.tapSend!=null");
-            await p.MouseContact(X(380),y,true);
-            await p.MouseContact(X(420),y,false);
-            await p.Wait(job+".frame.inputAck===7&&runOutput?.tapSend!=null");
-            await p.PointerClickAt(X(420),y);
-            await Press("","after misses",0,8,30,Expected("knock",100));
-            That((await p.Eval(canvas+".getContext('2d').getImageData(31,0,1,1).data[1]!==208&&"+job+".frame.inputSequence===8"))!.GetValue<bool>(),"Miss or compatibility click fired twice");
-            await p.Wait("runOutput?.tapSend!=null");
-            await p.PointerClickAt(X(387),y); // Inset occludes Back, below Start
-            await p.Wait(job+".frame.inputAck===9&&runOutput?.tapSend!=null");
-            await p.PointerClickAt(X(300),y); // stretched portion outside the old fixed button
-            await Press("","wide stretch",0,10,36,Expected("bell",50));
-            That((await p.Eval(canvas+".getContext('2d').getImageData(37,0,1,1).data[1]!==208"))!.GetValue<bool>(),"Covered button fired under child panel");
-            // No receipt waits between the 16 physical down/up pairs. At this
-            // point 10 receipts include three misses. Verify the actual +16
-            // activations in the game output independently of transport ACK.
-            await p.Eval(canvas+".focus()");
-            for(int i=0;i<8;i++){
-                await p.PhysicalKey(true,"a","KeyA",65);
-                await p.PhysicalKey(true,"a","KeyA",65,autoRepeat:true);
-                await p.PhysicalKey(false,"a","KeyA",65);
-                await p.KeyPress(" ","Space",32);
-            }
-            async Task Count(int ack,int count){
-                try{
-                    await p.Wait(job+".frame.inputAck==="+ack+"&&"+job+".frame.inputSequence==="+ack+
-                        "&&"+job+".frame.inputOutcome==='applied'&&runOutput.inputs.length===0&&"+
-                        "(()=>{const c="+canvas+".getContext('2d');return c.getImageData("+(6*(count-1))+",0,2,1).data.join(',')==='32,208,112,255,22,33,45,255'})()",30);
-                }catch(TimeoutException){
-                    var observed=await p.Eval("(()=>{const c="+canvas+",r=c.getBoundingClientRect(),row=c.getContext('2d').getImageData(0,0,c.width,1).data,f="+job+".frame;"+
-                        "return {events:window.outputEvents,ack:f.inputAck,seq:f.inputSequence,outcome:f.inputOutcome,pending:f.inputPending,queued:runOutput?.inputs.length,warning:runOutput?.inputWarning,"+
-                        "focused:document.activeElement===c,active:document.activeElement.tagName+'#'+document.activeElement.id,focus:document.hasFocus(),visible:c.checkVisibility(),left:r.left,top:r.top,bar:Array.from(row).findIndex((v,i)=>i%4===0&&v!==32)/4,contacts:window.contacts}})()");
-                    File.WriteAllText(Path.Combine(tools.Evidence,"widget-input-timeout.json"),J(new{ack,count,observed}));
-                    throw;
+                await Press("a","KeyA",65,1,0,Expected("knock",100));
+                await Press(" ","Space",32,2,6,Expected("bell",50));
+                // Fit the compact and wide surfaces inside a square. A tap on the red
+                // image must resolve the top button, even above the other button.
+                await p.Eval("(()=>{const c="+canvas+";c.style.cssText='width:320px;height:320px;object-fit:contain';c.scrollIntoView({block:'center'});window.downId=0;c.addEventListener('pointerdown',e=>window.downId=e.pointerId)})()");
+                var rect=await p.Eval("(()=>{const r="+canvas+".getBoundingClientRect();return {left:r.left,top:r.top,w:r.width,h:r.height}})()");
+                That(rect!["w"].D()==320&&rect["h"].D()==320,"Expected scaled game viewport");
+                // The authored start may be smaller than the native live resize minimum.
+                await p.Wait("runOutput?.tapSend!=null&&runOutput.tapImage.width===320");
+                await p.TouchContact(rect["left"].D()+216,rect["top"].D()+160);
+                await Press("","compact stretch",0,3,12,Expected("bell",50));
+                await p.Fill(Q("#run-width"),"480");await p.Fill(Q("#run-height"),"270");await p.Click(Q("#run-resize"));await Frame(480,270);
+                await p.Wait("runOutput?.tapSend!=null&&runOutput.tapImage.width===480&&runOutput.resize.sequence===runOutput.resize.ack");
+                await p.Eval(canvas+".scrollIntoView({block:'center'})");
+                rect=await p.Eval("(()=>{const r="+canvas+".getBoundingClientRect();return {left:r.left,top:r.top,w:r.width,h:r.height}})()");
+                That(rect!["w"].D()==320&&rect["h"].D()==320,"Expected scaled wide viewport");
+                double X(int x)=>rect["left"].D()+x*320.0/480;
+                double y=rect["top"].D()+160;
+                await p.Wait("runOutput?.tapSend&&!!runOutput.tapImage");
+                async Task<int> SubmitTap(string change){
+                    var r=await p.Eval("(async()=>{const f="+job+".frame;return (await fetch('/home/scene-input',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(run)+",epoch:f.epoch,sequence:f.inputSequence,ack:f.inputAck,tap:{...runOutput.tapImage,x:420,y:135,upX:420,upY:135,"+change+"}})})).status})()");
+                    return r.I();
                 }
-            }
-            await Count(26,23);
-            await p.Eval("(()=>{const c="+canvas+";window.contacts=[];for(const type of ['pointerdown','pointerup','pointercancel'])"+
-                "document.addEventListener(type,e=>{const r=c.getBoundingClientRect();window.contacts.push([type,e.pointerType,e.target===c,e.clientX-r.left,e.clientY-r.top,!!runOutput?.tapSend,c.hasPointerCapture(e.pointerId)])},true)})()");
-            for(int i=0;i<2;i++){
+                That(await SubmitTap("x:480")==400&&await SubmitTap("publisher:'stale'")==409&&await SubmitTap("resize:0")==409&&await SubmitTap("layout:'stale'")==409&&await SubmitTap("sha256:'stale'")==409,"Invalid or stale surface accepted");
+                await p.PointerClickAt(X(420),rect["top"].D()+15); // letterbox
+                await p.MouseContact(X(420),y,true);
+                await p.Wait(canvas+".hasPointerCapture(window.downId)&&document.activeElement==="+canvas);
+                await p.Eval(canvas+".blur()");
+                await p.MouseContact(X(420),y,false);
+                await p.TouchContact(X(420),y,cancel:true);
+                await p.Wait("!"+canvas+".hasPointerCapture(window.downId)");
                 await p.PointerClickAt(X(420),y);
+                await Press("","mouse on decoration",0,4,18,Expected("knock",100));
+                await p.Wait("runOutput?.tapSend!=null");
                 await p.TouchContact(X(380),y);
+                await Press("","touch on exposed sibling",0,5,24,Expected("bell",50));
+                await p.Wait("runOutput?.tapSend!=null");
+                await p.PointerClickAt(X(460),y); // panel only
+                await p.Wait(job+".frame.inputAck===6&&runOutput?.tapSend!=null");
+                await p.MouseContact(X(380),y,true);
+                await p.MouseContact(X(420),y,false);
+                await p.Wait(job+".frame.inputAck===7&&runOutput?.tapSend!=null");
+                await p.PointerClickAt(X(420),y);
+                await Press("","after misses",0,8,30,Expected("knock",100));
+                That((await p.Eval(canvas+".getContext('2d').getImageData(31,0,1,1).data[1]!==208&&"+job+".frame.inputSequence===8"))!.GetValue<bool>(),"Miss or compatibility click fired twice");
+                await p.Wait("runOutput?.tapSend!=null");
+                await p.PointerClickAt(X(387),y); // Inset occludes Back, below Start
+                await p.Wait(job+".frame.inputAck===9&&runOutput?.tapSend!=null");
+                await p.PointerClickAt(X(300),y); // stretched portion outside the old fixed button
+                await Press("","wide stretch",0,10,36,Expected("bell",50));
+                That((await p.Eval(canvas+".getContext('2d').getImageData(37,0,1,1).data[1]!==208"))!.GetValue<bool>(),"Covered button fired under child panel");
+                // No receipt waits between the 16 physical down/up pairs. At this
+                // point 10 receipts include three misses. Verify the actual +16
+                // activations in the game output independently of transport ACK.
+                That((await p.Eval("document.activeElement==="+canvas))!.GetValue<bool>(),"Pointer did not leave focus on the game");
+                async Task Burst(int pairs=8){
+                    for(int i=0;i<pairs;i++){
+                        await p.PhysicalKey(true,"a","KeyA",65);
+                        await p.PhysicalKey(true,"a","KeyA",65,autoRepeat:true);
+                        await p.PhysicalKey(false,"a","KeyA",65);
+                        await p.KeyPress(" ","Space",32);
+                    }
+                }
+                async Task Count(int ack,int count){
+                    try{
+                        await p.Wait(job+".frame.inputAck==="+ack+"&&"+job+".frame.inputSequence==="+ack+
+                            "&&"+job+".frame.inputOutcome==='applied'&&runOutput.inputs.length===0&&"+
+                            "(()=>{const c="+canvas+".getContext('2d');return c.getImageData("+(6*((count-1)%32))+",0,2,1).data.join(',')==='32,208,112,255,22,33,45,255'})()",30);
+                    }catch(TimeoutException){
+                        var observed=await p.Eval("(()=>{const c="+canvas+",r=c.getBoundingClientRect(),row=c.getContext('2d').getImageData(0,0,c.width,1).data,f="+job+".frame;"+
+                            "return {events:window.outputEvents,ack:f.inputAck,seq:f.inputSequence,outcome:f.inputOutcome,pending:f.inputPending,queued:runOutput?.inputs.length,warning:runOutput?.inputWarning,"+
+                            "focused:document.activeElement===c,active:document.activeElement.tagName+'#'+document.activeElement.id,focus:document.hasFocus(),visible:c.checkVisibility(),left:r.left,top:r.top,bar:Array.from(row).findIndex((v,i)=>i%4===0&&v!==32)/4,contacts:window.contacts}})()");
+                        File.WriteAllText(Path.Combine(tools.Evidence,"widget-input-timeout.json"),J(new{ack,count,observed}));
+                        throw;
+                    }
+                }
+                await Burst();await Count(26,23);
+                await p.Eval("(()=>{const c="+canvas+";window.contacts=[];for(const type of ['pointerdown','pointerup','pointercancel'])"+
+                    "document.addEventListener(type,e=>{const r=c.getBoundingClientRect();window.contacts.push([type,e.pointerType,e.target===c,e.clientX-r.left,e.clientY-r.top,!!runOutput?.tapSend,c.hasPointerCapture(e.pointerId)])},true)})()");
+                for(int i=0;i<2;i++){
+                    await p.PointerClickAt(X(420),y);
+                    await p.TouchContact(X(380),y);
+                }
+                await Count(30,27);
+                // Reproduce gate contention beyond the old hide timeout. Only the
+                // surface read is unavailable. Keys, audio, ACKs and pixels stay real.
+                await p.Eval("""
+                    (async()=>{
+                        const read=window.fetch;
+                        try{
+                            window.fetch=(url,...options)=>String(url).startsWith('/home/surface?')
+                                ?Promise.resolve(Response.json({available:false,reason:'busy'})):read(url,...options);
+                            await new Promise(resolve=>setTimeout(resolve,1200));
+                        }finally{window.fetch=read}
+                        if(document.activeElement!==document.getElementById('run-surface')||
+                           !runOutput.surfaceCursor||performance.now()-runOutput.lastSurface<750)
+                            throw Error('Busy surface did not retain frame and keyboard focus');
+                    })()
+                    """);
+                // A longer burst after the pointer contacts, with no refocus. The counter bar wraps at 32.
+                await Burst();await Burst(5);
+                await Count(56,53);
+                That((await p.Eval("document.activeElement==="+canvas))!.GetValue<bool>(),"Game lost focus during burst");
+                await p.PointerClick(Q("#project-title"));
+                await p.Wait("document.querySelector('#project-menu:popover-open')&&document.activeElement!=="+canvas);
+                await p.KeyPress("a","KeyA",65);await p.Escape();
+                await p.Wait("!document.querySelector('#project-menu:popover-open')");
+                That((await p.Eval(job+".frame.inputSequence===56&&!runOutput.inputs.length&&document.activeElement!=="+canvas))!.GetValue<bool>(),"Project menu sent a game key or stole the return focus");
+            }finally{
+                File.WriteAllText(Path.Combine(tools.Evidence,"home-focus.json"),J(await p.Eval("window.outputEvents")));
             }
-            await Count(30,27);
-            pass("16 alternating game presses without ACK waits, repeat filtering, then consecutive mouse/touch across repaints commit exactly once");
+            pass("16 alternating keys, consecutive mouse/touch and another 26 keys without refocusing commit exactly once");
             await p.Click(Q("#stop"));await p.Wait(model+".jobs.find(j=>j.id==="+J(run)+").state==='cancelled'",120);
             // Run opens the separately approved Play client. Leave the edited
             // KeyB, width and wave drafts in Home throughout this second run.
@@ -347,7 +384,7 @@ sealed partial class Scenarios
             That(target is not null,"No separate player window after approved Run");
             var session=(await browser.Send("Target.attachToTarget",new{targetId=target,flatten=true}))["sessionId"].S();
             await using var game=new Page(browser,session,null);
-            await browser.Send("Page.bringToFront",session:session);
+            await game.BringToFront();
             await game.Wait("!window.opener&&location.origin!=="+J(new Uri(host.Url).GetLeftPart(UriPartial.Authority))+
                 "&&runOutput?.surfaceCursor&&runOutput.video&&video?.readyState===1&&canvas.width===320&&job.frame.inputEnabled&&!listen.disabled");
             await game.PointerClick(Q("#listen"));
@@ -358,15 +395,23 @@ sealed partial class Scenarios
             That((await p.Eval("!runOutput&&"+playerJob+".frame===null&&"+playerJob+".gameKeys===null&&"+
                 "!performance.getEntriesByType('resource').some(r=>/^[/]home[/](surface|scene-input|audio)/.test(new URL(r.name).pathname))"))!.GetValue<bool>(),
                 "Editor relayed separate player I/O");
+            await p.BringToFront();
+            await p.Wait("document.hasFocus()");
+            await p.PointerClick(Q("#project-title"));await p.Wait("document.querySelector('#project-menu:popover-open')");
+            await p.KeyPress("a","KeyA",65);await p.Escape();
+            await p.Wait("!document.querySelector('#project-menu:popover-open')");
+            await game.BringToFront();
+            await game.Wait("document.hasFocus()&&document.activeElement===canvas&&runOutput?.surfaceCursor&&job.frame.inputAck===1&&job.frame.inputSequence===1");
+            Console.WriteLine("FOCUS editor menu held its key. Separate Play to Home menu to Play retained focus and receipt 1.");
             // Stop returning video credit. Input/Complete must not wait on
             // the browser reading the next image or on the editor heartbeat.
             await game.Eval("(()=>{const send=video.send.bind(video);video.send=x=>{window.releaseFrame=()=>{video.send=send;send(x)}}})()");
             await game.KeyPress(" ","Space",32);
             await game.Wait("job.frame.inputAck===2&&!!window.releaseFrame");
-            for(int i=0;i<4;i++)await game.KeyPress("a","KeyA",65);
-            await game.Wait("job.frame.inputAck===6&&runOutput.inputs.length===0");
+            for(int i=0;i<20;i++)await game.KeyPress("a","KeyA",65);
+            await game.Wait("job.frame.inputAck===22&&runOutput.inputs.length===0");
             await game.Eval("window.releaseFrame()");
-            await game.Wait("canvas.getContext('2d').getImageData(30,0,2,1).data.join(',')==='32,208,112,255,22,33,45,255'");
+            await game.Wait("canvas.getContext('2d').getImageData(126,0,2,1).data.join(',')==='32,208,112,255,22,33,45,255'");
             pass("Play native stream credit stalled: ordered input completed independently and latest pixels resumed");
             await browser.Send("Target.closeTarget",new{targetId=target});
             await p.Wait(playerJob+".state==='completed'",35);

@@ -132,10 +132,10 @@ sealed partial class Scenarios
         string Inside(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
         string UI(string id)=>"document.querySelector("+J("#"+id)+")";
         string target=OperatingSystem.IsLinux()?"linux":"windows";
-        async Task<Page> Owner(HomeHost host)
+        async Task<Page> Owner(HomeHost host,Browser? profile=null)
         {
             await host.ParticipantReply("owner shared "+secret,true);
-            var p=await browser.NewPage(host.Url);
+            var p=profile is null?await browser.NewPage(host.Url):await profile.NewPersistentPage(host.Url);
             await p.Fill(UI("home-token"),host.Token);await p.Click(UI("home-connect"));await p.Wait("!"+UI("catalog")+".hidden");
             await p.Click("document.querySelector('#project-list [data-open-project=shared]')");
             await p.Wait(model+"?.ready===true");await p.Fill(UI("run-target"),target);
@@ -245,6 +245,7 @@ sealed partial class Scenarios
         }
         async Task Play(HomeHost host,Page p,int initial)
         {
+            var browser=p.Browser; // The player opens in the browser which owns this Home page.
             await p.PointerClick(UI("run"));string playerJob=await Job(host,p,"frame");
             string? player=null;
             for(int i=0;i<100&&player is null;i++){
@@ -465,7 +466,7 @@ sealed partial class Scenarios
             Console.WriteLine(host.LastPlayEnd());
             Console.WriteLine("PANEL polling "+await p.Eval("JSON.stringify([document.visibilityState,performance.getEntriesByType('resource').slice(-40).filter(r=>r.name.includes('/home/')).map(r=>[new URL(r.name).pathname,Math.round(r.startTime-performance.now()),Math.round(r.duration)])])"));
         }
-        if(onboarding)await RegisterAndRestart(config,Owner,store);
+        if(onboarding)await RegisterAndRestart(config,host=>Owner(host),store);
         string savedMetric="";
         string Shelf(string key)=>"document.querySelector('[data-shelf="+key+"]')";
         string artifact="";
@@ -2513,8 +2514,23 @@ sealed partial class Scenarios
         }
         RestartSuppliers:
         Same(source,original);
+        // Search by the parameter and follow its caller, independently of the initial workspace.
+        string gain=Inside("[...document.querySelectorAll('#browse-list .browse-open')].find(b=>b.textContent.includes('획득')&&b.textContent.includes('Enter'))");
+        string stepInput=LayoutElement("dialog[data-call-port=step] input");
+        async Task FindStep(Page p,int expected,int? draft=null){
+            if((await p.Eval(Inside(UI("finder")+".hidden")))!.GetValue<bool>())
+                await p.Click(Inside(UI("finder-toggle")));
+            await p.Fill(Inside(UI("catalog-search")),"Step");
+            await p.Wait(gain+"?.textContent.includes('step = "+expected+"')");
+            await p.Click(gain);
+            await p.Click(LayoutElement("[data-event-call='"+gainId+"'] [data-input-pin=step]"));
+            await p.Wait(stepInput+"?.value==='"+(draft??expected)+"'&&"+Inside("!layoutState.open"));
+        }
+        int restartPort=0;
+        var stepProfile=Path.Combine(tools.Root,"step-profile");
         await using(var host=await StartHome(config,environment:env))
-        await using(var p=await Owner(host))
+        await using(var profile=extractFlow?await Browser.Launch(tools,persistentProfile:stepProfile):null)
+        await using(var p=await Owner(host,profile))
         {
             await p.Wait(model+".info.revision==="+revisionExpected);
             if(suppliers){
@@ -2600,20 +2616,8 @@ sealed partial class Scenarios
                     await p.Click(UI("mcp-toggle"));
                     Console.WriteLine("DISCOVERY restart read-only, preview refused, grant revoked");
                 }
-                // Search by the parameter and follow its caller, independently of the initial workspace.
-                string gain=Inside("[...document.querySelectorAll('#browse-list .browse-open')].find(b=>b.textContent.includes('획득')&&b.textContent.includes('Enter'))");
-                string step=LayoutElement("dialog[data-call-port=step] input");
                 string action=Page.State(gainId,"Action");
-                async Task FindStep(int expected){
-                    if((await p.Eval(Inside(UI("finder")+".hidden")))!.GetValue<bool>())
-                        await p.Click(Inside(UI("finder-toggle")));
-                    await p.Fill(Inside(UI("catalog-search")),"Step");
-                    await p.Wait(gain+"?.textContent.includes('step = "+expected+"')");
-                    await p.Click(gain);
-                    await p.Click(LayoutElement("[data-event-call='"+gainId+"'] [data-input-pin=step]"));
-                    await p.Wait(step+"?.value==='"+expected+"'&&"+Inside("!layoutState.open"));
-                }
-                await FindStep(3);
+                await FindStep(p,3);
                 Console.WriteLine("LITERAL restart via Browser > Step > 획득 > step = 3, no layout or catalog ID entry");
                 await p.Click(LayoutElement("dialog[data-call-port=step] button:first-of-type"));
                 await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
@@ -2626,8 +2630,8 @@ sealed partial class Scenarios
                     }
                     var binaries=Published(3);
                     foreach(int value in new[]{4,3}){
-                        await FindStep(value==4?3:4);
-                        await p.Fill(step,value.ToString());
+                        await FindStep(p,value==4?3:4);
+                        await p.Fill(stepInput,value.ToString());
                         await p.Click(LayoutElement("dialog[data-call-port=step] button:last-child"));
                         await p.Wait(Inside(action+".dirty&&!layoutState.open"));
                         await p.Click(Inside(action+".save"));revisionExpected++;
@@ -2913,6 +2917,25 @@ sealed partial class Scenarios
                 That(undo.Count==2&&undo[0]!["Value"].I()==0&&undo[1]!["Value"].I()==10,"Batch Undo lost basis");
                 Console.WriteLine("BATCH restart approved Play, Undo r5 as one group r9 after unrelated route edits");
             }
+            if(extractFlow){
+                restartPort=host.Port;
+                await FindStep(p,3);
+                await p.Fill(stepInput,"8");
+                await p.Click(LayoutElement("dialog[data-call-port=step] button:last-child"));
+                await p.Wait(Inside(Page.State(gainId,"Action")+".dirty&&privateSave.Safe()"));
+            }
+        }
+        if(extractFlow){
+            await using var host=await StartHome(config,restartPort,environment:env,traceLinux:false);
+            await using var profile=await Browser.Launch(tools,persistentProfile:stepProfile);
+            await using var p=await Owner(host,profile);
+            await FindStep(p,3,8);
+            var action=Page.State(gainId,"Action");
+            await p.Wait(Inside(action+".dirty&&"+action+".checkpointRecovered"));
+            var saved=await p.Eval(Inside("readSnapshot("+J(gainId)+").then(r=>r.fields.Action.value)"));
+            That(Frames(store).Count==revisionExpected&&JsonNode.DeepEquals(saved,await p.Eval(Inside(action+".saved.value"))),
+                "Private caller draft changed confirmed action on restart");
+            Console.WriteLine("STEP restart Home and Chromium: confirmed Finder and server unchanged at 3, private pin restored to 8");
         }
         Same(source,original);
         await Offline(false);

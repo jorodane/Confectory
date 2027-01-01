@@ -52,6 +52,7 @@ sealed partial class Scenarios
         }
         async Task Find(Page p,string name,bool select=false)
         {
+            if((await p.Eval(E("#catalog-group")+".value")).S()=="info")await p.Click(E("#finder-areas [data-area='']"));
             await p.Fill(E("#catalog-search"),name);
             await p.Click(E("[data-"+(select?"select":"browse")+"-id='"+ns+name+"']"));
         }
@@ -116,11 +117,12 @@ sealed partial class Scenarios
                 await Find(p,"Hostconcept");await p.Wait(Locale()+"?.value==='app'");
                 await Link(p,"name","Guide");await Link(p,"description","Greeting");
                 await Shows(p,"안내자","안녕하세요");await Commit(p,1,1);
-                await p.Click(E("#language-open"));await Check(p,"Guide");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");
                 await Tint(p,"En","#123456");await Tint(p,"Ko","#ab3456");
                 await p.Click(E("#layout-save"));
                 await p.Wait(model+".info.revision===2&&"+In("!tableGroup&&!"+style+".dirty"));
                 await p.Click(E("#layout-close"));
+                await p.Click(E("#finder-areas [data-area='']"));
                 const string en="rgb(18, 52, 86)",ko="rgb(171, 52, 86)";
                 await ExpectLabel(p,"안내자","안녕하세요",ko);
                 var target=(await p.Eval(Q("#run-target")+".value")).S();
@@ -138,11 +140,12 @@ sealed partial class Scenarios
                 await Choose(p,"en");await ExpectLabel(p,"Guide","Hello",en);
                 await p.Fill(Locale(),"");await Shows(p,"안내자","안녕하세요");
                 await p.Fill(Locale(),"app");await Shows(p,"Guide","Hello");
-                await p.Click(E("#language-open"));await Check(p,"Guide");
+                await BrowseDefinition(p,E,ns+"Guide");await Check(p,"Guide");
                 await p.Fill(Row("Guide","En"),"Guide private");await Shows(p,"Guide private","Hello");
                 await p.Click(E("#layout-close"));
                 await p.Click(E("[data-id='"+id+"'] .panel-actions button:last-child"));
                 await p.Wait(In("!windows.has("+J(id)+")&&!windows.has("+J(ns+"Guide")+")&&"+value+".dirty"));
+                await p.Click(E("#finder-areas [data-area='']"));
                 await p.Fill(E("#catalog-search"),"Guide private");await p.Wait(result+"?.textContent.includes('Guide private')");
                 await Choose(p,"ko");await p.Wait("!"+result);
                 await Choose(p,"en");await p.Wait(result+"?.textContent.includes('Guide private')");
@@ -165,11 +168,16 @@ sealed partial class Scenarios
         {
             await p.Wait(Flag("en")+".checked");await Open(p,host,"en");
             try{
-                await Find(p,"Hostconcept");await ExpectLabel(p,"Guide","Hello","rgb(18, 52, 86)");
+                // The same participant and profile restore their private Save.
+                // Both the confirmed field and a fresh server read must stay unchanged.
+                await Find(p,"Hostconcept");await ExpectLabel(p,"Guide private","Hello","rgb(18, 52, 86)");
+                await p.Wait(In(value+".dirty&&"+value+".saved.value==='Guide'"));
+                That((await p.Eval(In("readSnapshot("+J(ns+"Guide")+").then(r=>r.fields.En.value==='Guide')")))!.GetValue<bool>(),
+                    "Private translation reached the confirmed snapshot on restart");
                 await p.Wait(In("layoutValue(conceptState.settings,'DefaultContentLanguage')==='ko'&&JSON.parse("+field+".saved.value).displayNameRefs[0].id==="+J(ns+"Guide")));
                 That(Frames(store).Count==2&&host.Results==0,"Restart committed a draft or ran a build");Same(source,original);
             }catch{await Diagnostics(p);throw;}
         }
-        pass("Home display language: automatic and ten explicit choices, app vs manual preview, localized Finder queries and styled fallback, closed draft, no writes or target change, clean profile and same-origin host/browser restart");
+        pass("Home display language: automatic and ten explicit choices, app vs manual preview, localized Finder queries and styled fallback, closed draft, no writes or target change, clean profile, private draft restored separately from the confirmed translation on host/browser restart");
     }
 }
