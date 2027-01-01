@@ -35,3 +35,29 @@ Closing a room stops admission, withdraws pending invitations, drops
 clients and invalidates their continuations. Game state survives until the
 host exits. For persistence or separately provisioned private transport
 use SessionCheckpoint and MultiPlay directly.
+
+## Owner to server calculations
+
+The optional Lobby provider and the owned-seat-v1 policy on ControlBody
+support a cooperative server call from a joined **separate Play**. The seat
+belongs to one authenticated socket. A name, a button, a local host seat,
+an editor login or an MCP grant cannot substitute for that socket.
+
+Only an explicit server execution contract on a linked project function
+publishes a dispatch entry. The linker pins the target, typed contract, graph
+and selected dependency bodies. Use the same build on both peers. The sender
+passes only integer arguments. The host supplies the function body and returns
+the integer result and named outputs on that connection. Each invited seat can
+call all such published calculations. Do not use them to expose secrets.
+There is no project object, storage path or recipient parameter. The normal
+frame owner applies the result to its own states.
+
+Each connection has a fresh channel and strictly ordered requests. Revocation
+and close use the normal MultiPlay lease checks. Cancellation can discard an
+issued result but cannot retract a calculation already executed by the host.
+There is no automatic retry or local fallback. The host does not push calls
+to clients, replicate objects or broadcast. Opening a room is still explicit.
+
+The CLI fixture in tests/packs/fixtures/owned-seats exercises two authenticated
+loopback connections and replay, wrong-channel and revocation handling. The
+local-mcp-room acceptance section builds and runs the actual authored graph.

@@ -1,0 +1,8 @@
+implementation Test.Seats::Entry for Test.Seats::Start () -> int {
+ import Confectory.RoomControls::Toggle as Toggle (string) -> int;
+ import Confectory.RoomControls::Offer as Offer (string,string) -> int;
+ import Confectory.MultiPlay::Connect as Connect (string,string) -> string;
+ import Confectory.MultiPlay::Exchange as Exchange (string,string) -> string;
+ import Confectory.MultiPlay::Revoke as Revoke (string,string) -> string;
+ body common "Entry.csbody";
+}

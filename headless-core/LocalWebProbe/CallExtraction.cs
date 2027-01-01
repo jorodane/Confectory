@@ -14,6 +14,7 @@ internal sealed partial class FunctionCreation
            Replacement(owner,current,visible)?.Chain is not {Linear:{} sites} chain)return null;
         var rows=JsonNode.Parse(current.GetRawText())!.AsArray();
         var header=rows[0]!.AsObject();
+        if(header.ContainsKey("executionTarget"))return null;
         var layout=header["layout"] as JsonArray;
         var defs=header["localFunctions"] as JsonArray??new JsonArray();
         var inputs=new JsonArray();var args=new JsonObject();var outputs=new JsonArray();

@@ -25,6 +25,7 @@ public static class BlueprintAsync
         sig.Args.All(p=>p.Mode is null or "out" && p.Type is "bool" or "int" or "string");
     internal static bool AcceptsFrameImport(string lifetime,Element fn)=>
         Frame(fn)==lifetime||lifetime=="cooperative"&&FrameSafeCalculation(fn);
+    public static bool Server(Element fn)=>Read(fn)?["executionTarget"]?.GetValue<string>()=="server";
     public static bool Cooperative(Element fn)=>Frame(fn)=="cooperative";
     public static string CancelInterface(string id)=>"global::Confectory.Contracts."+Generation.Symbol(id)+".ICancellableInvoke";
     public const string Token="__frameCancellation";
@@ -38,6 +39,10 @@ public static class BlueprintAsync
         if (value.Value.ValueKind != JsonValueKind.String || JsonNode.Parse(value.Value.GetString()!) is not JsonObject document || !(
                 document.Count==2 && document["schema"]?.GetValue<int>()==1 ||
                 (document.Count==3 && document["schema"]?.GetValue<int>()==2 ||
+                 document.Count==4 && document["schema"]?.GetValue<int>()==4 &&
+                 document["executionTarget"]?.GetValue<string>()=="server" && document["frame"]?.GetValue<string>()=="cooperative" &&
+                 signature.Return=="int" && signature.Args.Count is >=1 and <=4 && signature.Args.Any(a=>!a.IsOut) &&
+                 signature.Args.All(a=>a.Type=="int") ||
                  document.Count==4 && document["schema"]?.GetValue<int>()==3 &&
                  document["intervalInputs"] is JsonArray {Count:>0} gaps &&
                  gaps.All(n=>n is JsonValue input && input.TryGetValue<string>(out var name)&&

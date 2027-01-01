@@ -84,6 +84,7 @@ internal sealed partial class FunctionCreation
     }
     static string PackAlias(string id)=>"WidgetPack_"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                         System.Text.Encoding.UTF8.GetBytes(id)))[..24];
+    bool seatPolicy;
     void AdmitPackCalls(ReconstructionInputs inputs,string? preview=null)
     {
         if(!ProjectWidgetScope||inputs.Approval==null||!ValidPanelImports())return;
@@ -134,10 +135,12 @@ internal sealed partial class FunctionCreation
                     if(impl.Parent!=null||impl.Function!=id||!sig.Matches(impl.Signature))continue;
                     if(frame!=null&&(impl.Bodies.Values.Any(b=>b.SourceKind!="blueprint")))continue;
                     var targets=new SortedDictionary<string,string>(StringComparer.Ordinal);
+                    bool server=preview==null;
                     var sites=new HashSet<string>(StringComparer.Ordinal);
                     foreach(string target in project.Targets.Keys){
                         var plan=new Planner(registry,target);
                         plan.Bind(project.Entry!,id);
+                        server&=Generation.SupportsSeatCalls(plan);
                         if(plan.Bindings[new(project.Entry!,id)].Implementation!=impl.Id||
                            plan.Implementations.Values.Any(e=>PackPaths.Namespace(e.Id)==project.Namespace||
                                (e.Bodies.GetValueOrDefault(target)??e.Bodies.GetValueOrDefault("common"))?.SourceKind!=(frame!=null?"blueprint":"csharp"))||
@@ -163,6 +166,7 @@ internal sealed partial class FunctionCreation
                     }
                     if(frame!=null&&impl.Imports.Count>0&&!CaptureFrameRoute(registry,f,impl,inputs,root,sites))continue;
                     if(resource is {} profile)referenceCalls.Add(id,profile);
+                    if(server)seatPolicy=true;
                     packDeclarations.Add(id,source);
                     CaptureRoute(registry,f,impl,inputs,root,sites);
                     linkedPackSites[id]=sites.ToArray();

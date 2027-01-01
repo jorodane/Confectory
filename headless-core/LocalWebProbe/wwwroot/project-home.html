@@ -7421,6 +7421,7 @@ function appendCallLayout(parent,calls,definition=null){
   const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';
   pre.dataset.reviewSequence='';
   const lines=[definition?'지역 함수 본문 · '+definition.name+' ['+definition.id+']':'제안된 실행 순서'];
+  if(calls[0].executionTarget==='server')lines.push('서버 실행 · 인증된 참가자가 입력한 정수를 호스트에서 계산하고 해당 참가자에게만 결과를 전달합니다.');
   if(calls[0].async)lines.push('비동기 · 협력적 취소 · 완료 시 반환과 출력 전달');
   for(const row of calls[0].locals||[])lines.push('지역 변수 '+row.name+' ['+row.id+'] · '+row.type+' ← '+JSON.stringify(row.initial.constant));
   const source=v=>v.local?'지역 변수 '+v.local:v.binary?'('+v.binary.operands.map(source).join(' '+v.binary.operator+' ')+')':v.item?'현재 항목 · '+v.item:v.index?'반복 순번 i · '+v.index:v.node||v.input&&('입력 '+v.input)||JSON.stringify(v.constant);

@@ -1,0 +1,37 @@
+var app=AppDomain.CurrentDomain;
+int count=0;
+string key=new string('a',64);
+app.SetData("Confectory.Execution.Server",new System.Collections.Generic.Dictionary<string,Func<int[],int[]>>{
+    [key]=pins=>{count++;return new int[]{pins[0]*3};}
+});
+void Require(bool ok){if(!ok)throw new InvalidOperationException("Unexpected dispatch");}
+Require(calls.Toggle.Invoke("Session")==1);
+var state=(object[])app.GetData("Confectory.RoomControls.Active")!;
+(string,string) Join(string user){
+    Require(calls.Offer.Invoke("Session",user)==2);
+    var invite=((System.Collections.Generic.Dictionary<string,string>)state[2])[user];
+    string handle=calls.Connect.Invoke(invite,user);
+    return (handle,(string)((object[])app.GetData("Confectory.MultiPlay.Client."+handle)!)[5]);
+}
+bool Submit(string client,string identity,int number,int input,string route,bool impersonate=false){
+    var request=new System.Text.Json.Nodes.JsonObject{["identity"]=identity,["route"]=route,["number"]=number,["pins"]=new System.Text.Json.Nodes.JsonArray(input)};
+    if(impersonate)request["participant"]="B";
+    var reply=System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(client,request.ToJsonString()))!;
+    return reply["identity"]?.ToString()==identity&&reply["values"]![0]!.GetValue<int>()==input*3;
+}
+var (a,one)=Join("A");
+var (b,two)=Join("B");
+Require(!Submit(a,two,1,4,key));
+Require(!Submit(a,one,1,4,key,true));
+Require(Submit(a,one,1,4,key));
+Require(!Submit(a,one,1,4,key));
+Require(!Submit(b,two,1,5,new string('b',64)));
+Require(Submit(b,two,2,6,key));
+Require(count==2);
+calls.Revoke.Invoke((string)state[1],"A");
+bool ok=false;
+try{ok=Submit(a,one,2,7,key);}catch(Exception){}
+Require(!ok&&Submit(b,two,3,8,key)&&count==3);
+Require(calls.Toggle.Invoke("Session")==0);
+Console.WriteLine("PASS two seats, spoof, replay, unknown contract, revocation and surviving seat");
+return 0;

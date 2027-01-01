@@ -21,7 +21,8 @@ internal sealed partial class FunctionCreation
     static string FrameClause(Composition? chain)
     {
         if(chain?.Mode is not {} mode)return "";
-        var contract=chain.Layout?.IntervalInputs is {Length:>0} intervals
+        var contract=chain.Server?JsonSerializer.Serialize(new{schema=4,completion="done",frame=mode,executionTarget="server"})
+            :chain.Layout?.IntervalInputs is {Length:>0} intervals
             ?JsonSerializer.Serialize(new{schema=3,completion="done",frame=mode,intervalInputs=intervals})
             :JsonSerializer.Serialize(new{schema=2,completion="done",frame=mode});
         return "value blueprintAsync = "+JsonSerializer.Serialize(contract)+"; ";

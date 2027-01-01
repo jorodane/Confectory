@@ -20,6 +20,41 @@ lock(string.Intern(key))
             }
             string state="ready",client="",continuation="";
             var gate=new object();
+            long sequence=0;
+            var serial=new System.Threading.SemaphoreSlim(1,1);
+            // Capture ownership before yielding. Never retarget an old call on resume.
+            async System.Threading.Tasks.Task<int[]> Send(string route,int[] pins,System.Threading.CancellationToken token)
+            {
+                string handle;
+                lock(gate){
+                    if(state!="joined")throw new InvalidOperationException("Join the room before calling the server.");
+                    handle=client;
+                }
+                await serial.WaitAsync(token).ConfigureAwait(false);
+                try{
+                    return await System.Threading.Tasks.Task.Run(()=>{
+                        token.ThrowIfCancellationRequested();
+                        long number;
+                        lock(gate){
+                            if(state!="joined"||client!=handle)throw new InvalidOperationException();
+                            number=checked(++sequence);
+                        }
+                        if(app.GetData("Confectory.MultiPlay.Client."+handle) is not object[] {Length:>5} connection||
+                            connection[5] is not string {Length:32} identity)throw new InvalidOperationException();
+                        var request=System.Text.Json.JsonSerializer.Serialize(new{route,identity,number,pins});
+                        // Always drain an issued exchange. Never retry on uncertain completion.
+                        var reply=System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(handle,request))!;
+                        token.ThrowIfCancellationRequested();
+                        lock(gate){
+                            if(state!="joined"||client!=handle||reply["identity"]?.GetValue<string>()!=identity||
+                               reply["number"]?.GetValue<long>()!=number||reply["route"]?.GetValue<string>()!=route||
+                               reply["values"] is not System.Text.Json.Nodes.JsonArray {Count:>=1 and <=4} values)
+                                throw new InvalidOperationException("No matching server result.");
+                            return System.Text.Json.JsonSerializer.Deserialize<int[]>(values.ToJsonString())!;
+                        }
+                    },token).ConfigureAwait(false);
+                }finally{serial.Release();}
+            }
             int Status(){lock(gate)return state=="joined"?3:state=="busy"?5:4;}
             string Transfer(string op,string data)
             {
@@ -70,11 +105,12 @@ lock(string.Intern(key))
                         catch(System.Security.Authentication.AuthenticationException){result="identity";}
                         catch(System.Net.Sockets.SocketException){result="unavailable";}
                         catch(Exception){result="refused";}
-                        lock(gate){client=next;continuation=proof;state=result;}
+                        lock(gate){client=next;continuation=proof;sequence=0;state=result;}
                     });
                     return Report();
                 }
             }
+            app.SetData("Confectory.Execution.Owner",new Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>(Send));
             app.SetData(key+".Guest",new object[]{room,participant,new Func<int>(Status)});
             app.SetData(channel,new Func<string,string,string>(Transfer));
             return 4;
@@ -88,7 +124,30 @@ lock(string.Intern(key))
         var now=DateTimeOffset.UtcNow;
         var leaf=request.CreateSelfSigned(now.AddMinutes(-1),now.AddDays(1));
         string routeId=RoomPrefix()+Guid.NewGuid().ToString("N"),slot="Confectory.MultiPlay.Pinned."+routeId,host;
-        app.SetData(slot,new object[]{leaf,Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),room});
+        var identity=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        object[] pinned={leaf,identity,room};
+        if(app.GetData("Confectory.Execution.Server") is System.Collections.Generic.Dictionary<string,Func<int[],int[]>> table){
+            Func<string,string> Bind(string seat,string identity)
+            {
+                long last=0;
+                // Listen authenticates and rechecks the lease before each dispatch.
+                // No wire field can choose a different seat, object or handler.
+                return request=>{
+                    const string refused="{\"state\":\"refused\"}";
+                    try{
+                        if(string.IsNullOrEmpty(seat)||System.Text.Json.Nodes.JsonNode.Parse(request) is not System.Text.Json.Nodes.JsonObject {Count:4} call||
+                           call["identity"]?.GetValue<string>()!=identity||call["number"]?.GetValue<long>()!=last+1)return refused;
+                        long number=++last;
+                        if(call["route"]?.GetValue<string>() is not string {Length:64} route||!table.TryGetValue(route,out var invoke)||
+                           call["pins"] is not System.Text.Json.Nodes.JsonArray {Count:>=1 and <=4} pins)return refused;
+                        var values=invoke(System.Text.Json.JsonSerializer.Deserialize<int[]>(pins.ToJsonString())!);
+                        return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,values});
+                    }catch(Exception){return refused;}
+                };
+            }
+            pinned=new object[]{leaf,identity,room,new Func<string,string,Func<string,string>>(Bind)};
+        }
+        app.SetData(slot,pinned);
         try{host=calls.Open.Invoke(routeId,300)[0];}
         catch{leaf.Dispose();throw;}
         finally{app.SetData(slot,null);}

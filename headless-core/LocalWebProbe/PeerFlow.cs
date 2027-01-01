@@ -26,7 +26,8 @@ internal sealed partial class FunctionCreation
                         !visible(new(dispatch.Implementation,SemanticDeclarationCreation.Description))))return false;
         }
         if(replacement is not {} next)return true;
-        if(!LinearCalls(next)||next[0].TryGetProperty("async",out _)!=current[0].TryGetProperty("async",out _))return false;
+        if(!LinearCalls(next)||current[0].TryGetProperty("executionTarget",out _)||
+           next[0].TryGetProperty("executionTarget",out _)||next[0].TryGetProperty("async",out _)!=current[0].TryGetProperty("async",out _))return false;
         // Preserve the approved set of capabilities, including nested and
         // scoped calls. A changed dependency set needs the owner route.
         static HashSet<(string?,string?)> Sites(JsonElement calls)=>RecipeSteps(calls)

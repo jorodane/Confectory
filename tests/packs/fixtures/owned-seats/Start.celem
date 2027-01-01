@@ -1,0 +1,4 @@
+function Test.Seats::Start () -> int {
+ provide Test.Seats::Start with Test.Seats::Entry;
+ provide Confectory.MultiPlay::Handle with Confectory.RoomControls::Lobby;
+}

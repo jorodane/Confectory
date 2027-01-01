@@ -110,12 +110,16 @@ public static partial class Generation
             }
             lines.AppendLine("    internal RunBindings() {").Append(initializers).AppendLine("    }").AppendLine("}");
         }
+        var routes = new StringBuilder();
         foreach (var (key, node) in plan.Bindings.OrderBy(x => x.Key.Owner, StringComparer.Ordinal).ThenBy(x => x.Key.Function, StringComparer.Ordinal))
         {
             var fn = plan.Registry.Get(node.Function, "function"); var sig = fn.Signature!;
             string name = BindingSymbol(key), impl = Implementation(node.Implementation), prefix = sig.Return == "void" ? "" : "return ";
             bool execution = BlueprintExecutionBranches.Has(fn);
-            if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl, plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function"), scoped);
+            var original = plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function");
+            if (BlueprintAsync.Server(fn) || BlueprintAsync.Server(original))
+                ServerBinding(plan, lines, routes, fn, original, node, name, impl, scoped);
+            else if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl, plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function"), scoped);
             else {
             lines.AppendLine($"internal sealed class {name} : {(execution ? BlueprintExecutionBranches.Interface(fn.Id) : Interface(fn.Id))}"); lines.AppendLine("{");
             if (scoped) RunConstructor(lines, name);
@@ -132,6 +136,12 @@ public static partial class Generation
                 lines.AppendLine($"    public {(BlueprintAsync.Has(fn) ? ImportInterface(plan.Registry.Get(imported[1], "function")) : Interface(imported[1]))} {alias} => new {BindingSymbol(new(imported[0], imported[1]))}({parameter});");
             lines.AppendLine("}");
         }
+        if(routes.Length!=0)prologue += """
+
+            var __routes = new global::System.Collections.Generic.Dictionary<string,global::System.Func<int[],int[]>>(global::System.StringComparer.Ordinal);
+            """ + "\n" + routes + """
+            global::System.AppDomain.CurrentDomain.SetData("Confectory.Execution.Server", __routes);
+            """;
         string entry = plan.Registry.Project.Entry!;
         string invocation = $"new {BindingSymbol(new(entry, entry))}().Invoke()";
         lines.AppendLine("internal static class Program"); lines.AppendLine("{"); var entryFunction = plan.Registry.Get(entry);

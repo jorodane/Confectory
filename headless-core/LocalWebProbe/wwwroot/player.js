@@ -113,7 +113,12 @@ window.addEventListener('DOMContentLoaded',()=>{
  async function act(verb){
    if(busy||ended||!dlg.open)return;
    busy=true;const n=version,data=verb==='join'?field.value.trim():'';
-   if(verb==='join')field.value='';
+   // Repeated invitations can produce the very same rejection. Retire
+   // the previous result synchronously, before the next network turn.
+   if(verb==='join'){
+     field.value='';notice.textContent=messages.busy;
+     field.readOnly=true;$('transfer-join').disabled=true;
+   }
    try{
      const result=await request('/play/private-transfer',{verb,data,epoch:job.frame.epoch});
      if(n!==version||!dlg.open)return;
@@ -132,7 +137,10 @@ window.addEventListener('DOMContentLoaded',()=>{
      }
      if(input)field.focus();
    }catch{if(n===version)notice.textContent='요청을 확인할 수 없습니다. 입력이나 클립보드 권한을 확인하세요.'}
-   finally{busy=false}
+   finally{
+     if(verb==='join'){field.readOnly=false;$('transfer-join').disabled=false}
+     busy=false;
+   }
  }
  $('transfer-open').onclick=e=>{if(e.isTrusted&&!busy){version++;field.value='';dlg.showModal();void act('status')}};
  $('transfer-close').onclick=()=>dlg.close();

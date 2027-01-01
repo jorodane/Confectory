@@ -78,7 +78,7 @@ internal sealed partial class FunctionCreation
            !calls[0].TryGetProperty("async",out _))return null;
         if(FrameClause(before.Chain)!=FrameClause(after.Chain)){
             if(before.Chain!.Linear==null||after.Chain!.Linear==null||mapping||provedPermutation||
-               before.Chain.Mode!=null&&after.Chain.Mode!=null||
+               before.Chain.Mode!=null&&after.Chain.Mode!=null&&before.Chain.Server==after.Chain.Server||
                before.Chain.Layout?.IntervalInputs is {Length:>0}||after.Chain.Layout?.IntervalInputs is {Length:>0}||
                after.Chain.Mode!=null&&!calls[0].TryGetProperty("async",out _)||
                before.Chain.Mode!=null&&!composed[id][0].TryGetProperty("async",out _)||
@@ -151,8 +151,9 @@ internal sealed partial class FunctionCreation
             if(!overlay.TryAdd(c.Target.ObjectId,c.Value.GetProperty("calls")))return false;
         return ValidMethodBodies(overlay)&&overlay.Keys.All(id=>Dependencies(id,null,overlay:overlay)!=null);
     }
-    bool ChangesExecution(RevisionChange cmd)=>Replacement(cmd.Target.ObjectId,cmd.Value.GetProperty("calls"))?.Chain?.Mode
-        !=frameFunctions.GetValueOrDefault(cmd.Target.ObjectId)?.Frame?.Mode;
+    bool ChangesExecution(RevisionChange cmd)=>
+        FrameClause(Replacement(cmd.Target.ObjectId,cmd.Value.GetProperty("calls"))?.Chain)
+        !=FrameClause(Replacement(cmd.Target.ObjectId,composed[cmd.Target.ObjectId])?.Chain);
     bool ExactPair(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)=>
         (commit.Author=="owner"&&commit.WorkerOrigin is null or {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null}||
          commit.WorkerOrigin==null&&System.Text.RegularExpressions.Regex.IsMatch(commit.Author,@"\A[\p{L}\p{Nd}_-]{1,48}-[0-9A-F]{12}\z")&&

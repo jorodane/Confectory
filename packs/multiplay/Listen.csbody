@@ -46,6 +46,7 @@ var workers=new System.Collections.Generic.List<System.Threading.Tasks.Task>();
 void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
 {
     string participant="",lease="";
+    Func<string,string>? seatCall=null;
     bool joined=false;
     void Leave()
     {
@@ -98,7 +99,13 @@ void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
                     Save();
                 }
                 catch{if(durable!=null)Fence();throw;}
-                reply=System.Text.Json.JsonSerializer.Serialize(new{state="joined",resume=lease});
+                // Only the pinned ephemeral owner can supply a seat policy.
+                // It is scoped to this socket, and never receives the resume proof.
+                if(ephemeral is {Length:>3} && ephemeral[3] is Func<string,string,Func<string,string>> bind){
+                    string channel=Guid.NewGuid().ToString("N");
+                    seatCall=bind(participant,channel);
+                    reply=System.Text.Json.JsonSerializer.Serialize(new{state="joined",resume=lease,channel});
+                }else reply=System.Text.Json.JsonSerializer.Serialize(new{state="joined",resume=lease});
             }
         }
         Write(stream,reply);
@@ -119,7 +126,8 @@ void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
                     if(stop.IsCancellationRequested||authority("live",participant,lease)!=participant)return;
                     try
                     {
-                        result=calls.Handle.Invoke(gameRoom,participant,"message",request);
+                        result=seatCall!=null&&System.Text.Json.Nodes.JsonNode.Parse(request)?["route"]!=null
+                            ?seatCall(request):calls.Handle.Invoke(gameRoom,participant,"message",request);
                         Save();
                     }
                     catch

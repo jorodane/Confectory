@@ -61,7 +61,7 @@ try
         config["proof"]=prefix+reply["resume"]!.GetValue<string>();
     }
     string token=Guid.NewGuid().ToString("N");
-    AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Client."+token,new object[]{socket,stream,new object(),maxBytes,admitted?config.ToJsonString():""});
+    AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Client."+token,new object[]{socket,stream,new object(),maxBytes,admitted?config.ToJsonString():"",admitted?reply["channel"]?.GetValue<string>()??"":""});
     return token;
 }
 catch{socket.Dispose();throw;}

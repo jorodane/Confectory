@@ -18,7 +18,7 @@ internal sealed partial class FunctionCreation
     internal sealed record Composition(Callee First,Callee Second,string? Input,Callee? Join=null,
         IReadOnlyDictionary<string,string>? Sources=null,Callee? Guard=null,Callee? Before=null,
         IReadOnlyDictionary<string,JsonElement>? Bindings=null,
-        IReadOnlyList<(string Cell,Callee Function)>? Linear=null,JsonElement? Exports=null,CallLayout? Layout=null,string? ExecutionMode=null)
+        IReadOnlyList<(string Cell,Callee Function)>? Linear=null,JsonElement? Exports=null,CallLayout? Layout=null,string? ExecutionMode=null,bool Server=false)
     {
         // Each role is a call occurrence. Only the typed import is shared.
         internal IEnumerable<(string Cell,Callee Function)> Sites
@@ -289,6 +289,8 @@ internal sealed partial class FunctionCreation
     {
         bool asynchronous=steps[0].TryGetProperty("async",out var setting);
         if(asynchronous&&setting.ValueKind!=JsonValueKind.True)return null;
+        bool server=steps[0].TryGetProperty("executionTarget",out _);
+        if(server&&(!seatPolicy||!asynchronous||StringAt(steps[0],"executionTarget")!="server"||visible?.Invoke(EntryBody)==false))return null;
         var declaration=SequenceSignature(steps[0],type,true);
         if(declaration==null)return null;
         bool named=steps[0].TryGetProperty("exports",out var exports);
@@ -304,6 +306,7 @@ internal sealed partial class FunctionCreation
             if(slots.Count==0){
                 keys.Add("parameters");
                 if(asynchronous)keys.Add("async");
+                if(server)keys.Add("executionTarget");
                 if(named)keys.Add("exports");
                 if(declared)keys.Add("locals");
                 if(privateCalls)keys.Add("localFunctions");
@@ -341,9 +344,15 @@ internal sealed partial class FunctionCreation
         // Two scopes need two separate functions. Never silently use the first.
         if(tree==null||slots.Select(s=>s.Function).Concat(tree.Imports).GroupBy(fn=>fn.Id,StringComparer.Ordinal)
            .Any(g=>g.Select(fn=>fn.ReceiverScope).Distinct().Skip(1).Any()))return null;
+        // RoomControls owns only the authenticated seat, never a project
+        // receiver. Keep the bounded calculation independent of game state.
+        if(server&&(privateCalls||declared||structured&&layout.EnumerateArray().Any(v=>v.ValueKind!=JsonValueKind.String)||
+           declaration.Signature.Return!="int"||declaration.Signature.Args.Count>4||
+           declaration.Signature.Args.Any(p=>p.Type!="int")||
+           slots.Any(s=>!s.Function.FrameSafe||s.Function.ReceiverScope!=null||binaryCalls.Contains(s.Function.Id))))return null;
         bool lower=privateCalls||structured||declared||slots.Any(s=>s.Function.Signature.Args.Any(p=>p.IsOut));
         return new(declaration.Signature,"return value;",true,new(slots[0].Function,slots[slots.Count>1?1:0].Function,null,
-            Bindings:maps,Linear:slots,Exports:named?exports.Clone():null,Layout:lower?tree:null,ExecutionMode:mode));
+            Bindings:maps,Linear:slots,Exports:named?exports.Clone():null,Layout:lower?tree:null,ExecutionMode:mode,Server:server));
     }
 
     Definition? Compose(JsonElement request,Func<RevisionTarget,bool>? visible=null,string? replacing=null,Func<RevisionTarget,bool>? writable=null)

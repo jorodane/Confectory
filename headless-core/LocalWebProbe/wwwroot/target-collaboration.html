@@ -13669,14 +13669,14 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   let layout=structuredClone(chain?.calls[0].layout||steps.map(c=>c.cell)),top=[],problem='';
   // Legacy frame-only recipes derive their mode from their calls. Keep
   // those receipts unchanged until the user actually changes the setting.
-  let asynchronous=!!chain?.calls[0].async;
+  let asynchronous=!!chain?.calls[0].async,executionTarget=scope?'local':chain?.calls[0].executionTarget||'local';
   const cooperative=()=>asynchronous||scope?.def.frameMode==='cooperative';
   const modeOfBody=()=>asynchronous?'cooperative':scope?.def.frameMode||fn(steps[0]?.id)?.frame?.mode;
-  const snapshot=()=>structuredClone({asynchronous,steps,layout,raw,parameters,exports,locals,privateFns,scroll:body.scrollTop,outputScroll:rail.scrollTop});
+  const snapshot=()=>structuredClone({asynchronous,executionTarget,steps,layout,raw,parameters,exports,locals,privateFns,scroll:body.scrollTop,outputScroll:rail.scrollTop});
   function rewind(stack,opposite){
     if(!stack.length)return;
     opposite.push(snapshot());
-    const old=stack.pop();layout=old.layout;asynchronous=old.asynchronous;
+    const old=stack.pop();layout=old.layout;asynchronous=old.asynchronous;executionTarget=old.executionTarget;
     for(const [to,from] of [[steps,old.steps],[parameters,old.parameters],[exports,old.exports],[locals,old.locals],[privateFns,old.privateFns]])
       to.splice(0,to.length,...from);
     raw.clear();for(const [k,v] of old.raw)raw.set(k,v);
@@ -14473,6 +14473,24 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         mutate(()=>{asynchronous=desired});
         $('linear-async').focus({preventScroll:true});
       };
+      const targetLabel=document.createElement('label'),target=document.createElement('select');
+      target.id='linear-target';targetLabel.append('실행 위치 ',target);
+      target.add(new Option('로컬 호출','local'));
+      target.add(new Option('서버 (Server)','server'));
+      target.value=executionTarget;
+      target.disabled=setting.disabled||!rules.serverCalls;
+      target.title=!rules.serverCalls?'서버 호출에는 참가자 자리를 인증하는 RoomControls와 Lobby가 필요합니다.':
+        setting.disabled?label.title:'초대를 받은 참가자만 서버의 정수 계산을 호출합니다. 객체 복제와 클라이언트 전달은 지원하지 않습니다.';
+      target.onchange=()=>{
+        const next=target.value;
+        mutate(()=>{executionTarget=next;if(next==='server')asynchronous=true});
+        $('linear-target').focus({preventScroll:true});
+      };
+      if(executionTarget==='server'){
+        setting.disabled=true;label.title='서버 응답은 비동기로 받습니다.';
+        targetLabel.append(' · 인증된 참가자만 호출');
+      }
+      params.prepend(targetLabel,document.createElement('br'));
       label.append(setting,' 비동기');params.prepend(' · ');params.prepend(label);
     }
     parameters.forEach((arg,i)=>{
@@ -14495,7 +14513,8 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     });
     if(!chain&&!seed&&parameters.length+exports.length<rules.maxInputs)params.append(button('입력 추가',()=>{parameters.push({name:'',type:'int'});render()}));
     const declarations=document.createElement('fieldset');
-    declarations.style.minWidth='0';declarations.append('지역 변수 · 호출마다 초기화');box.append(declarations);
+    declarations.style.minWidth='0';declarations.append('지역 변수 · 호출마다 초기화');
+    if(executionTarget==='local'||locals.length)box.append(declarations);
     for(const local of locals){
       const row=document.createElement('div'),input=document.createElement('input');
       const id=local.id;row.dataset.localId=id;declarations.append(row);
@@ -14523,7 +14542,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       exposed(row,id,local.name+' · '+local.type+' · '+id);
     }
     declarations.append(button('지역 변수 추가',()=>mutate(()=>declareLocal(null,'int',null)),locals.length>=rules.maxLocals));
-    if(!scope){
+    if(!scope&&executionTarget==='local'){
       const mode=modeOfBody();
       const add=button((mode?'새 비동기 지역 함수':'새 지역 함수')+' · 입력과 출력 정의',()=>editBody({id:crypto.randomUUID().replaceAll('-',''),name:'새 지역 함수',parameters:[],...(mode?{frameMode:mode}:{})},null,true),privateFns.length>=32);
       add.id='local-create';box.append(add);
@@ -14597,7 +14616,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         if(iteration&&f.outputs?.length||branch&&(f.result!=='bool'||f.outputs?.length))continue;
         if(basis&&(JSON.stringify((basis.outputs||[]).map(p=>[p.name,p.type]))!==JSON.stringify((f.outputs||[]).map(p=>[p.name,p.type]))||basis.result!==f.result||basis.inputs.length!==f.inputs.length||basis.inputs.some((p,j)=>p.type!==f.inputs[j].type)))continue;
         if(cooperative()){
-          if(!f.frameSafe&&f.frame?.mode!=='cooperative'&&f.id!==c.id)continue;
+          if(!f.frameSafe&&(executionTarget==='server'||f.frame?.mode!=='cooperative')&&f.id!==c.id)continue;
         }else if(chain&&(chain.calls[0].async?undefined:signature?.frame?.mode)!==f.frame?.mode)continue;
         const timing=f.frame?(f.frame.mode==='cooperative'?' · 비동기 · 취소 가능':' · 비동기 · 취소 미지원'):'';
         pick.add(new Option(f.origin==='object'?'실행 객체 · '+f.id+' · '+f.owner:(f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.list?'목록 · ':f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.id===c.id&&c.arguments[targetPin]?{...f.receiver,route:boundPath(c,f.receiver)}:f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+(f.editorName?f.editorName+' · ':'')+f.id+' '+showType(f.signature)+timing,f.id));
@@ -14715,7 +14734,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
             ' 프로젝트나 초안에는 쓰지 않습니다.':' · 수신자의 초기화된 속성을 읽습니다. 프로젝트 값은 변경하지 않습니다.');
         group.append(info);
       }
-      if(active&&!c.outputStore&&!c.arguments[targetPin]&&!active.calls?.[0]?.parameters?.some(p=>p.supplier)&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
+      if((executionTarget==='local'||c.localFunctionId)&&active&&!c.outputStore&&!c.arguments[targetPin]&&!active.calls?.[0]?.parameters?.some(p=>p.supplier)&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
         const local=picker(group,'linear-local-'+key,'지역 함수');
         if(!active.local)local.add(new Option('공개 함수 직접 호출',''));
         for(const d of library.filter(d=>contract(d).feature===c.id)){
@@ -14922,6 +14941,13 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         ...(step.onCompletionOf?{onCompletionOf:step.onCompletionOf}:{}),...(f.packVersion?{packVersion:f.packVersion}:{}),...(i?{}:{parameters}),arguments:args};
     });
     if(asynchronous)calls[0].async=true;
+    if(executionTarget==='server'){
+      if(!rules.serverCalls||!asynchronous)throw Error('서버 실행 권한과 참가자 연결 팩을 확인하세요.');
+      if(parameters.length+exports.length>4||[...parameters,...exports].some(p=>p.type!=='int')||top.at(-1)?.result!=='int'||
+          locals.length||privateFns.length||layout.some(t=>typeof t!=='string')||steps.some(s=>!fn(s.id)?.frameSafe||s.receiverScope))
+        throw Error('서버는 순서대로 연결한 팩 계산만 지원합니다. 입력과 출력은 합계 네 개까지, 반환값을 포함해 정수만 사용하세요.');
+      calls[0].executionTarget=executionTarget;
+    }
     if(exports.length){
       const names=new Set(parameters.map(p=>p.name));
       for(const pin of exports){
@@ -14988,7 +15014,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     save.disabled=true;trace();
     try{
       const calls=checkedCalls();
-      const same=chain&&calls[0].async===chain.calls[0].async&&JSON.stringify(calls[0].localFunctions)===JSON.stringify(chain.calls[0].localFunctions)&&JSON.stringify(calls[0].locals)===JSON.stringify(chain.calls[0].locals)&&JSON.stringify(calls[0].layout)===JSON.stringify(chain.calls[0].layout)&&exports.every((p,i)=>p.node===chain.calls[0].exports[i].node)&&calls.length===chain.calls.length&&calls.every((c,i)=>{
+      const same=chain&&calls[0].executionTarget===chain.calls[0].executionTarget&&calls[0].async===chain.calls[0].async&&JSON.stringify(calls[0].localFunctions)===JSON.stringify(chain.calls[0].localFunctions)&&JSON.stringify(calls[0].locals)===JSON.stringify(chain.calls[0].locals)&&JSON.stringify(calls[0].layout)===JSON.stringify(chain.calls[0].layout)&&exports.every((p,i)=>p.node===chain.calls[0].exports[i].node)&&calls.length===chain.calls.length&&calls.every((c,i)=>{
         const old=chain.calls[i];return JSON.stringify(old.outputStore)===JSON.stringify(c.outputStore)&&old.receiverScope?.binding===c.receiverScope?.binding&&old.localFunctionId===c.localFunctionId&&old.cell===c.cell&&old.id===c.id&&old.onCompletionOf===c.onCompletionOf&&Object.keys(old.arguments).length===Object.keys(c.arguments).length&&Object.keys(c.arguments).every(k=>JSON.stringify(c.arguments[k])===JSON.stringify(old.arguments[k]));
       });
       save.disabled=!!same||!!workerGroup;

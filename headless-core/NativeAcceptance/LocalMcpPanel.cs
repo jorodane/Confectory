@@ -39,6 +39,7 @@ sealed partial class Scenarios
         string? binaryId=null;
         string source=Path.Combine(tools.Root,consumer?"other-project":hostTarget is null?"mcp-panel":"mcp-panel-guest"),store=source+"-store",config=source+"-home.json",instances=source+"-instances";
         if(binary)instances=Path.Combine(tools.Root,"pack-profile");
+        string proofFile=Path.Combine(tools.Root,"seat-calls.txt");
         var blank=Path.Combine(tools.Repo,"examples","blank-panel");
         void Copy(string from,string dest)
         {
@@ -65,13 +66,22 @@ sealed partial class Scenarios
             Write(source,"Start.celem",File.ReadAllText(Path.Combine(blank,"Start.celem")).Replace("}",
                 "provide Confectory.MultiPlay::Handle with Confectory.RoomControls::Lobby; }"));
         }
-        if(paced){
+        if(paced||roomControls){
             foreach(var name in new[]{"Range","Offset"}){
                 string dir="integer-"+name.ToLowerInvariant();
                 Copy(Path.Combine(tools.Repo,"packs",dir),Path.Combine(source,"packs",dir));
                 manifest=manifest.Replace("element Start ",$"registry Confectory.Integer{name} \"packs/{dir}/pack.cpack\"; element Start ");
             }
             manifest=manifest.Replace("element Start ","dependency Confectory.IntegerOffset version \"1\"; element Start ");
+        }
+        if(roomControls){
+            // The same isolated fixture in both builds records the executing
+            // process externally. Neither linked program gets a role flag.
+            var folder=Path.Combine(source,"packs","integer-offset");
+            Write(folder,"Compute.csbody","System.IO.File.AppendAllText("+J(proofFile)+",Environment.ProcessId.ToString()+System.Environment.NewLine);\n"+
+                File.ReadAllText(Path.Combine(folder,"Compute.csbody")));
+        }
+        if(paced){
             string folder=Path.Combine(source,"packs","timing");Directory.CreateDirectory(folder);
             foreach(string file in Directory.GetFiles(Path.Combine(tools.Repo,"packs","timing")).Where(path=>Path.GetExtension(path) is ".celem" or ".cpack" or ".json"))
                 HostTools.WriteFixture(Path.Combine(folder,Path.GetFileName(file)),File.ReadAllBytes(file));
@@ -178,7 +188,8 @@ sealed partial class Scenarios
             That(review["revision"].I()==revisionExpected&&review["target"].S()==target,"Wrong revision/target");
             if(roomControls){
                 var routes=review["authored"]!["packImports"]!.AsArray();
-                That(routes.Count==3&&routes.All(r=>r!["id"].S().StartsWith("Confectory.RoomControls::")&&r["version"].S()=="0.1.0"),
+                That(routes.Count==4&&routes.Count(r=>r!["id"].S().StartsWith("Confectory.RoomControls::")&&r["version"].S()=="0.1.0")==3&&
+                    routes.Any(r=>r!["id"].S()=="Confectory.IntegerOffset::Apply"&&r["version"].S()=="1"),
                     "Approval missing room imports");
             }
             else if(projectSlot){
@@ -312,6 +323,7 @@ sealed partial class Scenarios
                 await game.Capture(Path.Combine(tools.Evidence,"function-triple.png"));
             }
             else if(roomControls&&hostTarget!=null){
+                int guestPid=await host.FrameProcess(playerJob);
                 await game.KeyPress("a","KeyA",65);await State(1,4);
                 await game.Wait("!document.getElementById('transfer-open').hidden");
                 await game.PointerClick(UI("transfer-open"));
@@ -333,6 +345,9 @@ sealed partial class Scenarios
                 await Join(Modified("until",""),"만료");
                 await Join(spentOffer!,"회수");
                 await Join(validOffer!,"참가했습니다");
+                await game.PointerClick(UI("transfer-close"));await game.Wait("document.activeElement===canvas");
+                await game.KeyPress("b","KeyB",66);await State(2,9);
+                await game.PointerClick(UI("transfer-open"));
                 await game.Capture(Path.Combine(tools.Evidence,"room-joined.png"));
                 await game.PointerClick(UI("transfer-leave"));
                 await game.Wait("!document.getElementById('transfer-resume').hidden");
@@ -340,7 +355,11 @@ sealed partial class Scenarios
                 await game.Wait("!document.getElementById('transfer-leave').hidden");
                 await game.PointerClick(UI("transfer-close"));
                 await game.Wait("document.activeElement===canvas");
-                await game.KeyPress("a","KeyA",65);await State(2,3);
+                await game.KeyPress("a","KeyA",65);await State(3,3);
+                await game.KeyPress("b","KeyB",66);await State(4,8);
+                await game.KeyPress("b","KeyB",66);await State(5,13);
+                That(File.ReadAllLines(proofFile).All(x=>int.Parse(x)!=guestPid),"Server body ran on guest");
+                await game.Capture(Path.Combine(tools.Evidence,"seat-result.png"));
                 That(!(await game.Eval("document.body.innerText.includes('CF-GAME-1.')||JSON.stringify(job.frame).includes('CF-GAME-1.')"))!.GetValue<bool>(),"Transfer leaked to frame");
                 Console.WriteLine("ROOM joined separate Play, address, scope, pin, withdrawn and expired refused, disconnected, rotated resume, status=3");
             }
@@ -376,7 +395,13 @@ sealed partial class Scenarios
                 await PanelScenario(true,roomControls:true,hostTarget:player,validOffer:live,spentOffer:withdrawn);
                 await browser.Send("Page.bringToFront",session:session);
                 await game.Eval("(()=>{canvas.focus();return true})()");await game.Wait("document.hasFocus()&&document.activeElement===canvas");
-                await game.KeyPress("Enter","Enter",13);await State(13,0);
+                int hostPid=await host.FrameProcess(playerJob);
+                var invoked=File.ReadAllLines(proofFile);
+                That(invoked.Length==6&&invoked.All(x=>int.Parse(x)==hostPid),"Unexpected executor or duplicate call");
+                await game.KeyPress("b","KeyB",66);await State(13,2);
+                await game.KeyPress("Enter","Enter",13);await State(14,0);
+                That(File.ReadAllLines(proofFile).Length==6,"Host impersonated an owner");
+                Console.WriteLine("SEAT host only: 3 authenticated calls, 6 cells, guest 4 -> 9, resume 3 -> 8 -> 13, direct host refused");
                 Console.WriteLine("ROOM Play open, invite, accept, close, reopen, missing ticket, new invitation, restored seat, close");
             }
             else if(paced)await PlayPaced(game,State);
@@ -599,6 +624,62 @@ sealed partial class Scenarios
                 await Routes("2",true);
                 await AdoptRoom(await Routes("0.1.0",false),3);
                 That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==3,"Room bindings split");
+                widgetRoom=await GetRoom();
+                await AdoptRoom(await client.Tool(bind,new{scopeId,projectId=project,revision=3,root,id="Compute",label="합산",key="KeyB",
+                    y=widgetRoom["add"]!["freeY"]![0].I(),source=root,type="int",function="Calculate",input="n",expression="n + 0"}),4);
+                widgetRoom=await GetRoom();
+                That(widgetRoom["compose"]!["linear"]!["serverCalls"]!.GetValue<bool>(),"Missing seat policy");
+                const string add="Confectory.IntegerOffset::Apply",name="Combine";
+                var offset=widgetRoom["functions"]!.AsArray().Single(x=>x!["id"].S()==add)!;
+                JsonNode Add(int i,object from)=>Parse(J(new{cell="step_"+i,id=add,signature=offset["signature"].S(),packVersion="1",
+                    arguments=new{amount=from,step=new{constant=i+1}}}));
+                var pins=new JsonArray(Add(1,new{input="amount"}),Add(2,new{node="step_1"}));
+                pins[0]!["parameters"]=Parse(J(new[]{new{name="amount",type="int"}}));
+                Task<JsonNode> DeclareSeat(bool fail)=>client.Tool("workspace_stage_function",new{scopeId,projectId=project,
+                    site=root,revision=4,name,type="int",calls=pins},fail);
+                pins[0]!["executionTarget"]="server";await DeclareSeat(true);
+                pins[0]!["async"]=true;
+                foreach(string wrong in new[]{"client","remote","multicast","other"}){
+                    pins[0]!["executionTarget"]=wrong;await DeclareSeat(true);
+                }
+                pins[0]!["executionTarget"]="server";
+                if(hostTarget==null){pins[0]!.AsObject().Remove("executionTarget");pins[0]!.AsObject().Remove("async");}
+                await AdoptRoom(await DeclareSeat(false),5);
+                string fn=ns+name;
+                if(hostTarget==null){
+                    await ReviewPanel(p,false);
+                    string item=LayoutElement("#linear-target"),body=Page.State(fn+"_Body","$graph");
+                    await p.Eval(ChainInside(Page.OpenAction(fn+"_Body")));
+                    for(int r=6;r<=8;r++){
+                        await p.Wait(ChainInside("callFinder.body("+J(fn+"_Body")+")?.revision")+"==="+model+".info.revision");
+                        var edit=ChainInside(body+"?.row.blueprintUI?.containers.get('node:step_1')?.box.querySelector('[data-execution-step]')");
+                        await p.Wait(edit);await p.Click(edit);await p.Wait(item);
+                        That((await p.Eval(item+".value")).S()==(r==7?"server":"local"),"Location lost");
+                        if(r==6){
+                            await p.Fill(item,"server");
+                            await p.Wait(LayoutElement("#linear-async")+".checked");
+                            await p.Capture(Path.Combine(tools.Evidence,"seat-setting.png"));
+                        }
+                        await FlowPointer(p,LayoutElement(r==6?"#chain-save":"#chain-undo"),"seat settings");
+                        await p.Wait(model+".info.revision==="+r+"&&!"+LayoutElement("#chain-editor"));
+                        var receipt=Frames(store).Last().Commit;
+                        That(receipt["Changes"]!.AsArray().Count==2&&receipt["WorkerOrigin"]==null,"Not an owner location pair");
+                        revisionExpected=r;
+                    }
+                    await ReviewPanel(p,true);
+                }
+                widgetRoom=await GetRoom();
+                var linked=widgetRoom["outputFunctions"]!.AsArray().Single(x=>x!["id"].S()==fn)!;
+                That(linked["calls"]![0]!["executionTarget"].S()=="server","Server call lost");
+                var button=widgetRoom["controls"]!.AsArray().Single(x=>x!["id"].S()==root+"__Compute")!;
+                var invoke=new JsonObject{["$ref"]=fn,["signature"]=linked["signature"].S(),["result"]=root,
+                    ["arguments"]=Parse(J(new[]{new{name="amount",source=root}})),["frameContract"]="stale"};
+                Task<JsonNode> ConnectSeat(bool fail)=>client.Tool("workspace_stage",new{scopeId,projectId=project,revision=revisionExpected,
+                    changes=new[]{new{id=button["id"].S(),field="Action",version=button["version"].I(),value=invoke}}},fail);
+                await ConnectSeat(true);
+                invoke["frameContract"]=linked["frame"]!["contract"].S();
+                await AdoptRoom(await ConnectSeat(false),revisionExpected+1);
+                Console.WriteLine("SEAT approved route, unsupported locations and stale contracts rejected");
                 await p.Wait("!"+UI("run")+".disabled");
                 await Play(host,p,0);
                 Same(source,original);pass("Blank project, local MCP and owner approval, real room actions on Widget inputs and isolated Play");
