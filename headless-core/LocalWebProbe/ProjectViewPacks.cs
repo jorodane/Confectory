@@ -24,7 +24,7 @@ internal static class ProjectViewPacks
     }).ToArray());
     internal static string[] Contracts=>Packages.Value.Take(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
     internal static string[] Optional=>Packages.Value.Skip(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
-    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false)
+    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false,bool layout=true)
     {
         var registry=new StringBuilder();
         foreach(var (pack,folder,entries) in Packages.Value.Take(Folders.Length+(legacyValues?ValuePacks.Length:functions?Functions.Length:0))){
@@ -35,11 +35,11 @@ internal static class ProjectViewPacks
         string project=Encoding.UTF8.GetString(files[ReconstructionInputs.ProjectFile]);
         files[ReconstructionInputs.ProjectFile]=Encoding.UTF8.GetBytes(project.Insert(project.LastIndexOf('}'),registry.ToString()));
         string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
-        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports()));
+        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout&&!legacyValues)));
     }
-    internal static string Approval(string name,bool functions=false,bool legacyValues=false){
+    internal static string Approval(string name,bool functions=false,bool legacyValues=false,bool layout=true){
         var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
-        Register(files,functions,legacyValues);
+        Register(files,functions,legacyValues,layout);
         return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
             path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
     }

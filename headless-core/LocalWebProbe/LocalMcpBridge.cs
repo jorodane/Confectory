@@ -396,10 +396,10 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     ["y"]=new JsonObject{["type"]="integer",["minimum"]=64,["maximum"]=264},
                     ["binding"]=new JsonObject{["type"]="object",["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("$ref","signature","arguments","result")},new JsonObject{["required"]=new JsonArray("$ref","navigate")})}},
                     "revision","screen","id","label","key","y","binding"));
-            list.Add(Descriptor("workspace_stage_screen","Propose another independent Widget document using widget.addScreen. One or two buttons with distinct listed keys. For each supply either function (listed unary int ID), or binding as in workspace_stage_button including named outputs where declared. Only confirmed state and screen IDs.",
+            list.Add(Descriptor("workspace_stage_screen","Propose another independent Widget document using widget.addScreen. Use a listed button count with distinct listed keys. For each supply either function (listed unary int ID), or binding as in workspace_stage_button including named outputs where declared. Only confirmed state and screen IDs.",
                 new(){["revision"]=Revision(),["root"]=String(512),["id"]=String(32),["title"]=String(60),
                     ["initial"]=new JsonObject{["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue},
-                    ["buttons"]=new JsonObject{["type"]="array",["minItems"]=1,["maxItems"]=2,["items"]=new JsonObject{
+                    ["buttons"]=new JsonObject{["type"]="array",["minItems"]=1,["maxItems"]=FunctionCreation.InitialCapacity,["items"]=new JsonObject{
                         ["type"]="object",["properties"]=new JsonObject{["id"]=String(32),["label"]=String(32),["key"]=String(64),["function"]=String(512),
                             ["binding"]=new JsonObject{["type"]="object",["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("$ref","signature","arguments","result")},new JsonObject{["required"]=new JsonArray("$ref","navigate")})}},
                         ["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("function")},new JsonObject{["required"]=new JsonArray("binding")}),
@@ -779,7 +779,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     }
                     else if(name=="workspace_stage_screen"){
                         Shape(args,"scopeId","projectId","revision","root","id","title","initial","buttons");
-                        if(args["buttons"] is not JsonArray {Count:1 or 2} items)throw new InvalidDataException();
+                        if(args["buttons"] is not JsonArray {Count:>=1 and <=FunctionCreation.InitialCapacity} items)throw new InvalidDataException();
                         var controls=items.Select(item=>{
                             if(item is not JsonObject b)throw new InvalidDataException();
                             Shape(b,"id","label","key","function","binding");

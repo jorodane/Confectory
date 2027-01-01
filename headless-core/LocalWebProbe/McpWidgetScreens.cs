@@ -5,7 +5,7 @@ using Confectory.Headless.Core;
 internal sealed partial class FunctionCreation
 {
     // A document root is a CanvasLayout. The ScreenLayout is a resolution,
-    // shared by every root. Never duplicate the 480 x 300 resolution.
+    // shared by every root. Never duplicate the viewport.
     internal sealed record ScreenButton(string Id,string Label,string Key,string? Function,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JsonElement? Binding=null);
     internal sealed record ScreenDefinition(string Root,string Id,string Title,int Initial,ScreenButton[] Buttons);
@@ -22,10 +22,20 @@ internal sealed partial class FunctionCreation
     IEnumerable<Button> PageButtons(Panel p)=>(p==installed?Buttons(p):p.Buttons).Concat(Additions(p).Select(ControlLayout).Where(b=>!Archived(Control(p,b))));
     static bool ScreenName(string? s)=>s is {Length:>=1 and <=32}&&char.IsAsciiLetterUpper(s[0])&&
         s.Skip(1).All(c=>char.IsAsciiLetterLower(c)||char.IsAsciiDigit(c));
+    internal bool ExpandedDeclaration(RevisionCommit frame)=>UsesExistingAction(frame)||
+        LayoutSurface&&frame.Changes is [var first,..]&&IsScreenMarker(first.Target);
+    internal bool CanAddScreen=>LayoutSurface&&installed!=null&&pages.Count<7;
+    internal object? NextScreen(RevisionJournal journal,Func<RevisionTarget,bool> visible)
+    {
+        if(!CanAddScreen||!HasWidgetScope(journal,visible))return null;
+        return new{entry=Anchor,root=Root(installed!),editableDocument="workspace_stage_screen",keys=Keys,
+            functions=FirstContracts(visible),widgetButtonCounts=ScreenCounts,stateTypes=new[]{"int"},stateLimit=0,
+            states=StateIds(installed!).Select(id=>new{id,name=journal.Get(new(id,"State")).Value,type=ValueType(id)})};
+    }
     Panel? MakePage(ScreenDefinition d)
     {
         if(installed==null||Root(installed)!=d.Root||!ScreenName(d.Id)||!WidgetLayouts.ValidDocumentTitle(d.Title)||
-            d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:1 or 2}||
+            d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:>=1 and <=InitialCapacity}||!LayoutSurface&&d.Buttons.Length>2||
             d.Buttons.Any(x=>x==null)||d.Buttons.Select(x=>x.Id).Distinct().Count()!=d.Buttons.Length||
             d.Buttons.Select(x=>x.Key).Distinct().Count()!=d.Buttons.Length)return null;
         var controls=new List<Button>();
@@ -67,7 +77,8 @@ internal sealed partial class FunctionCreation
     }
     bool ValidScreen(RevisionCommit c,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
-        if(c.WorkerOrigin is not {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null})return false;
+        if(c.WorkerOrigin==null?!CanAddScreen||c.Author is not ("owner" or "writerA"):
+            c.WorkerOrigin is not {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null})return false;
         try{
             return c.Changes[0].Value.Deserialize<ScreenDefinition>() is {} d&&ScreenPlan(d,state.ContainsKey,t=>state[t]) is {} plan&&
                 plan.Length==c.Changes.Length&&plan.Zip(c.Changes).All(x=>x.First.Target==x.Second.Target&&x.Second.BaseVersion==0&&
@@ -143,7 +154,7 @@ internal sealed partial class FunctionCreation
                 if(location<0||location==buttons[index].n)throw new InvalidDataException("Unknown navigation");
                 enabledStates.Add(null);
                 actions.AppendLine($"case {index}: page={location};break;");
-                labels.Add(Q(b.Key+"  ")+"+"+Data(id,"Text","string"));
+                labels.Add(LayoutSurface?Data(id,"Text","string"):Q(b.Key+"  ")+"+"+Data(id,"Text","string"));
                 continue;
             }
             var action=route(id,value);
@@ -170,7 +181,8 @@ internal sealed partial class FunctionCreation
                 starts.AppendLine(action.BeginFrame(index,transition,Route("onFault"),Route("onCanceled")));
             }
             else actions.AppendLine("case "+index+": "+code+transition+"break;");
-            labels.Add(Q(b.Key+"  ")+"+"+Data(id,"Text","string")+"+"+Q(" / "+read(result,"State").GetString()+
+            labels.Add(LayoutSurface?Data(id,"Text","string")+"+\"  \"+"+StateText(symbol,ValueType(result)):
+                Q(b.Key+"  ")+"+"+Data(id,"Text","string")+"+"+Q(" / "+read(result,"State").GetString()+
                 (instances.TryGetValue(result,out var state)&&state.Label!=state.Id?" ["+state.Id+"]":"")+" = ")+"+"+symbol);
         }
         string Each(Func<Panel,string> value)=>string.Join(",",docs.Select((p,i)=>i+" => "+value(p)));
@@ -178,18 +190,21 @@ internal sealed partial class FunctionCreation
         string spec=JsonSerializer.Serialize(buttons.Select(b=>new{b.id,b.n,key=read(b.id,"KeyCode"),y=read(b.id,"Y"),call=read(b.id,"Action")}));
         var display=DisplayCode(docs,read,publish);
         int[]? waits=buttons.Select(b=>read(b.id,"Action").TryGetProperty("waitMilliseconds",out var ms)?ms.GetInt32():0).ToArray();
-        if(starts.Length==0&&!waits.Any(ms=>ms>0))waits=null;
+        if(!LayoutSurface&&starts.Length==0&&!waits.Any(ms=>ms>0))waits=null;
         var interruptible=buttons.Select((b,i)=>(b.id,i)).Where(b=>read(b.id,"Action").TryGetProperty("cancelOnRepeat",out var flag)&&flag.ValueKind==JsonValueKind.True)
             .Select(b=>b.i).ToArray();
+        var bands=LayoutSurface?"":$$"""
+        int[] positions={ {{string.Join(",",buttons.Select(x=>Data(x.id,"Y","int")))}} };
+        int[] heights={ {{string.Join(",",buttons.Select(x=>x.height))}} };
+        int Current()=>page switch { {{Each(p=>p.Type=="int"?"state_"+DefaultSymbol(p):"0")}}, _=>throw new InvalidOperationException() };
+        """;
         var codeText=$$"""
         // widget-document-v1 compiled
         {{vars}}{{guard.Source}}int page=0;
         var keys=new[]{ {{Strings(buttons.Select(x=>inputMap.Logical[x.id]))}} };
         var enabled=new[]{ {{Strings(inputMap.Logical.Values.Distinct())}} };
         int[] owners={ {{string.Join(",",buttons.Select(x=>x.n))}} };
-        int[] positions={ {{string.Join(",",buttons.Select(x=>Data(x.id,"Y","int")))}} };
-        int[] heights={ {{string.Join(",",buttons.Select(x=>x.height))}} };
-        int Current()=>page switch { {{Each(p=>p.Type=="int"?"state_"+DefaultSymbol(p):"0")}}, _=>throw new InvalidOperationException() };
+        {{bands}}
         string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = "))+"+"+StateText("state_"+DefaultSymbol(p),p.Type))}}, _=>"" }){{caption}}{{display.Extra}};
         string Label(int i)=>i switch { {{string.Join(",",labels.Select((s,i)=>i+" => "+s))}}, _=>"" };
         string Legend(){
@@ -208,8 +223,9 @@ internal sealed partial class FunctionCreation
         """;
         string top="(owners[i]==page?positions[i]*(h-54)/246:-500)";
         string buttonLabel=interruptible.Length==0?"Label(i)":"FrameLabel(i)";
+        string? placement=LayoutSurface?EmitPlacement(docs,read,publish,buttonLabel,guard.Mask.Length!=0,display.Render,ref spec):null;
         return codeText.ReplaceLineEndings("\n")+"\n"+EmitPlayer(spec,"keys.Length",top,"heights[i]",
             "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible,
-            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))));
+            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement);
     }
 }

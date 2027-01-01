@@ -333,7 +333,7 @@ internal sealed partial class TargetCollaborationProbe
                 subject=target.ObjectId.Split("::").Last();break;
             default:return null;
         }
-        if(changes.Length<1||changes.Length>(adoption!=null||kind=="composition-batch"?64:kind=="method-module"?18:kind=="widget-screen"?48:kind=="widget-button"?20:binding!=null?32:panel==null?8:panel.Wiring!=null?RevisionJournal.MaxDeclarationRows:panel.Widget?64:9)||targets.Length+basis.Length+affected.Length>64||
+        if(changes.Length<1||changes.Length>(adoption!=null||kind=="composition-batch"?64:kind=="method-module"?18:kind=="widget-screen"?RevisionJournal.MaxDeclarationRows:kind=="widget-button"?20:binding!=null?32:panel==null?8:panel.Wiring!=null?RevisionJournal.MaxDeclarationRows:panel.Widget?64:9)||targets.Length+basis.Length+affected.Length>64||
             changes.Select(c=>c.Target).Distinct().Count()!=changes.Length||
             !targets.All(t=>CanReceive(role,Key(t)))||!basis.All(t=>CanReceive(role,Key(t))))return null;
         if(creation?.Lifetime?.Valid(changes,creation)==false)return null;

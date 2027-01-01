@@ -8,7 +8,7 @@ internal sealed partial class FunctionCreation
     // empty default is a schema value at version zero, on replay and live.
     internal RevisionChange? DisplayDefault(RevisionCommit c)
     {
-        if(installed is null||(!UsesExistingAction(c)&&!InitialTemplate(c)&&c.WorkerOrigin?.Helper!="local-mcp")||
+        if(installed is null||(!UsesExistingAction(c)&&!IsScreenMarker(c.Changes[0].Target)&&!InitialTemplate(c)&&c.WorkerOrigin?.Helper!="local-mcp")||
            !IsScreenMarker(c.Changes[0].Target)&&!c.Changes.Any(r=>r.Target.FieldId==WidgetMarker))return null;
         var root=c.Changes.FirstOrDefault(r=>r.Target.FieldId=="DocumentTitle"&&r.BaseVersion==0)?.Target.ObjectId;
         return root!=null&&IsGameRoot(root)?new(new(root,DisplayField),0,JsonSerializer.SerializeToElement("[]")):null;
@@ -34,7 +34,7 @@ internal sealed partial class FunctionCreation
                    fmt.Replace("{value}","").IndexOfAny(['{','}'])>=0)return null;
                 int Pos(string name)=>row.GetProperty(name).ValueKind==JsonValueKind.Number&&row.GetProperty(name).TryGetInt32(out int n)?n:-1;
                 int x=Pos("x"),y=Pos("y"),w=Pos("width");
-                if(x is <0 or >416||w<64||w>480-x||y is <5 or >276||
+                if(LayoutSurface?x is <0 or >=8192||y is <0 or >=8192||w is <1 or >8192:x is <0 or >416||w<64||w>480-x||y is <5 or >276||
                     items.Any(d=>id==d.Id||x<d.X+d.Width&&x+w>d.X&&Math.Abs(d.Y-y)<24))return null;
                 items.Add(new(id,source,ValueType(source),x,y,w,fmt));
             }
@@ -43,7 +43,7 @@ internal sealed partial class FunctionCreation
     }
     static bool Fits(Display[] list,int y,int height)=>!list.Any(d=>d.Y<y+height&&d.Y+24>y);
     bool DisplaySpace(Panel p,JsonElement labels,int[] tops)=>Displays(labels) is {} list&&
-        tops.Select((y,i)=>Fits(list,y,Height(p,i))).All(fits=>fits);
+        (LayoutSurface||tops.Select((y,i)=>Fits(list,y,Height(p,i))).All(fits=>fits));
     internal bool CanDisplay(string root,JsonElement value,RevisionJournal journal)=>
         AllPages().FirstOrDefault(p=>Root(p)==root) is {} page&&DisplaySpace(page,value,
             PageButtons(page).Select(b=>journal.Get(new(Control(page,b),"Y")).Value.GetInt32()).ToArray());
@@ -71,6 +71,8 @@ internal sealed partial class FunctionCreation
             render.Add($"case {n}: {string.Join(" ",draw)} break;");
             captions.Add(n+" => "+Q(" / ")+"+"+string.Join("+"+Q(" / ")+"+",words));
         }
+        if(LayoutSurface)return (render.Count==0?"":"switch(page){"+string.Join(" ",render)+"}",
+            captions.Count==0?"":"+(page switch {"+string.Join(",",captions)+",_=>\"\"})");
         if(render.Count==0)return ("Text(Caption(),h/6-12);","");
         return ("""
         void Status(string text,int x,int y,int width){

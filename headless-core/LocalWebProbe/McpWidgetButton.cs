@@ -15,6 +15,10 @@ internal sealed partial class FunctionCreation
     IEnumerable<ButtonDefinition> Additions(Panel page)=>directButtons.Values.Where(d=>d.Screen==Root(page));
 
 
+    bool ValidTop(int y)=>LayoutSurface?y is >=-1040384 and <=1040384:y is >=64 and <=264;
+    int[] SuggestedRows(Panel page,RevisionJournal journal,int[] tops,Display[] labels)=>
+        LayoutSurface?Enumerable.Range(0,(journal.Get(new(Root(page),"Height")).Value.GetInt32()+35)/36).Select(n=>n*36).ToArray():
+            Enumerable.Range(64,201).Where(y=>Separate(page,[..tops,y])&&Fits(labels,y,36)).ToArray();
     object? ButtonOptions(Panel page,RevisionJournal journal)
     {
         var current=PageButtons(page).ToArray();
@@ -22,9 +26,10 @@ internal sealed partial class FunctionCreation
         if(keys.Length==0)return null;
         var tops=current.Select(b=>journal.Get(new(Control(page,b),"Y")).Value.GetInt32()).ToArray();
         var displays=Displays(journal.Get(new(Root(page),DisplayField)).Value)!;
-        var freeY=Enumerable.Range(64,201).Where(y=>Separate(page,[..tops,y])&&Fits(displays,y,36)).ToArray();
+        var freeY=SuggestedRows(page,journal,tops,displays);
         return freeY.Length==0?null:new{tool="workspace_stage_button",screen=Root(page),keys,freeY,height=36,
-            rule="Choose one listed key and freeY, a fresh screen-local id and a typed Action or {$ref:destinationScreenId,navigate:true}."};
+            rule=LayoutSurface?"Choose a listed key and a new local id. freeY lists suggestions. Edit geometry and Order on the confirmed object. Use a typed Action or {$ref:destinationScreenId,navigate:true}.":
+                "Choose one listed key and freeY, a fresh screen-local id and a typed Action or {$ref:destinationScreenId,navigate:true}."};
     }
     IEnumerable<RevisionChange> DirectRows(Panel page,ButtonDefinition d,int index)
     {
@@ -34,7 +39,7 @@ internal sealed partial class FunctionCreation
         // Leave slots 3/4 available for the original v1 binding recipe.
         foreach(var row in WidgetRows(page with{Buttons=[page.Buttons[0],button]},d.Action).Where(r=>r.Target.ObjectId==id))
             yield return row.Target.FieldId switch{
-                "Name"=>Item("Name",page.Screen+"."+d.Id),"Id"=>Item("Id",index+5),"Order"=>Item("Order",index+5),
+                "Name"=>Item("Name",page.Screen+"."+d.Id),"Id"=>Item("Id",index+(LayoutSurface?page.Buttons.Length+4:5)),"Order"=>Item("Order",index+(LayoutSurface?page.Buttons.Length+4:5)),
                 "Y"=>Item("Y",d.Y),"Height"=>Item("Height",36),_=>row};
     }
 
@@ -43,7 +48,7 @@ internal sealed partial class FunctionCreation
         if(installed==null||get(EntryBody).Value.GetString()!=WidgetEntry(installed)||
            AllPages().SingleOrDefault(p=>Root(p)==d.Screen) is not {} page||
            !ScreenName(d.Id)||d.Id=="Viewport"||page.Screen.Length+d.Id.Length>=60||
-           !SafeLabel(d.Label)||string.IsNullOrWhiteSpace(d.Label)||!Keys.Contains(d.Key)||d.Y is <64 or >264||
+           !SafeLabel(d.Label)||string.IsNullOrWhiteSpace(d.Label)||!Keys.Contains(d.Key)||!ValidTop(d.Y)||
            !BoundAction(d.Action)||Navigation(d.Action)==d.Screen||StringAt(d.Action,"next")==d.Screen||StringAt(d.Action,"nextElse")==d.Screen||
            StringAt(d.Action,"onFault")==d.Screen||StringAt(d.Action,"onCanceled")==d.Screen||
            contains(ButtonMarker(d)))return null;

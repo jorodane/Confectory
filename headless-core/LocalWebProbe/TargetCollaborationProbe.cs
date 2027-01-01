@@ -450,7 +450,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     createTarget: (target,value) => rigAssets?.Initial(creation,target,value)==true||functions?.PrivateSlots?.Shape(target,value)==true||typedData?.OwnedTrees?.Shape(target,value)==true||presentation.JournalLabel(target,value)||presentation.Valid(target,value)||projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true||semantic?.JournalGroupShape(target,value)==true, onApplied: commit=>{rigAssets?.Observe(commit);projectConfig?.ObserveApplied(commit);if(projectConfig is not null&&commit.Changes.Any(change=>projectConfig.IsReusable(change.Target)))blueprints.SyncReusable(projectConfig.Reusable.Select(row=>row.Value));catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit,presentation.IsDisplayReceipt(commit));contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);functions?.PrivateSlots?.ObserveApplied(commit);blueprints.ObserveApplied(commit,presentation.IsDisplayReceipt(commit));semantic?.ObserveApplied(commit);if(typedData?.OwnedTrees?.ObserveApplied(commit,presentation.IsDisplayReceipt(commit))!=true)typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);presentation.ObserveDeclarations(commit,creation,functions);presentation.ObserveContracts(commit);presentation.ObserveGraph(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>functions?.PortGraphTouch(commit,target)==true||functions?.PrivateSlots?.AllowsTouch(commit,target)==true||typedData?.OwnedTrees?.AllowsTouch(commit,target)==true||typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target)||creation?.AllowsGroupedTouch(commit,target)==true,
                     checkpoint:checkpoint?.Input,fastCheckpointReceipt:FastReceipt,fastCheckpointApplied:commit=>{blueprints.ObserveApplied(commit);typedData?.OwnedTrees?.ObserveApplied(commit,false);},checkpointStatus:checkpoint?.Status??checkpointStatus,validateUnmaterializedWorkerDependency:presentation.WorkerVirtualCompoundDependency,
                     projectedContract:(frame,state)=>functions?.Adoption(frame,state)==true,
-                    expandedDeclaration:frame=>functions?.UsesExistingAction(frame)==true,
+                    expandedDeclaration:frame=>functions?.ExpandedDeclaration(frame)==true,
                     exactWorkerBundle:(frame,state)=>functions?.Adoption(frame,state)==true?true:functions?.IsRewire(frame.Changes[0].Target)==true?functions.ExactRewire(frame,state):functions?.ValidPanel(frame,state)==true||contracts?.ReviewedModule(frame,state)==true,
                     declarationDefault:frame=>functions?.DisplayDefault(frame));
                 }
@@ -2325,7 +2325,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             fields.Add("$definition",new {kindDefinition.Version,kindDefinition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null});
         if(catalog.ViewSettings.Anchor==input.Id&&FullRole(session.Role))
             fields.Add(NativeViewSettings.Form,new {version=0,value=(object?)null,type=NativeViewSettings.CreateType,canWrite=(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id)),graph=(object?)null,
-                firstView=BlankPanel(session.Role),entryVersion=functions==null?0:Version(functions.EntryBody),revision=journal.Revision,viewTargets=true,templateChoices=catalog.ViewSettings.Templates(session.Role.Read.Contains),
+                firstView=BlankPanel(session.Role)??(WidgetOwner(session.Role)&&Widgets==functions?.GameWidgets?
+                    functions?.NextScreen(journal,t=>McpTargetVisible(session.Role,t)):null),entryVersion=functions==null?0:Version(functions.EntryBody),revision=journal.Revision,viewTargets=true,templateChoices=catalog.ViewSettings.Templates(session.Role.Read.Contains),
                 templateDetails=catalog.ViewSettings.Templates(session.Role.Read.Contains).Select(catalog.ViewSettings.Menu).OfType<NativeViewSettings.MenuTemplate>().ToArray(),
                 compositionModules=catalog.ViewSettings.CompositionModules(session.Role.Read.Contains)});
         if(semantic?.Anchor==input.Id&&FullRole(session.Role))
@@ -4144,7 +4145,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 return Results.Conflict(new{error="Worker review unavailable"});
         }
         if(functions?.IsButtonMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-button")return Results.StatusCode(403);
-        if(functions?.IsScreenMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-screen")return Results.StatusCode(403);
+        if(functions?.IsScreenMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-screen"&&
+            (review!=null||!functions.CanAddScreen||!WidgetOwner(author.Role)))return Results.StatusCode(403);
         if(functions?.IsStateMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-state")return Results.StatusCode(403);
         if(semantic?.BundleChild(target) is not null&&review?.Proposal.Native?.Kind!="declaration-group")
             return Results.Conflict(new{error="Complete reviewed native declaration bundle required"});
@@ -4914,6 +4916,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(first.Target==target&&prior.Author==author.Role.Name&&prior.WorkerOrigin is null&&
                 functions?.IsRewire(target)==true&&FunctionCreation.PortReceipt(stored,first.Value))
                 stored=first.Value;
+            if(functions?.IsScreenMarker(target)==true&&prior.WorkerOrigin==null&&input.LinearRevision!=prior.Revision-1)
+                return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
             if(functions?.UsesExistingAction(prior)==true&&prior.WorkerOrigin==null){
                 if(input.LinearRevision!=prior.Revision-1||
                    !JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(new{screenView=prior.Changes[1].Value})))
@@ -5098,6 +5102,20 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 NativeEditPlan("game-panel",target,screenDefinition,author.Role) is not {} plan)
             {Cancel(p);return Results.Conflict(new{error="확정 리비전이나 함수 계약이 달라졌습니다. 화면 초안을 유지했습니다."});}
             initialView=plan.Changes;stored=initialView[0].Value;
+        }
+        if(functions?.IsScreenMarker(target)==true&&p.WorkerReview==null){
+            // The same placement plan checks declared call sites, visibility,
+            // state types and keys for owner edits and reviewed helper proposals.
+            McpNativePlan? screen=null;
+            if(functions.CanAddScreen&&WidgetOwner(author.Role)&&input.LinearRevision==journal.Revision){
+                try{
+                    if(stored.Deserialize<FunctionCreation.ScreenDefinition>() is {Root:not null,Id:not null,Title:not null,Buttons:not null} page&&
+                        JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(page)))
+                        screen=NativeEditPlan("widget-screen",target,stored,author.Role);
+                }catch(JsonException){}
+            }
+            if(screen==null){Cancel(p);return Results.Conflict(new{error="화면 이름, 연결 또는 확정 리비전을 확인하세요. 초안을 유지했습니다."});}
+            initialView=screen.Changes;
         }
         var planned=initialView??(p.WorkerReview?.Proposal.Native is {Adoption:not null} migration?
             (JsonElement.DeepEquals(stored,migration.Changes[0].Value)&&NativeReviewActive(p.WorkerReview)?migration.Changes:null):
@@ -5507,10 +5525,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,revision=commit.Revision,participant=author.Role.Name};
             }
-            else if(p.WorkerReview?.Proposal.Native is {Kind:"widget-button" or "widget-state" or "widget-screen"} approvedState){
+            else if(functions?.IsScreenMarker(target)==true||p.WorkerReview?.Proposal.Native is {Kind:"widget-button" or "widget-state"}){
                 PublishGameWidgets();
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
-                    version=saved.Version,createdId=approvedState.Subject,revision=commit.Revision,participant=author.Role.Name};
+                    version=saved.Version,createdId=p.WorkerReview?.Proposal.Native?.Subject??planned[1].Target.ObjectId,revision=commit.Revision,participant=author.Role.Name};
             }
             else if(target.FieldId==NativePresentation.ConceptLabels)
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=presentation.PreviousConceptValue(target.ObjectId)};

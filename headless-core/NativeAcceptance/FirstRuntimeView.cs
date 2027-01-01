@@ -146,12 +146,19 @@ sealed partial class Scenarios
             else{
                 var before=await Build();
                 if(typed){
-                    string id=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="Enter")!["id"].S();
-                    var top=await client.Tool("workspace_read",new{scopeId,projectId,id,field="Y"});
+                    string viewport=widget["viewport"]!["id"].S();
+                    string check=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="Space")!["id"].S();
+                    async Task<object> Change(string id,string field,int value){
+                        var old=await client.Tool("workspace_read",new{scopeId,projectId,id,field});
+                        return new{id,field,version=old["version"].I(),value};
+                    }
+                    // Overlap Format and Check. The later sibling must win in both
+                    // the composed view and the pointer route after a restart.
                     await Review(await client.Tool("workspace_stage",new{scopeId,projectId,
-                        changes=new[]{new{id,field="Y",version=top["version"].I(),value=90}}}),3,false);
+                        changes=new[]{await Change(viewport,"Width",720),await Change(viewport,"Height",420),
+                            await Change(check,"X",168),await Change(check,"Y",80)}}),3,false);
                     That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Position rebuilt code");
-                    Console.WriteLine("SCREEN Y 80 → 90, same DLLs, compile/link 0");
+                    Console.WriteLine("SCREEN 720x420, overlapping controls, same DLLs, compile/link 0");
                 }
                 var field=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
                 await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=typed?3:2,
@@ -167,13 +174,26 @@ sealed partial class Scenarios
                         changes=new[]{new{id=bounds,field="Initial",version=a["version"].I(),value=new[]{0,0,20,20}}}}),5,false);
                     That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Array rebuilt code");
                     Console.WriteLine("SCREEN array whole-field replacement, same DLLs, compile/link 0");
+                }else{
+                    var first=widget["controls"]!.AsArray().Single()!;
+                    var back=new JsonObject{["$ref"]=root,["navigate"]=true};
+                    await Review(await client.Tool("workspace_stage_screen",new{scopeId,projectId,revision=3,root,id="Detail",title="Detail",initial=12,
+                        buttons=new[]{"Enter","Space","KeyA","KeyB","KeyC"}.Select((key,index)=>
+                            new{id="Return"+index,label="Return "+index,key,binding=back}).ToArray()}),4);
+                    var docs=(await List())["widget"]!["screens"]!.AsArray();
+                    var next=docs.Single(doc=>doc!["id"].S()!=root)!["id"].S();
+                    var action=new JsonObject{["$ref"]=first["action"].S(),["signature"]=widget["functions"]!.AsArray().Single(f=>f!["id"].S()==first["action"].S())!["signature"].S(),
+                        ["arguments"]=JsonNode.Parse(J(new[]{new{name="amount",source=root}})),["result"]=root,["next"]=next};
+                    await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=4,
+                        changes=new[]{new{id=first["id"].S(),field="Action",version=first["version"].I(),value=action}}}),5);
+                    await Build();
                 }
             }
             await host.GracefulQuit();
         }
         await using(var host=await StartHome(config,environment:env))
         await using(var p=await Open(host,false)){
-            await p.Wait(model+".info.revision==="+(objects?8:typed?5:3)+"&&"+model+".playerAvailable");
+            await p.Wait(model+".info.revision==="+(objects?8:5)+"&&"+model+".playerAvailable");
             await p.PointerClick(UI("run"));
             await p.Wait(model+".jobs.some(j=>j.state==='awaiting-approval')",90);
             string job=(await p.Eval(model+".jobs.find(j=>j.state==='awaiting-approval').id")).S();
@@ -186,19 +206,26 @@ sealed partial class Scenarios
             await using var game=new Page(browser,session,null);
             await browser.Send("Page.bringToFront",session:session);
             await game.Wait("!window.opener&&location.origin!=="+J(new Uri(host.Url).GetLeftPart(UriPartial.Authority))+
-                "&&document.readyState==='complete'&&typeof runOutput!=='undefined'&&runOutput?.surfaceCursor&&canvas.width===480&&job?.frame?.inputEnabled&&document.activeElement===canvas",45);
-            async Task Score(int seq,int score){
-                await game.Wait("job.frame.inputAck==="+seq+"&&(()=>{const data=canvas.getContext('2d').getImageData(0,0,480,1).data;let w=0;while(w<480&&data[w*4]===32&&data[w*4+1]===208)w++;return w==="+(score*8)+"})()",25);
-                Console.WriteLine("SCREEN Play "+seq+" = "+score);
+                "&&document.readyState==='complete'&&typeof runOutput!=='undefined'&&runOutput?.surfaceCursor&&canvas.width==="+(typed?720:640)+"&&canvas.height==="+(typed?420:360)+"&&job?.frame?.inputEnabled&&document.activeElement===canvas",45);
+            async Task Verify(int seq,string text){
+                await game.Wait("job.frame.inputAck==="+seq,25);
+                await p.Wait("jobLogs.get("+J(job)+")?.includes("+J(text)+")",25);
+                Console.WriteLine("SCREEN Play "+seq+" "+text);
             }
-            await Score(0,objects?3:5);await game.KeyPress("Enter","Enter",13);await Score(1,objects?20:typed?7:9);
+            That((await game.Eval("canvas.getContext('2d').getImageData(18,"+(typed?81:101)+",1,1).data[0]!==canvas.getContext('2d').getImageData(0,0,1,1).data[0]"))!.GetValue<bool>(),"Unpainted control");
+            await game.KeyPress("Enter","Enter",13);
+            await Verify(1,objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");
             if(typed){
-                await game.KeyPress(" ","Space",32);
-                await Score(2,7);
-                await game.KeyPress("a","KeyA",65);await Score(3,7);
-                await game.KeyPress("a","KeyA",65);await Score(4,7);
-                await Task.Delay(1600);await Score(4,7);
-                await game.KeyPress("a","KeyA",65);await Score(5,21);
+                var r=await game.Eval("canvas.getBoundingClientRect().toJSON()");
+                await game.PointerClickAt(r!["x"].D()+r["width"].D()*184/720,r["y"].D()+r["height"].D()*96/420);
+                await Verify(2,"Inside = True");
+                await game.KeyPress("a","KeyA",65);await game.Wait("job.frame.inputAck===3");
+                await game.KeyPress("a","KeyA",65);await Verify(4,"cancel-requested");
+                await Task.Delay(1600);
+                That(!(await p.Eval("jobLogs.get("+J(job)+").includes('Length = 21')"))!.GetValue<bool>(),"Canceled result leaked");
+                await game.KeyPress("a","KeyA",65);await Verify(5,"Length = 21");
+            }else if(!objects){
+                await game.KeyPress("Enter","Enter",13);await Verify(2,"[Station] = 9");
             }
             await game.Capture(Path.Combine(tools.Evidence,"function-screen.png"));
             Console.WriteLine("SCREEN closing player");
@@ -207,7 +234,7 @@ sealed partial class Scenarios
             await p.Wait(model+".jobs.some(j=>j.id==="+J(job)+"&&j.state==='completed')");
             That(!(await browser.Send("Target.getTargets"))["targetInfos"]!.AsArray().Any(t=>t!["targetId"].S()==player),"Play window stayed open");
             Console.WriteLine("SCREEN player closed and Home completed");
-            That(Frames(store).Count==(objects?8:typed?5:3),"Play mutated data");
+            That(Frames(store).Count==(objects?8:5),"Play mutated data");
             await host.GracefulQuit();
         }
         pass(objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");

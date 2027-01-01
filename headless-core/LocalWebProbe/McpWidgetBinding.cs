@@ -20,11 +20,17 @@ internal sealed partial class FunctionCreation
     internal string[] WidgetActions(string id)=>installed is {} p&&!RequiresBinding(id)?
         Buttons(p).Where(b=>!RequiresBinding(Control(p,b))&&b.Literals==null&&ValueType(Control(p,b))==ValueType(id)).Select(b=>ContractTarget(b.Function).ObjectId).ToArray():[];
     const int PanelHeight=300, FirstTop=80, ButtonHeight=54;
-    internal const int InitialCapacity=(PanelHeight-FirstTop)/ButtonHeight;
+    const int LegacyCapacity=(PanelHeight-FirstTop)/ButtonHeight;
+    // Entry, receipt, viewport and root use 21 journal rows. Each control
+    // declares 17 fields. Independent state slots only consume three.
+    const int ControlFields=17,InitialFields=21,StateFields=3;
+    internal const int InitialCapacity=(RevisionJournal.MaxDeclarationRows-InitialFields)/ControlFields;
+    static int CapacityAfterStates(int count)=>(RevisionJournal.MaxDeclarationRows-InitialFields-StateFields*count)/ControlFields;
+    int[] ScreenCounts=>Enumerable.Range(1,LayoutSurface?InitialCapacity:2).ToArray();
     static int Height(Panel page,int index)=>index<page.Buttons.Length?ButtonHeight:36;
     static int InitialTop(int count,int index)=>index==0||count<=2?index*100:
         FirstTop+(index-1)*(PanelHeight-FirstTop-ButtonHeight)/(count-1);
-    static bool Separate(Panel page,int[] tops)=>tops.Select((top,i)=>tops.Take(i).Select((y,j)=>top>=y+Height(page,j)||y>=top+Height(page,i)).All(x=>x)).All(x=>x);
+    bool Separate(Panel page,int[] tops)=>LayoutSurface||tops.Select((top,i)=>tops.Take(i).Select((y,j)=>top>=y+Height(page,j)||y>=top+Height(page,i)).All(x=>x)).All(x=>x);
     internal bool VisibleScreenFunction(string id,Func<RevisionTarget,bool> visible)=>
         widgetFunctions.ContainsKey(id)&&CanUseFunction(id,visible);
     internal string? WidgetRoot=>installed==null?null:Root(installed);
@@ -55,23 +61,25 @@ internal sealed partial class FunctionCreation
         JsonElement Get(string id,string key)=>journal.Get(new(id,key)).Value;
         var states=StateIds(p);
         var labels=Displays(Get(Root(p),DisplayField))!;
+        var viewport=Root(p)+"__Viewport";
         var tops=buttons.Select(b=>Get(Control(p,b),"Y").GetInt32()).ToArray();
-        return new{membership=write?MembershipSpec(journal):null,root=Root(p),entry=Anchor,screen=Get(Root(p),"DocumentTitle"),states=states.Select(id=>new{
+        return new{viewport=LayoutSurface?new{id=viewport,width=Get(viewport,"Width"),height=Get(viewport,"Height")}:null,
+            membership=write?MembershipSpec(journal):null,root=Root(p),entry=Anchor,screen=Get(Root(p),"DocumentTitle"),states=states.Select(id=>new{
             id,independent=instances.ContainsKey(id),type=ValueType(id),name=Get(id,"State"),initial=Get(id,"Initial"),version=journal.Get(new(id,"Initial")).Version}).ToArray(),
             navigation="Action {$ref:confirmed destination screen ID,navigate:true} only. No call or write. Different screen required.",
-            displayRule="workspace_stage with revision, field StatusLabels, version=displayVersion, value=JSON string of up to six rows [{id,state,type,x,y,width,format}]. id [A-Z][a-z0-9]{0,31}, exact existing state id and type, x>=0, width>=64, x+width<=480, y=5..276, height 24. No overlap with buttons or labels. Exactly one {value} in <=32 chars. Replaces auto heading when present.",
+            displayRule=LayoutSurface?"StatusLabels: up to six non-interactive text overlays at viewport x,y (0..8191), width 1..8192. Use exactly one {value}. Geometry on screens and controls uses workspace_stage, integer Width/Height 1..8192, X/Y offsets, AnchorX/Y and PivotX/Y percentages and sibling Order. Viewport pixel budget 8847360.":"workspace_stage with revision, field StatusLabels, version=displayVersion, value=JSON string of up to six rows [{id,state,type,x,y,width,format}]. id [A-Z][a-z0-9]{0,31}, exact existing state id and type, x>=0, width>=64, x+width<=480, y=5..276, height 24. No overlap with buttons or labels. Exactly one {value} in <=32 chars. Replaces auto heading when present.",
             screens=AllPages().Select(page=>new{id=Root(page),displayVersion=journal.Get(new(Root(page),DisplayField)).Version,
                 labels=Displays(Get(Root(page),DisplayField)),title=Get(Root(page),"DocumentTitle"),addButton=write?ButtonOptions(page,journal):null}).ToArray(),
-            addScreen=write&&pages.Count<7?new{tool="workspace_stage_screen",root=Root(p),keys=Keys,buttonCounts=new[]{1,2},
+            addScreen=write&&pages.Count<7?new{tool="workspace_stage_screen",root=Root(p),keys=Keys,buttonCounts=ScreenCounts,
                 functions=WidgetActions(Root(p)).Where(id=>VisibleScreenFunction(id,visible)),
-                rule="One or two buttons with distinct keys. Use either function (listed unary int) or binding (typed Action with confirmed states, functions and screen IDs only). After approval use screens[].addButton for more."}:null,
+                rule="Use a listed button count with distinct keys. Use either function (listed unary int) or binding (typed Action with confirmed states, functions and screen IDs only). After approval use screens[].addButton for more."}:null,
             inputActions=InputContract(write),
             controls=AllPages().SelectMany(page=>PageButtons(page).Select((btn,i)=>{
                 string id=Control(page,btn);
                 string? original=RequiresBinding(id)||Navigation(Get(id,"Action"))!=null?null:i<page.Buttons.Length?Root(page):bindings[i-page.Buttons.Length].Source??id;
                 var binding=Get(id,"Action");
                 bool mapped=binding.TryGetProperty("arguments",out var inputs);
-                return new{id,screen=Root(page),Key=Get(id,"KeyCode"),inputVersion=journal.Get(new(id,"KeyCode")).Version,label=Get(id,"Text"),y=Get(id,"Y").GetInt32(),height=Height(page,i),
+                return new{id,screen=Root(page),Key=Get(id,"KeyCode"),inputVersion=journal.Get(new(id,"KeyCode")).Version,label=Get(id,"Text"),x=Get(id,"X"),y=Get(id,"Y").GetInt32(),width=Get(id,"Width"),height=Get(id,"Height"),order=Get(id,"Order"),
                     state=!mapped?original:inputs.GetArrayLength()==1?StringAt(inputs[0],"source"):null,
                     result=mapped?StringAt(binding,"result"):original,defaultState=original,
                     action=Navigation(binding)==null?StringAt(binding,"$ref"):null,navigate=Navigation(binding),managed=IsManagedCall(binding),binding=!owner&&IsManagedCall(binding)?(JsonElement?)null:binding,version=journal.Get(new(id,"Action")).Version,compatible=WidgetActions(id)};
@@ -122,7 +130,7 @@ internal sealed partial class FunctionCreation
             conditions=new{onFault="Optional other screen ID for a faulted frame call. No results published.",onCanceled="Optional other screen ID after confirmed cancellation only. Discarded results do not transition.",enabledWhen="bool state ID before call",nextWhen="bool state ID after assignment, or $result for a bool return. Requires next.",nextElse="Only with nextWhen=$result. Set next (true) and nextElse (false) to distinct other screen IDs. Omit nextElse to stay on false.",omitted="always"},
             createState=write?NewStateSpec():null,
             add=write&&bindings.Count<2&&buttons.Length<4?new{tool="workspace_stage_binding",keys=FreeKeys(p,journal),
-                freeY=Enumerable.Range(64,201).Where(y=>Separate(p,[..tops,y])&&Fits(labels,y,36)).ToArray(),types=new[]{"int","bool","string"},
+                freeY=SuggestedRows(p,journal,tops,labels),types=new[]{"int","bool","string"},
                 rule="Fresh state: state and typed initial. Existing: source=state owner ID only. Each button creates a public unary function of the same type. For string use literal (max 32), otherwise expression. Names [A-Z][a-z0-9]{0,31}."}:null};
     }
     IEnumerable<RevisionChange> BindingRows(Panel p,Binding b,int index)
@@ -132,7 +140,7 @@ internal sealed partial class FunctionCreation
         yield return Item(BindingMarker,b);
         foreach(var row in WidgetRows(p with{Buttons=[p.Buttons[0],b.Button]}).Where(x=>x.Target.ObjectId==id))
             yield return row.Target.FieldId switch{
-                "Id"=>Item("Id",index+2),"Order"=>Item("Order",index+1),"Y"=>Item("Y",b.Y),"Height"=>Item("Height",Height(p,index)),_=>row};
+                "Id"=>Item("Id",LayoutSurface?index+p.Buttons.Length:index+2),"Order"=>Item("Order",index+1),"Y"=>Item("Y",b.Y),"Height"=>Item("Height",Height(p,index)),_=>row};
         if(b.Source==null){
             yield return Item("State",b.State);
             yield return Item("Initial",b.Initial!.Value);
@@ -142,12 +150,12 @@ internal sealed partial class FunctionCreation
     internal RevisionChange[]? BindingPlan(Binding binding,Func<RevisionTarget,bool> contains,Func<RevisionTarget,RevisionValue> get)
     {
         if(installed is not {} p||binding.Root!=Root(p)||get(EntryBody).Value.GetString()!=WidgetEntry(p)||
-            binding.Button is not {} b||b.Literals!=null||bindings.Count>=2||binding.Y is <64 or >264||
+            binding.Button is not {} b||b.Literals!=null||bindings.Count>=2||!ValidTop(binding.Y)||
             !SafeLabel(b.Label)||string.IsNullOrWhiteSpace(b.Label)||!Keys.Contains(b.Key)||
             b.Input is null or "calls"||!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(b.Input)||
             !CanName(b.Function)||b.Expression==null)return null;
         var buttons=PageButtons(p).ToArray();
-        if(!Fits(Displays(get(new(Root(p),DisplayField)).Value)!,binding.Y,36)||!AddKeys(get,p,b)||!Separate(p,[..buttons.Select(a=>get(new(Control(p,a),"Y")).Value.GetInt32()),binding.Y]))return null;
+        if(!LayoutSurface&&!Fits(Displays(get(new(Root(p),DisplayField)).Value)!,binding.Y,36)||!AddKeys(get,p,b)||!Separate(p,[..buttons.Select(a=>get(new(Control(p,a),"Y")).Value.GetInt32()),binding.Y]))return null;
         var used=new HashSet<string>(buttons.SelectMany(x=>new[]{x.Id,x.Function}).Concat([p.Screen,p.State,"Viewport"])
             .Concat(bindings.Where(x=>x.Source==null).Select(x=>x.State)),StringComparer.Ordinal);
         bool New(string id)=>id is {Length:>=1 and <=32}&&char.IsAsciiLetterUpper(id[0])&&id.Skip(1).All(c=>char.IsAsciiLetterLower(c)||char.IsAsciiDigit(c))&&used.Add(id);

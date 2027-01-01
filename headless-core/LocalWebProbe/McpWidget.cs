@@ -32,6 +32,14 @@ internal sealed partial class FunctionCreation
         if(target.FieldId=="Action"&&value.ValueKind==JsonValueKind.Object&&
             AllPages().Any(page=>(Root(page)==StringAt(value,"next")||Root(page)==StringAt(value,"nextElse")||Root(page)==StringAt(value,"onFault")||Root(page)==StringAt(value,"onCanceled"))&&
                 PageButtons(page).Any(btn=>Control(page,btn)==target.ObjectId)))return false;
+        if(LayoutSurface&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out var n)){
+            if(target.FieldId is "Width" or "Height")return n is >=1 and <=8192;
+            if(kind!=WidgetLayouts.Screen)switch(target.FieldId){
+                case "X" or "Y":return n is >=-1040384 and <=1040384;
+                case "AnchorX" or "AnchorY" or "PivotX" or "PivotY":return n is >=0 and <=100;
+                case "Order":return true;
+            }
+        }
         if(kind==WidgetLayouts.Panel)return target.FieldId switch{
             DisplayField=>Displays(value)!=null,
             "Initial"=>StateInitial(ValueType(target.ObjectId),value),
@@ -73,6 +81,13 @@ internal sealed partial class FunctionCreation
         var fields=commit.Changes.Where(c=>GameObject(c.Target.ObjectId)||WidgetSlot(c.Target)&&!state.ContainsKey(c.Target)).ToArray();
         if(fields.Length==0)return true;
         if(!ValidInputs(fields,t=>state[t].Value)||fields.Any(c=>!state.ContainsKey(c.Target)||!WidgetValue(c.Target,c.Value)))return false;
+        if(LayoutSurface){
+            int Axis(string field){
+                var key=new RevisionTarget(Root(installed!)+"__Viewport",field);
+                return (fields.FirstOrDefault(c=>c.Target==key)?.Value??state[key].Value).GetInt32();
+            }
+            return (long)Axis("Width")*Axis("Height")<=8847360;
+        }
         int Top(Panel p,Button b){
             RevisionTarget key=new(Control(p,b),"Y");
             return (fields.FirstOrDefault(c=>c.Target==key)?.Value??state[key].Value).GetInt32();
@@ -100,8 +115,9 @@ internal sealed partial class FunctionCreation
         yield return new(new(root,WidgetMarker),0,JsonSerializer.SerializeToElement(p));
         static RevisionChange Item(string id,string field,object value)=>new(new(id,field),0,JsonSerializer.SerializeToElement(value));
         yield return Item(root+"__Viewport","Name",p.Screen);
-        yield return Item(root+"__Viewport","Width",480);
-        yield return Item(root+"__Viewport","Height",300);
+        int width=LayoutSurface?640:480,height=LayoutSurface?360:PanelHeight;
+        yield return Item(root+"__Viewport","Width",width);
+        yield return Item(root+"__Viewport","Height",height);
         for(int i=0;i<=p.Buttons.Length;i++){
             if(newAction!=null&&i==1)continue; // DirectRows requests only slot 2.
             var b=i==0?null:p.Buttons[i-1];
@@ -109,10 +125,11 @@ internal sealed partial class FunctionCreation
             yield return Item(id,"Name",b?.Id??p.Screen);
             yield return Item(id,"Id",i+1);
             yield return Item(id,"Order",i);
-            yield return Item(id,"Width",b==null?480:448);
-            yield return Item(id,"Height",b==null?PanelHeight:ButtonHeight);
-            yield return Item(id,"X",b==null?0:16);
-            yield return Item(id,"Y",InitialTop(p.Buttons.Length,i));
+            yield return Item(id,"Width",b==null?width:LayoutSurface?192:448);
+            yield return Item(id,"Height",b==null?height:ButtonHeight);
+            bool grid=LayoutSurface&&b!=null&&p.Buttons.Length>LegacyCapacity;
+            yield return Item(id,"X",b==null?0:grid?16+(i-1)%3*208:16);
+            yield return Item(id,"Y",grid?32+(i-1)/3*80:InitialTop(p.Buttons.Length,i));
             foreach(var key in new[]{"AnchorX","AnchorY","PivotX","PivotY"})yield return Item(id,key,0);
             if(b==null){
                 yield return Item(id,"ParentId",0);
@@ -150,10 +167,10 @@ internal sealed partial class FunctionCreation
         {
             bool array=Confectory.Headless.Legacy.ValueArrayContract.Supports(type);
             if(array)Confectory.Headless.Legacy.ValueArrayContract.Decode(type,value);
-            else if(type=="title"?value.ValueKind!=JsonValueKind.String||!WidgetLayouts.ValidDocumentTitle(value.GetString()):type=="digest"?value.ValueKind!=JsonValueKind.String||value.GetString()!.Length!=64:!InitialValue(type,value))throw new InvalidDataException("Invalid widget value");
+            else if(type=="layout"?value.ValueKind!=JsonValueKind.String||value.GetString()!.Length>1048576:type=="title"?value.ValueKind!=JsonValueKind.String||!WidgetLayouts.ValidDocumentTitle(value.GetString()):type=="digest"?value.ValueKind!=JsonValueKind.String||value.GetString()!.Length!=64:!InitialValue(type,value))throw new InvalidDataException("Invalid widget value");
             publication!.Add(id,array?System.Text.Json.Nodes.JsonNode.Parse(value.GetRawText()):System.Text.Json.Nodes.JsonValue.Create(value));
             if(array)return "global::System.Text.Json.JsonSerializer.Deserialize<"+type+">(((global::System.Text.Json.JsonElement)global::System.AppContext.GetData(\"Confectory.Publication.Values.v1\")!).GetProperty("+JsonSerializer.Serialize(id)+"))!";
-            var getter=type switch{"int"=>"GetInt32()","bool"=>"GetBoolean()","string" or "digest" or "title"=>"GetString()!",_=>throw new InvalidDataException()};
+            var getter=type switch{"int"=>"GetInt32()","bool"=>"GetBoolean()","string" or "digest" or "title" or "layout"=>"GetString()!",_=>throw new InvalidDataException()};
             return "((global::System.Text.Json.JsonElement)global::System.AppContext.GetData(\"Confectory.Publication.Values.v1\")!).GetProperty("+JsonSerializer.Serialize(id)+")."+getter;
         }
         string Initialize(string id)
@@ -165,7 +182,7 @@ internal sealed partial class FunctionCreation
         }
         Call? Route(string id,JsonElement value)=>publication==null?ResolveCall(value):
             ResolveCall(value,publish:(pin,type,literal)=>Published(id+"#argument:"+pin,type,literal));
-        if(instances.Values.Any(s=>Confectory.Headless.Legacy.ValueArrayContract.Supports(s.Type))||p.ExistingSignature!=null||Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
+        if(LayoutSurface||instances.Values.Any(s=>Confectory.Headless.Legacy.ValueArrayContract.Supports(s.Type))||p.ExistingSignature!=null||Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
             Buttons(p).Any(b=>Read(Control(p,b),"Action").TryGetProperty("waitMilliseconds",out _)||Read(Control(p,b),"Action").TryGetProperty("frameContract",out _))||Displays(Read(Root(p),DisplayField)) is {Length:>0})return EmitPages(Read,Initialize,Route,publication==null?null:Published);
         var calls=new List<string?>();
         var enabled=new List<string?>();

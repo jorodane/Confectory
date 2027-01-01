@@ -43,13 +43,19 @@ internal sealed partial class FunctionCreation
     {
         ["PresentWords"]="Confectory.RunSurface::PresentWords (string, int, int, int[], string, long) -> long",
     };
-    internal static string ViewImports()=>string.Concat(WordFramework.Select(pair=>{
+    static readonly Dictionary<string,string> LayoutFramework=new(WordFramework)
+    {
+        ["Arrange"]="Confectory.UIOrder::Arrange (string, int[], string[], string[]) -> string",
+        ["Hit"]="Confectory.UIOrder::Hit (string, int, int) -> int[]",
+    };
+    bool LayoutSurface=>entryImports.ContainsKey("Arrange")&&entryImports.ContainsKey("Hit")&&WordSurface;
+    internal static string ViewImports(bool layout)=>string.Concat((layout?LayoutFramework:WordFramework).Select(pair=>{
         int split=pair.Value.IndexOf(' ');
         return $" import {pair.Value[..split]} as {pair.Key}{pair.Value[split..]};";
     }));
     bool WordSurface=>entryImports.TryGetValue("PresentWords",out var words)&&words.Scope is null&&
         words.Id+" "+words.Signature.Format(false)==WordFramework["PresentWords"];
-    Dictionary<string,string> PanelImports=>WordSurface?WordFramework:Framework;
+    Dictionary<string,string> PanelImports=>LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
     bool ValidPanelImports()=>entryImports.Count==PanelImports.Count&&
         PanelImports.All(p=>entryImports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     internal bool EmptyPanel(RevisionValue current)=>current.Value.ValueKind==JsonValueKind.String&&
@@ -69,15 +75,16 @@ internal sealed partial class FunctionCreation
     }
     internal object PanelSpec(Func<RevisionTarget,bool> visible)=>new{entry=Anchor,
         functions=FirstContracts(visible),states=FirstStates(visible),stateTypes=StateTypes,stateLimit=managed==null?StateLimit-instances.Count:0,
-        wiring="For typed buttons up to widgetButtonCounts use binding {$ref, signature, packVersion for packs, arguments, result, outputs if declared}. Use local names or confirmed states[].id in source/result/state. For async bindings use frameContract from frame.contract and optional cancelOnRepeat or cancelAfterMilliseconds only for cooperative calls. Optional states [{id,label,type,initial}].",
-        actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?Enumerable.Range(1,InitialCapacity).ToArray():null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
+        capacityByStateCount=LayoutSurface?Enumerable.Range(0,StateLimit+1).Select(CapacityAfterStates).ToArray():null,
+        wiring="For typed buttons up to widgetButtonCounts (capacityByStateCount indexed by new state count when present) use binding {$ref, signature, packVersion for packs, arguments, result, outputs if declared}. Use local names or confirmed states[].id in source/result/state. For async bindings use frameContract from frame.contract and optional cancelOnRepeat or cancelAfterMilliseconds only for cooperative calls. Optional states [{id,label,type,initial}].",
+        actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?Enumerable.Range(1,LayoutSurface?InitialCapacity:LegacyCapacity).ToArray():null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
         names="[A-Z][a-z0-9]{0,31} distinct within screen",input="[a-z][A-Za-z0-9_]{0,31}",
         expression="Named int inputs -> int. Decimal integers, (), + - * comparisons, bool tests and ?: only.",
         widgetInputs=ProjectWidgetScope?"workspace_stage_widget: use widgetButtonCounts for typed bindings or one or two inline buttons. Start with one to add existing project or pack actions via workspace_stage_button after approval. input reads state. Put editable numeric settings in buttons[].literals as [{name,literal}] (1-3 unique extra int32 arguments). Use their names in expression. After approval edit widget.controls[].binding.arguments via workspace_stage or Home.":null,
         imports=PanelImports};
     internal RevisionChange[]? PanelPlan(Panel panel,Func<RevisionTarget,bool> contains,RevisionValue entry)
     {
-        if(!EmptyPanel(entry)||panel.Entry!=Anchor||!StateInitial(panel.Type,panel.Initial)||panel.Wiring==null&&panel.Type!="int"||panel.Buttons is not {Length:>=1 and <=InitialCapacity}||panel.Wiring==null&&panel.Buttons.Length>2||
+        if(!EmptyPanel(entry)||panel.Entry!=Anchor||!StateInitial(panel.Type,panel.Initial)||panel.Wiring==null&&panel.Type!="int"||panel.Buttons is not {Length:>=1 and <=InitialCapacity}||!LayoutSurface&&panel.Buttons.Length>LegacyCapacity||panel.Wiring==null&&panel.Buttons.Length>2||
             (!panel.Widget&&panel.Buttons.Length!=2)||panel.Buttons.Any(b=>b==null||(panel.Widget&&b.Id=="Viewport"))||
             panel.Buttons.Select(b=>b.Key).Distinct().Count()!=panel.Buttons.Length)return null;
         if(panel.Wiring!=null)return FirstPanelPlan(panel,panel.Wiring,contains,entry);
@@ -275,7 +282,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -490,19 +497,7 @@ internal sealed partial class FunctionCreation
                 :null;
             """:string.Empty;
         string dirty=waits==null?"key.Length>0":"advanced";
-        return schedule+($$"""
-        if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONFECTORY_FRAME_PIPE")))
-        {
-            Console.WriteLine(Caption());Console.WriteLine({{legend}});
-            if(Console.IsInputRedirected){while(Console.ReadLine() is string input){{terminal}}({{normalize??"input"}});}
-            else while(true){
-                var code=Console.ReadKey(true).Key;
-                if(code==ConsoleKey.Escape)break;
-                {{terminal}}(code switch{ConsoleKey.Spacebar=>"Space",{{consoleKeys}}});
-            }
-            return 0;
-        }
-        int w=0,h=0;
+        var renderer=placement??$$"""
         int Hit(int x,int y){
             if(x<16||x>=w-16)return -1;
             for(int i=0;i<{{count}};i++)if(y>={{top}}&&y<{{top}}+{{height}})return {{hit}};
@@ -521,12 +516,27 @@ internal sealed partial class FunctionCreation
             for(int i=0;i<{{count}};i++){{draw}}
             {{(packed?"if(!BitConverter.IsLittleEndian)for(int j=0;j<scratch.Length;j++)scratch[j]=System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(scratch[j]);":"return Convert.ToBase64String(pixels);")}}
         }
+        """;
+        return schedule+($$"""
+        if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONFECTORY_FRAME_PIPE")))
+        {
+            Console.WriteLine(Caption());Console.WriteLine({{legend}});
+            if(Console.IsInputRedirected){while(Console.ReadLine() is string input){{terminal}}({{normalize??"input"}});}
+            else while(true){
+                var code=Console.ReadKey(true).Key;
+                if(code==ConsoleKey.Escape)break;
+                {{terminal}}(code switch{ConsoleKey.Spacebar=>"Space",{{consoleKeys}}});
+            }
+            return 0;
+        }
+        int w=0,h=0;
+        {{renderer}}
         string loop=calls.Open.Invoke(),surface="",{{(packed?"":"pixels=\"\",")}}layout="";{{(packed?"long basisRevision=0;":"")}}
         try{
             calls.EnableInput.Invoke(loop,{{inputKeys}});
             calls.EnableTap.Invoke(loop);
             surface=calls.OpenSurface.Invoke(loop);
-            calls.ConfigureSize.Invoke(surface,480,300);
+            calls.ConfigureSize.Invoke(surface,{{(placement==null?"480,300":"initialWidth,initialHeight")}});
             {{(waits==null?"":"long frameStart=System.Diagnostics.Stopwatch.GetTimestamp();bool paused=false;")}}
             {{end}}while(true){
                 {{idle}}{{(ownedLoop?"if(playEnd?.IsCompleted==true)return 0;":"")}}

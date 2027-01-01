@@ -82,7 +82,7 @@ internal sealed partial class FunctionCreation
             seeds.Add(new(b.Id,b.Label,b.Key,null,action));
         }
         var rows=WidgetRows(p,seeds:seeds.ToArray()).Concat(stateRows).ToArray();
-        if(rows.Any(c=>!WidgetSlot(c.Target)||contains(c.Target)||names.Contains(c.Target.ObjectId[(projectNamespace.Length+2)..]))||
+        if(rows.Length+1>Confectory.Headless.Core.RevisionJournal.MaxDeclarationRows||rows.Any(c=>!WidgetSlot(c.Target)||contains(c.Target)||names.Contains(c.Target.ObjectId[(projectNamespace.Length+2)..]))||
            rows.Select(c=>c.Target).Distinct().Count()!=rows.Length)return null;
         return [new(EntryBody,entry.Version,JsonSerializer.SerializeToElement(WidgetEntry(p))),..rows];
     }
