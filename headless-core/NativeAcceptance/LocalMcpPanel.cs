@@ -202,7 +202,7 @@ sealed partial class Scenarios
                         approved["changes"]!.AsArray().Single()!["text"].S()=="return forward ? start + step : start - step;","Wrong first build");
                 }
             }
-            else if(kind=="context"&&outputs&&(revisionExpected==(multi?31:23)||multi&&revisionExpected==24))That(review["context"]!["function"].S()==(multi?MultiId:SplitId)&&review["context"]!["args"]!.AsArray().Count==2,"Wrong multi context");
+            else if(kind=="context"&&outputs&&(revisionExpected==(multi?31:23)||multi&&revisionExpected is 24 or 32))That(review["context"]!["function"].S()==(multi?MultiId:SplitId)&&review["context"]!["args"]!.AsArray().Count==2,"Wrong multi context");
             else if(kind=="context"&&(joinCalls||rewire&&revisionExpected==12))That(review["context"]!["function"].S()==ChainId&&review["context"]!["args"]![0].I()==2,"Wrong chain context");
             else if(kind=="context")That((review["context"]!["function"].S()==function||batch&&review["context"]!["function"].S()==ns+"Triple")&&review["context"]!["args"]![0].I()==4,"Wrong context");
             else That(review["authored"]!.ToJsonString().Contains(eventFlow&&revisionExpected>=8?"calls.Twosteps.Invoke(state_Points,"+(extractFlow&&revisionExpected==20?"4":"3")+")":(editableInput||channel&&!onboarding)?"calls.Boost.Invoke(state_Points,"+(revisionExpected==1?"2":"3")+")":compose&&revisionExpected>=7?"calls.Combine.Invoke":packLinks&&revisionExpected>=11?"calls.WidgetPack_":screensOnly&&revisionExpected==7?"state_Points=calls.Boost.Invoke(state_Points);page=1;":instancesOnly&&revisionExpected==(batch?8:7)?"state_instance_One=calls.Boost.Invoke(state_instance_One)":!firstSchema&&revisionExpected>=12?"calls.Adjust.Invoke(state_Points,state_Ready,6)":"calls.Boost.Invoke(state_Points)")&&
@@ -2432,6 +2432,20 @@ sealed partial class Scenarios
                     await Submit(new{operation="invoke",actionId=chainTool,inputs=new{a0=2,b0=1}},true);
                 }
             }else if(screensOnly){
+                if(multi&&OperatingSystem.IsLinux()){
+                    // The combined screen and editor scenarios exceed the
+                    // per-grant proposal budget. Test an actual handoff at
+                    // the boundary, including expiry of the first Action.
+                    await p.Click(UI("mcp-revoke"));await p.Wait("!"+model+".mcpState.active");
+                    await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId},true);
+                    if((await p.Eval(UI("mcp-readonly")+".checked"))!.GetValue<bool>())await p.Click(UI("mcp-readonly"));
+                    foreach(var item in new[]{"mcp-share-status","mcp-actions"})
+                        if(!(await p.Eval(UI(item)+".checked"))!.GetValue<bool>())await p.Click(UI(item));
+                    await p.Click(UI("mcp-grant"));await p.Wait(model+".mcpState.allowActions&&"+model+".mcpState.shareStatus");
+                    scopeId=await Scope();
+                    That(scopeId!=privateScope,"Reused revoked scope");
+                    privateScope=scopeId;
+                }
                 string? publishedAction=null;
                 async Task Published(string taskId){
                     revisionExpected=24;
@@ -2455,6 +2469,26 @@ sealed partial class Scenarios
                     await p.Click(UI("build"));await host.Artifact(await Job(host,p,"build"));
                     if(multi)await Submit(new{operation="invoke",actionId=publishedAction,inputs=new{n=2,delta=-5}},true);
                     privateTool=await MultiOutputAction(p,client,scopeId,target,fail=>VerifyJob(host,p,"context",fail),false,!multi);
+                    if(multi){
+                        var sourceView=(await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=privateTool}))["views"]!.AsArray().Single()!;
+                        string editorId=sourceView["viewId"].S();
+                        var proposal=new{scopeId,projectId=project,revision=31,name="Distribution",title="공용 계산",
+                            @object=ns+"Example",schema=ns+"ExampleSchema",renderer="element-view-card",actionId=privateTool,viewId=editorId};
+                        await client.Tool("workspace_stage_view",proposal with{revision=30},true);
+                        await client.Tool("workspace_stage_view",proposal with{schema=ns+"Unknown"},true);
+                        var pending=(await client.Tool("workspace_stage_view",proposal))["task"].S();
+                        await p.Click(UI("helper-panel-close"));
+                        if(!(await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(UI("mcp-toggle"));
+                        await Review(pending);
+                        string reviewText=(await p.Eval(UI("worker-group-review")+".textContent")).S();
+                        That(reviewText.Contains(MultiId)&&reviewText.Contains("bonus")&&!reviewText.Contains("18427")&&
+                            !reviewText.Contains(editorId)&&!reviewText.Contains(privateTool),"Unexpected graph review "+reviewText);
+                        await p.PointerClick(UI("worker-approve"));await p.Wait(model+".info.revision===32");
+                        revisionExpected=32;
+                        await Submit(new{operation="invoke",actionId=privateTool,inputs=new{n=2,delta=-5}},true);
+                        await GraphViewContract(client,scopeId,target);
+                        Console.WriteLine("GRAPH VIEW r32 declaration persisted, old Action expired, outputs and target intact");
+                    }
                     That((await p.Eval(Inside(text+".dirty&&"+text+".input.value==='return 987654;'")))!.GetValue<bool>(),"Other draft changed");
                 }
                 if(restoreState){
@@ -2780,7 +2814,8 @@ sealed partial class Scenarios
                         var c=await fresh.Tool("workspace_changes",new{scopeId=scope,projectId=project,contextAction=true});
                         That(c["blueprint"]!.GetValue<bool>()&&c["outputs"]!.AsArray().Count==2&&c["approvedTargets"]!.AsArray().Single().S()==target,"Composite context missing");
                         Task<JsonNode> Offer(object action)=>fresh.Tool("workspace_stage",new{scopeId=scope,projectId=project,action});
-                        var id=(await Offer(new{operation="registerContext",revision=31,target,owner=MultiId,function=MultiId,provider=MultiId+"_Body",signature=c["signature"].S()}))["actionId"].S();
+                        var id=(await Offer(new{operation="registerContext",revision=revisionExpected,target,owner=MultiId,function=MultiId,provider=MultiId+"_Body",signature=c["signature"].S()}))["actionId"].S();
+                        await GraphViewPeer(p,fresh,instances,scope,id,target,()=>Job(host,p,"context"));
                         var token=(await Offer(new{operation="invoke",actionId=id,inputs=new{n=2,delta=-5}}))["requestId"].S();
                         string accept="document.querySelector("+J("[data-action-request='"+token+"'] [data-accept=true]")+")";
                         await p.Wait(accept);await p.Click(accept);await Job(host,p,"context");
@@ -2800,6 +2835,7 @@ sealed partial class Scenarios
                     }
                     await MultiOutputAction(p,fresh,scope,target,fail=>VerifyJob(host,p,"context",fail),true,!multi);
                     revisionExpected+=2;
+                    if(multi)await GraphViewContract(fresh,scope,target);
                     await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
                 }
             }else if(instancesOnly){
@@ -2986,6 +3022,35 @@ sealed partial class Scenarios
         }
         Same(source,original);
         await Offline(false);
+        if(multi&&OperatingSystem.IsLinux()){
+            await using var host=await StartHome(config,environment:env);
+            await using var p=await Owner(host);
+            await using var peer=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:env));
+            await peer.Initialize();var list=await peer.Tool("confectory_instances",new{});
+            await peer.Tool("confectory_connect",new{instanceId=list["instances"]![0]!["instanceId"].S()});
+            await p.Click(UI("mcp-toggle"));await p.Wait(model+".mcpState!==null");
+            await p.Click(UI("mcp-readonly"));await p.Click(UI("mcp-share-status"));await p.Click(UI("mcp-actions"));
+            await p.Click(UI("mcp-grant"));await p.Wait(model+".mcpState.allowActions");
+            var scopeId=(await peer.Tool("confectory_status",new{}))["scope"]!["id"].S();
+            await GraphViewContract(peer,scopeId,target);
+            var widget=(await peer.Tool("workspace_list",new{scopeId,projectId=project}))["widget"]!;
+            var fn=widget["outputFunctions"]!.AsArray().Single(r=>r!["id"].S()==MultiId)!;
+            var calls=fn["calls"]!.DeepClone();
+            calls[0]!["arguments"]!["delta"]!["constant"]=8;
+            var request=new{scopeId,projectId=project,site=root,revision=revisionExpected,name="Distribute",function=MultiId,
+                signature=fn["signature"].S(),type="int",calls};
+            string pending=(await peer.Tool("workspace_stage_function",request))["task"].S();
+            await p.Click(UI("mcp-refresh"));
+            await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(pending)+")");
+            await p.Fill(UI("mcp-proposals"),pending);
+            await OpenFreshReview(p,"mcp-review-open",pending,model+".workerReview.native");
+            await GraphViewContract(peer,scopeId,target);
+            await p.Click(UI("worker-approve"));await p.Wait(model+".info.revision==="+(revisionExpected+1));
+            var view=(await peer.Tool("workspace_inspect",new{scopeId,projectId=project,id=GraphViewId}))["projectView"]!;
+            That(view["binding"]==null&&view["target"].S()==ns+"Example","Changed implementation reused prior View proof");
+            Console.WriteLine("GRAPH VIEW same signature, pending harmless, confirmed changed body disabled binding and kept document");
+            Same(source,original);
+        }
         async Task Offline(bool retired){
         // The owner-enrolled catalog forbids export. Exercise only this disposable
         // developer-owned build's real modular payload, with no project or host.

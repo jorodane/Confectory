@@ -28,12 +28,23 @@ internal sealed record ProjectToolView(string Owner,string Function,string Provi
 
 internal sealed partial class TargetCollaborationProbe
 {
+    string EditorStamp(ToolProof proof,HelperAction tool)
+    {
+        var stamp=ProjectToolView.Stamp(proof);
+        if(!ContextGraph(tool.Declaration))return stamp;
+        if(journal.FindWorker(proof.Worker) is not {} receipt||
+            functions?.GraphContract(journal,tool.Function,receipt.Revision,tool.Target) is not {} contract)
+            throw new InvalidOperationException("Reviewed graph or target provider changed");
+        return WorkerSourceRecipe.Hash(stamp+"|"+contract);
+    }
     internal string CaptureEditor(HelperAction a,HelperEditor v)
     {
-        var (proof,_)=WiringProof(new(a.Owner,a.Function,a.Provider,a.Signature,a.Revision),a.Target);
-        return JsonSerializer.Serialize(new ProjectToolView(a.Owner,a.Function,a.Provider,a.Signature,a.Target,
-            ProjectToolView.Stamp(proof),v.Schema,v.Controls.Select(c=>new ProjectToolView.Pin(c.Name,c.Field)).ToArray(),
-            v.Output,v.ResultSource,v.Readouts?.Select(p=>p.Source).ToArray()??[]));
+        lock(gate){
+            var (proof,tool)=WiringProof(new(a.Owner,a.Function,a.Provider,a.Signature,a.Revision),a.Target);
+            return JsonSerializer.Serialize(new ProjectToolView(a.Owner,a.Function,a.Provider,a.Signature,a.Target,
+                EditorStamp(proof,tool),v.Schema,v.Controls.Select(c=>new ProjectToolView.Pin(c.Name,c.Field)).ToArray(),
+                v.Output,v.ResultSource,v.Readouts?.Select(p=>p.Source).ToArray()??[]));
+        }
     }
 
     // Re-resolve on proposal, inspection and reuse. Never infer a function
@@ -43,13 +54,11 @@ internal sealed partial class TargetCollaborationProbe
         if(text==null||ProjectToolView.Parse(text) is not {} v||title.Length>48||NativeProjectView.Layout(layout)==null)return null;
         try{
             var choice=new ContextChoice(v.Owner,v.Function,v.Provider,v.Signature,journal.Revision);
-            // A graph receipt applies only at its exact revision. Creating a
-            // new View would immediately invalidate that proof.
-            if(LoanedContext(choice,v.Target) is not {} d||ContextGraph(d)||d.Inputs.Length!=v.Inputs.Length||
+            if(LoanedContext(choice,v.Target) is not {} d||d.Inputs.Length!=v.Inputs.Length||
                v.Inputs.DistinctBy(p=>p.Name).Count()!=d.Inputs.Length||
                v.Readouts.Append(v.ResultSource??"$return").Distinct().Count()!=v.Readouts.Length+1)return null;
             var (proof,tool)=WiringProof(choice,v.Target);
-            if(!v.Matches(tool)||ProjectToolView.Stamp(proof)!=v.Proof)return null;
+            if(!v.Matches(tool)||EditorStamp(proof,tool)!=v.Proof)return null;
             var controls=v.Inputs.Select(p=>{
                 var input=d.Inputs.Single(i=>i.Name==p.Name);
                 if(p.Field==null)_=d.DefaultControl(p.Name);

@@ -62,10 +62,13 @@ sealed partial class Scenarios
         var list=spec["functions"]!.AsArray();
         Console.WriteLine("PACK options "+list.ToJsonString());
         var fn=list.Single(x=>x!["id"].S()==MathId)!;
+        var hit=list.Single(x=>x!["id"].S()=="Confectory.BaseUI::RoundedHit")!;
+        That(hit["signature"].S()=="(int[] bounds, int radius, int x, int y) -> bool"&&
+            new[]{"linux","portable","windows"}.All(k=>hit["targets"]![k].S()=="common"),"BaseUI array provider mismatch");
         That(fn["packVersion"].S()=="1"&&fn["targets"]!["linux"].S()=="linux"&&fn["targets"]!["portable"].S()=="common"&&
             list.Any(x=>x!["id"].S()=="Blank.Panel::Boost"&&x["origin"].S()=="project")&&
             list.Where(x=>x!["origin"].S()=="pack"&&(!multi||x["id"].S()!=CheckId)&&(!gates||x["id"].S()!=FlipId)).Select(x=>x!["id"].S()).Order(StringComparer.Ordinal).SequenceEqual(
-                new[]{"Confectory.BaseUI::CreateText","Confectory.BaseUI::TextInput","Confectory.WindowPlacement::Create","Confectory.WindowPlacement::Update",MathId,"Test.Second::Boost"}),"Unusable declaration exposed");
+                new[]{"Confectory.BaseUI::CreateText","Confectory.BaseUI::RoundedHit","Confectory.BaseUI::TextInput","Confectory.WindowPlacement::Create","Confectory.WindowPlacement::Update",MathId,"Test.Second::Boost"}),"Unusable declaration exposed");
         JsonNode Left(string id)=>spec["controls"]!.AsArray().Single(x=>x!["id"].S()==id+"__Left")!;
         object Route(string owner,string id=MathId,string version="1",object? literal=null,string? signature=null){
             var call=new Dictionary<string,object>{

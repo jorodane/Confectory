@@ -4,6 +4,54 @@ using static Check;
 sealed partial class Scenarios
 {
     string? multiTask,packTask;
+    const string GraphViewId="Blank.Panel::Distribution";
+    static async Task GraphViewContract(NativeMcpClient client,string scopeId,string target)
+    {
+        var state=await client.Tool("workspace_inspect",new{scopeId,projectId="shared",id=GraphViewId});
+        var view=state["projectView"]!;
+        That(view["target"].S()=="Blank.Panel::Example"&&view["renderer"].S()=="element-view-card"&&
+            view["binding"] is {} binding&&binding["function"].S()==MultiId&&binding["target"].S()==target&&
+            binding["resultSource"].S()=="bonus"&&binding["output"].S()=="Count"&&
+            binding["inputs"]!.AsArray().Single(x=>x!["name"].S()=="n")!["field"].S()=="Count"&&
+            !view.ToJsonString().Contains("18427"),"Lost graph contract "+view);
+    }
+
+    async Task GraphViewPeer(Page page,NativeMcpClient author,string instances,string scopeId,string actionId,
+        string target,Func<Task> execute)
+    {
+        const string projectId="shared",example="Blank.Panel::Example";
+        string Q(string css)=>"document.querySelector("+J(css)+")";
+        string adapter=Path.Combine(tools.Repo,"targets/mcp-host/bin/Release/net10.0/Confectory.Mcp.dll");
+        await using var peer=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:McpEnvironment()));
+        await peer.Initialize();var engines=await peer.Tool("confectory_instances",new{});
+        await peer.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
+        await GraphViewContract(peer,scopeId,target);
+        Task<JsonNode> Stage(NativeMcpClient c,object action,bool error=false)=>c.Tool("workspace_stage",new{scopeId,projectId,action},error);
+        async Task<JsonArray> Find()=>(await peer.Tool("workspace_changes",new{scopeId,projectId,example,query="Distribute"}))["workshop"]!.AsArray();
+        var offer=new{operation="requestWorkshop",actionId,projectView=GraphViewId};
+        await Stage(peer,offer,true);
+        await Stage(author,offer);
+        await page.Wait(Q("[data-workshop-approve]"));
+        That((await Find()).Count==0,"Unapproved command leaked");
+        await page.Fill(Q("[data-audience]"),"helpers");
+        await page.PointerClick(Q("[data-workshop-approve]"));
+        await page.Wait(Q("[data-workshop-withdraw]"));
+        var registration=(await Find()).Single()!["registration"]!;
+        var copy=await Stage(peer,registration);
+        var key=new{scopeId,projectId,actionId=copy["actionId"].S(),viewId=copy["viewId"].S(),example};
+        await author.Tool("workspace_changes",key,true);
+        var invoke=(await peer.Tool("workspace_changes",key))["action"]!;
+        invoke["inputs"]!["delta"]=-5;
+        var requestId=(await Stage(peer,invoke))["requestId"].S();
+        string accept=Q("[data-action-request='"+requestId+"'] [data-accept=true]");
+        await page.Wait(accept);await page.PointerClick(accept);await execute();
+        var receipt=await peer.Tool("workspace_changes",new{scopeId,projectId,key.actionId,requestId});
+        That(receipt["value"].I()==5&&receipt["outputs"]!["bonus"].I()==9&&receipt["outputs"]!["active"]!.GetValue<bool>(),
+            "Incorrect graph results");
+        await page.PointerClick(Q("[data-workshop-withdraw]"));await page.Wait("!"+Q("[data-workshop-withdraw]"));
+        await Stage(peer,invoke,true);await Stage(peer,registration,true);
+        Console.WriteLine("GRAPH VIEW reload and second helper confirmed Count=2, results 5/9/true, withdrawal rejected replay");
+    }
     async Task<string> MultiOutputAction(Page page,NativeMcpClient client,string scopeId,string target,Func<bool,Task> execute,bool restore,bool pack)
     {
         const string projectId="shared",m="editors.get('shared')",example="Blank.Panel::Example";
@@ -16,7 +64,7 @@ sealed partial class Scenarios
             await page.Click(Q("#helper-toggle"));await page.Click(Q("#helper-start"));
             await page.Wait(m+".helperState?.state==='ready'&&"+m+".helperState.pending===null&&"+m+".helperSelected==='chief'",120);
         }
-        int revision=pack?23:31;
+        int revision=pack?23:restore?32:31;
         string actionId;
         Task<JsonNode> Inspect(string action)=>client.Tool("workspace_changes",new{scopeId,projectId,actionId=action});
         async Task<JsonNode> CheckPlan(string id,object preview,bool valid=true){

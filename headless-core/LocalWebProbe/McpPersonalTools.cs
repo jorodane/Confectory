@@ -43,8 +43,8 @@ internal sealed partial class TargetCollaborationProbe
                     project.Targets.Single(t=>t.Enabled&&t.Name==target).Id);
                 return (packProof,external);
             }
-            // Reuse a reviewed multi-output graph only at its exact approved revision.
-            // CurrentGameAction revalidates pack dependencies and the complete call graph.
+            // Recheck the reviewed graph and all current suppliers. The shelf
+            // proof alone is never an executable lease.
             if(owner==function&&OperatingSystem.IsLinux()&&target is ("linux" or "portable")&&
                 CurrentGameAction(function,worker) is {Outputs.Length:>0} chain&&(chain.FrameMode==null||target=="linux")&&chain.Provider==provider&&journal.Contains(new(provider,"$graph"))&&
                 CurrentHomeTargets().Contains(target,StringComparer.Ordinal)&&HomeSettings(null) is {} config)

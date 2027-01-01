@@ -119,12 +119,47 @@ internal sealed partial class FunctionCreation
         foreach(var row in widgetFunctions.Concat(arrayFunctions))
             yield return (row.Key,BodyTarget(row.Value.Name).ObjectId);
     }
+    // Use the same dependency walk as the editor, including local calls,
+    // module dispatch and reference suppliers. Do not use the last worker on
+    // each dependency as a clock: owner saves and Undo have no worker ID.
+    internal string? GraphContract(RevisionJournal journal,string root,long approval,string? target=null)
+    {
+        if(journal.IsUncertain||approval<1||approval>journal.Revision||!composed.ContainsKey(root))return null;
+        var slots=new HashSet<RevisionTarget>();
+        bool Track(RevisionTarget t){slots.Add(t);return true;}
+        if(Dependencies(root,Track) is not {} dependencies)return null;
+        var providers=new List<object>();
+        foreach(var id in dependencies.Append(root)){
+            if(packCalls.TryGetValue(id,out var pack)){
+                if(target!=null){
+                    if(!pack.Targets.TryGetValue(target,out var body))return null;
+                    providers.Add(new{id,pack.Version,pack.Implementation,body,signature=pack.Signature.Format(),pack.Frame});
+                }
+                continue;
+            }
+            // Include the whole implementation, not just the graph topology.
+            // Source cells and specializations can change independently.
+            string name=id.Split("::").Last();
+            if(Qualified(name)!=id)return null;
+            Track(ContractTarget(name));
+            Track(ImportTarget(name));
+            foreach(var slot in journal.Targets(BodyTarget(name).ObjectId))Track(slot);
+        }
+        if(slots.Any(t=>journal.LastWriteRevision(t)>approval))return null;
+        if(target==null)return root;
+        // Only a digest of the confirmed contract is included in a View.
+        // The project baseline is pinned separately by the existing tool proof.
+        return WorkerSourceRecipe.Hash(JsonSerializer.Serialize(new{root,target,providers,
+            versions=slots.OrderBy(t=>t.ObjectId,StringComparer.Ordinal).ThenBy(t=>t.FieldId,StringComparer.Ordinal)
+                .Select(t=>new{t.ObjectId,t.FieldId,revision=journal.LastWriteRevision(t)})}));
+    }
+
     internal NativeContextAction? GameAction(RevisionJournal journal,string function,string worker)
     {
-        // Require the latest complete creation or rewire receipt. A graph is
-        // not an expression: changes anywhere invalidate its reviewed closure.
+        // The receipt establishes the exact creation or rewire. Revalidate
+        // its closure when unrelated confirmed changes have accumulated.
         if(journal.FindWorker(worker) is {WorkerOrigin.Helper:"local-mcp",Changes:var bundle,Revision:var approved}&&
-           approved==journal.Revision&&widgetFunctions.TryGetValue(function,out var fn)&&
+           widgetFunctions.TryGetValue(function,out var fn)&&
            IsRewire(new(function,Rewire))&&fn.Signature.Return is "int" or "bool"&&
            fn.Signature.Args.All(x=>(x.Mode==null||x.IsOut)&&(x.Type is "int" or "bool"||x.Mode==null&&ValueArrayContract.Supports(x.Type))))
         {
@@ -136,7 +171,8 @@ internal sealed partial class FunctionCreation
                     JsonElement.DeepEquals(journal.Get(c.Target).Value,c.Value));
             bool edited=bundle is [var command,var change]&&command.Target==new RevisionTarget(function,Rewire)&&
                 change.Target==graph&&JsonElement.DeepEquals(journal.Get(graph).Value,change.Value);
-            if(created||edited){
+            if((created||edited)&&journal.LastWriteRevision(graph)==approved&&
+               (approved==journal.Revision||GraphContract(journal,function,approved)!=null)){
                 var inputs=fn.Signature.Args.Where(p=>!p.IsOut).ToArray();
                 return new(function,fn.Name,function,graph.ObjectId,fn.Signature.Format(),inputs,
                     fn.Signature.Return,true,null,inputs.Select(a=>ContextValueContract.ProjectInput(a.Type)).ToArray())

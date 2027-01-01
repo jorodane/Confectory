@@ -50,6 +50,9 @@ public sealed class RevisionJournal
     readonly Func<RevisionCommit,RevisionWorkerDependency,bool>? validateUnmaterializedWorkerDependency;
     readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
+    // Derived from confirmed frames, including checkpoint replay. Unlike the
+    // recent history queue this index also covers long-lived declarations.
+    readonly Dictionary<RevisionTarget,long> lastWrite=[];
     readonly Dictionary<Guid, RevisionCommit> commits = [];
     readonly Dictionary<string,RevisionCommit> workerCommits=new(StringComparer.Ordinal),latestWorker=new(StringComparer.Ordinal);
     const int RecentHistoryCapacity = 256;
@@ -290,6 +293,7 @@ public sealed class RevisionJournal
     public long Revision => revision;
     public bool IsUncertain => uncertain;
     public RevisionValue Get(RevisionTarget target) => state[target];
+    public long LastWriteRevision(RevisionTarget target)=>lastWrite.GetValueOrDefault(target);
     public bool Contains(RevisionTarget target) => state.ContainsKey(target);
     public RevisionTarget[] Targets(string objectId) => targetsByObject.TryGetValue(objectId, out var targets) ? targets.ToArray() : [];
     public RevisionTarget[] Targets() => state.Keys.ToArray();
@@ -385,6 +389,7 @@ public sealed class RevisionJournal
         {
             if (!state.ContainsKey(change.Target)) Index(change.Target);
             state[change.Target] = new(checked(change.BaseVersion + 1), change.Value);
+            lastWrite[change.Target]=commit.Revision;
         }
         commits.Add(commit.Id, commit);
         if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);foreach(var change in commit.Changes)if(origin.HumanSupport?.Contains(change.Target)!=true)latestWorker[change.Target.ObjectId]=commit;}
@@ -398,6 +403,7 @@ public sealed class RevisionJournal
                    state.ContainsKey(field.Target))throw new InvalidDataException("Invalid declaration default");
                 Index(field.Target);
                 state.Add(field.Target,new(0,field.Value.Clone()));
+                lastWrite[field.Target]=commit.Revision;
             }
         }
         catch { uncertain = true; throw; }
