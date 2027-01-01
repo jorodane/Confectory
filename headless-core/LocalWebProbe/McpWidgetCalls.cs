@@ -28,6 +28,22 @@ internal sealed partial class FunctionCreation
     }
 
     readonly HashSet<string> importedCells=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> frameDeclarations=new(StringComparer.Ordinal);
+    void ObserveFrame(string name,FunctionSignature sig,Composition chain)
+    {
+        string id=Qualified(name);
+        if(chain.Mode is not {} mode){
+            frameFunctions.Remove(id);
+            frameDeclarations.Remove(id);
+            return;
+        }
+        var source=FeatureSource(name,sig,chain:chain);
+        var declaration=new Parser(source,"<frame-composition>").ParseElement();
+        frameDeclarations[id]=source;
+        frameFunctions[id]=new(id,"",name,sig,Qualified(name+"_Body"),
+            new(StringComparer.Ordinal),new("done",mode,FeatureBlueprint.ContractHash(declaration),
+                chain.Layout?.IntervalInputs is {Length:>0} intervals?intervals:null));
+    }
     void ObserveImports(RevisionCommit commit)
     {
         foreach(var c in commit.Changes)
@@ -43,13 +59,7 @@ internal sealed partial class FunctionCreation
                 if(BlueprintMarker(c.Target)&&!Shape(c.Value,"calls","type"))importedCells.Add(Qualified(name));
                 else if(BlueprintMarker(c.Target)){
                     var calls=c.Value.GetProperty("calls");
-                    if(Compose(c.Value)?.Chain is {Mode:{} mode} chain){
-                        var source=FeatureSource(name,sig,chain:chain);
-                        var declaration=new Parser(source,"<frame-composition>").ParseElement();
-                        frameFunctions.Add(Qualified(name),new(Qualified(name),"",name,sig,Qualified(name+"_Body"),
-                            new(StringComparer.Ordinal),new("done",mode,FeatureBlueprint.ContractHash(declaration),
-                                chain.Layout?.IntervalInputs is {Length:>0} intervals?intervals:null)));
-                    }
+                    if(Compose(c.Value)?.Chain is {} chain)ObserveFrame(name,sig,chain);
                     composed.Add(Qualified(name),calls.Clone());
                 }
             }
@@ -247,7 +257,7 @@ internal sealed partial class FunctionCreation
             id=pair.Key,moduleCall=BoundSlot(pair.Key),signature=pair.Value.Signature.Format(),inputs=pair.Value.Signature.Args.Select(a=>new{a.Name,a.Type}),
             result=pair.Value.Signature.Return,origin="project",calls=composed.TryGetValue(pair.Key,out var steps)?(JsonElement?)steps:null})
         .Concat(packCalls.Values.Where(p=>p.Frame==null&&!referenceCalls.ContainsKey(p.Id)&&!p.Signature.Args.Any(a=>a.IsOut)&&visible(EntryBody)).Select(p=>(object)new{
-            id=p.Id,origin="pack",pack=PackPaths.Namespace(p.Id),packVersion=p.Version,
+            id=p.Id,p.FrameSafe,origin="pack",pack=PackPaths.Namespace(p.Id),packVersion=p.Version,
             implementation=p.Implementation,targets=p.Targets,signature=p.Signature.Format(),dispatch=VirtualTable(p.Id,siteVisible),
             inputs=p.Signature.Args.Select(a=>new{a.Name,a.Type}),result=p.Signature.Return})).ToArray();
 }

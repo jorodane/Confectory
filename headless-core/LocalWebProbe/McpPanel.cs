@@ -414,8 +414,11 @@ internal sealed partial class FunctionCreation
                 if(cancelling==null&&!outstanding.IsCompleted){
                     cancelling=lifetime.CancelAsync();
                     Console.WriteLine("FrameCall "+activeCall+" cancel-requested");
+                    return true;
                 }
-                return true;
+                // A completed task or an already pending cancellation cannot
+                // consume another press. Queue that invocation normally.
+                return false;
             }
             """;
             layoutKey+="+ \"|\" + activeCall + \"|\" + (cancelling!=null)";

@@ -8,15 +8,17 @@ internal sealed partial class FunctionCreation
 {
     // A creation receipt, not a runtime evaluator. Resolve against the same
     // approved imports as a button. The builder receives native call cells.
-    internal sealed record Callee(string Id,FunctionSignature Signature,string Declaration,FrameProvider? Frame=null,string? OnCompletionOf=null,string? LocalMode=null,ReadPort? Receiver=null,ScopeDispatch? ReceiverScope=null,OutputAdapter? Store=null,bool Live=false,bool Targeted=false)
+    internal sealed record Callee(string Id,FunctionSignature Signature,string Declaration,FrameProvider? Frame=null,string? OnCompletionOf=null,string? LocalMode=null,ReadPort? Receiver=null,ScopeDispatch? ReceiverScope=null,OutputAdapter? Store=null,bool Live=false,bool Targeted=false,bool FrameSafe=false)
     {
         internal string NativeId=>Store?.Id??Id;
         internal string? Mode=>Frame?.Mode??LocalMode;
+        internal bool AcceptsMode(string? mode,bool explicitMode)=>Mode==mode||
+            explicitMode&&mode=="cooperative"&&Mode==null&&FrameSafe&&ReceiverScope==null;
     }
     internal sealed record Composition(Callee First,Callee Second,string? Input,Callee? Join=null,
         IReadOnlyDictionary<string,string>? Sources=null,Callee? Guard=null,Callee? Before=null,
         IReadOnlyDictionary<string,JsonElement>? Bindings=null,
-        IReadOnlyList<(string Cell,Callee Function)>? Linear=null,JsonElement? Exports=null,CallLayout? Layout=null)
+        IReadOnlyList<(string Cell,Callee Function)>? Linear=null,JsonElement? Exports=null,CallLayout? Layout=null,string? ExecutionMode=null)
     {
         // Each role is a call occurrence. Only the typed import is shared.
         internal IEnumerable<(string Cell,Callee Function)> Sites
@@ -34,7 +36,7 @@ internal sealed partial class FunctionCreation
                 if(Join!=null)yield return ("join",Join);
             }
         }
-        internal string? Mode=>First.Mode;
+        internal string? Mode=>ExecutionMode??First.Mode;
         internal IEnumerable<Callee> Steps=>Sites.Select(s=>s.Function).Concat(Layout?.Imports??[]);
         IEnumerable<Callee> Declarations=>Steps.Where(x=>!x.Id.StartsWith("$local:",StringComparison.Ordinal)).DistinctBy(s=>s.NativeId,StringComparer.Ordinal);
         internal Dictionary<string,string> Contracts=>Declarations.ToDictionary(s=>s.NativeId,s=>s.Declaration,StringComparer.Ordinal);
@@ -44,7 +46,7 @@ internal sealed partial class FunctionCreation
         internal object[] Review()=>Sites.Select(site=>(object)new{
             localFunctions=site.Cell==Linear?.First().Cell?Layout?.LocalFunctions:null,
             localFunctionId=Layout?.LocalCalls.TryGetValue(site.Cell,out var def)==true?StringAt(def,"id"):null,
-            cell=site.Cell,locals=site.Cell==Linear?.First().Cell?Layout?.Declarations:null,layout=site.Cell==Linear?.First().Cell?Layout?.Document:null,site.Function.Id,site.Function.Receiver,outputStore=site.Function.Store?.Binding,site.Function.ReceiverScope,site.Function.OnCompletionOf,frameMode=site.Function.Mode,signature=site.Function.Signature.Format(),
+            cell=site.Cell,locals=site.Cell==Linear?.First().Cell?Layout?.Declarations:null,layout=site.Cell==Linear?.First().Cell?Layout?.Document:null,site.Function.Id,site.Function.Receiver,outputStore=site.Function.Store?.Binding,site.Function.ReceiverScope,site.Function.OnCompletionOf,frameMode=site.Function.Mode??Mode,signature=site.Function.Signature.Format(),
             // A group or merge result has no call occurrence of its own.
             // Keep these additional bindings on the layout's first record.
             blockExports=Layout!=null&&site.Cell==Linear![0].Cell?
@@ -214,7 +216,8 @@ internal sealed partial class FunctionCreation
                     }
                     if(step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=projection.Signature.Format())return null;
                 }else if(!widgetFunctions.TryGetValue(child,out var callee)||
-                    step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=callee.Signature.Format())return null;
+                    step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=callee.Signature.Format()||
+                    StringAt(step,"frameContract")!=frameFunctions.GetValueOrDefault(child)?.Frame?.Contract)return null;
                 work.Push((child,false));
             }
         }
@@ -284,6 +287,8 @@ internal sealed partial class FunctionCreation
 
     Definition? Sequential(JsonElement steps,string? type,Func<JsonElement,string[],Callee?> lookup,Func<RevisionTarget,bool>? visible)
     {
+        bool asynchronous=steps[0].TryGetProperty("async",out var setting);
+        if(asynchronous&&setting.ValueKind!=JsonValueKind.True)return null;
         var declaration=SequenceSignature(steps[0],type,true);
         if(declaration==null)return null;
         bool named=steps[0].TryGetProperty("exports",out var exports);
@@ -298,6 +303,7 @@ internal sealed partial class FunctionCreation
             var keys=new List<string>{"arguments"};
             if(slots.Count==0){
                 keys.Add("parameters");
+                if(asynchronous)keys.Add("async");
                 if(named)keys.Add("exports");
                 if(declared)keys.Add("locals");
                 if(privateCalls)keys.Add("localFunctions");
@@ -323,19 +329,21 @@ internal sealed partial class FunctionCreation
             completionDepth=site.Function.OnCompletionOf==null?0:completionDepth+1;
             if(completionDepth>8)return null;
         }
-        var mode=slots[0].Function.Mode;
-        if(slots.Any(s=>s.Function.Mode!=mode)||mode!=null&&
+        // Old receipts infer the frame from a homogeneous sequence. Only an
+        // explicit function setting admits synchronous value calculations.
+        var mode=asynchronous?"cooperative":slots[0].Function.Mode;
+        if(slots.Any(s=>!s.Function.AcceptsMode(mode,asynchronous))||mode!=null&&
            (declaration.Signature.Args.Any(a=>a.Name==BlueprintAsync.Token)||
             slots.Any(s=>s.Function.OnCompletionOf is {} owner&&
                 !slots.Any(parent=>parent.Cell==owner&&parent.Function.Frame!=null))))return null;
-        var tree=CallLayout.Read(steps,layout,slots,maps,declaration.Signature,named?exports:null,declared?declarations:null,new CallLayout.Library(lookup),true);
+        var tree=CallLayout.Read(steps,layout,slots,maps,declaration.Signature,named?exports:null,declared?declarations:null,new CallLayout.Library(lookup),true,mode!=null);
         // FeatureBlueprint uses one import alias per public feature per implementation.
         // Two scopes need two separate functions. Never silently use the first.
         if(tree==null||slots.Select(s=>s.Function).Concat(tree.Imports).GroupBy(fn=>fn.Id,StringComparer.Ordinal)
            .Any(g=>g.Select(fn=>fn.ReceiverScope).Distinct().Skip(1).Any()))return null;
         bool lower=privateCalls||structured||declared||slots.Any(s=>s.Function.Signature.Args.Any(p=>p.IsOut));
         return new(declaration.Signature,"return value;",true,new(slots[0].Function,slots[slots.Count>1?1:0].Function,null,
-            Bindings:maps,Linear:slots,Exports:named?exports.Clone():null,Layout:lower?tree:null));
+            Bindings:maps,Linear:slots,Exports:named?exports.Clone():null,Layout:lower?tree:null,ExecutionMode:mode));
     }
 
     Definition? Compose(JsonElement request,Func<RevisionTarget,bool>? visible=null,string? replacing=null,Func<RevisionTarget,bool>? writable=null)
@@ -401,9 +409,14 @@ internal sealed partial class FunctionCreation
                 var signature=store?.Function.Definition.Signature??projection.Signature;
                 result=new(id,signature,FeatureSource(store?.Function.Name??id.Split("::").Last(),signature),
                     Receiver:projection.Reference!.Port,Store:store,Targeted:targeted);
-            }else if(packCalls.TryGetValue(id,out var pack)){
-                keys.Add("packVersion");
-                if(referenceCalls.ContainsKey(id)||!linear&&pack.Signature.Args.Any(a=>a.IsOut)||StringAt(step,"packVersion")!=pack.Version||visible?.Invoke(EntryBody)==false)return null;
+            }else if(packCalls.TryGetValue(id,out var pack)||frameFunctions.TryGetValue(id,out pack)){
+                bool project=frameFunctions.ContainsKey(id);
+                if(project){
+                    if(Dependencies(id,visible,replacing,writable:writable)==null)return null;
+                }else{
+                    keys.Add("packVersion");
+                    if(referenceCalls.ContainsKey(id)||!linear&&pack.Signature.Args.Any(a=>a.IsOut)||StringAt(step,"packVersion")!=pack.Version||visible?.Invoke(EntryBody)==false)return null;
+                }
                 if(pack.Frame is {} frame){
                     if(!linear||StringAt(step,"frameContract")!=frame.Contract)return null;
                     keys.Add("frameContract");
@@ -417,13 +430,13 @@ internal sealed partial class FunctionCreation
                 }
                 ScopeDispatch? dispatch=null;
                 if(step.TryGetProperty("receiverScope",out var selected)){
-                    if(!linear||step.TryGetProperty("localFunctionId",out _)||
+                    if(project||!linear||step.TryGetProperty("localFunctionId",out _)||
                        (dispatch=ResolveDispatch(selected,id,visible))==null)return null;
                     keys.Add("receiverScope");
                 }
-                result=new(id,pack.Signature,packDeclarations[id],pack.Frame,StringAt(step,"onCompletionOf"),ReceiverScope:dispatch);
+                result=new(id,pack.Signature,project?frameDeclarations[id]:packDeclarations[id],pack.Frame,StringAt(step,"onCompletionOf"),ReceiverScope:dispatch,FrameSafe:pack.FrameSafe);
             }else{
-                if(frameFunctions.ContainsKey(id)||!widgetFunctions.TryGetValue(id,out var local)||!linear&&local.Signature.Args.Any(a=>a.IsOut)||Dependencies(id,visible,replacing,writable:writable)==null)return null;
+                if(!widgetFunctions.TryGetValue(id,out var local)||!linear&&local.Signature.Args.Any(a=>a.IsOut)||Dependencies(id,visible,replacing,writable:writable)==null)return null;
                 result=new(id,local.Signature,FeatureSource(local.Name,local.Signature));
             }
             if(!linear&&ValueArrayContract.Supports(result.Signature.Return)||

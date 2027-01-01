@@ -11,7 +11,7 @@ internal sealed partial class FunctionCreation
         string[]? IntervalInputs=null);
     internal sealed record PackCall(string Id,string Version,string Alias,FunctionSignature Signature,
         string Implementation,SortedDictionary<string,string> Targets,
-        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FrameProvider? Frame=null);
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FrameProvider? Frame=null,bool FrameSafe=false,string? EditorName=null);
     readonly Dictionary<string,PackCall> packCalls=new(StringComparer.Ordinal);
 
     readonly Dictionary<string,string[]> linkedPackSites=new(StringComparer.Ordinal);
@@ -158,7 +158,7 @@ internal sealed partial class FunctionCreation
                     var source=Confectory.Headless.Legacy.LegacyRead.Decode(inputs.Files[Path.GetRelativePath(root,path).Replace('\\','/')]);
                     if(FeatureBlueprint.ContractHash(new Parser(source,path).ParseElement())!=FeatureBlueprint.ContractHash(f))continue;
                     if(preview!=null){
-                        optionalCalls.Add(id,(new(id,pack.Version,alias,sig,impl.Id,targets),resource,source));
+                        optionalCalls.Add(id,(new(id,pack.Version,alias,sig,impl.Id,targets,FrameSafe:BlueprintAsync.FrameSafeCalculation(f)),resource,source));
                         continue;
                     }
                     if(frame!=null&&impl.Imports.Count>0&&!CaptureFrameRoute(registry,f,impl,inputs,root,sites))continue;
@@ -166,7 +166,9 @@ internal sealed partial class FunctionCreation
                     packDeclarations.Add(id,source);
                     CaptureRoute(registry,f,impl,inputs,root,sites);
                     linkedPackSites[id]=sites.ToArray();
-                    packCalls.Add(id,new(id,pack.Version,alias,sig,impl.Id,targets,frame));
+                    packCalls.Add(id,new(id,pack.Version,alias,sig,impl.Id,targets,frame,BlueprintAsync.FrameSafeCalculation(f),
+                        f.Values.TryGetValue("editorName",out var label)&&label.Value.ValueKind==System.Text.Json.JsonValueKind.String&&
+                        label.Value.GetString() is {Length:>0 and <=80} text&&!text.Any(char.IsControl)?text:null));
                 }catch(BuildError){ /* Unbound or non-portable declarations aren't options. */ }
             }
         }

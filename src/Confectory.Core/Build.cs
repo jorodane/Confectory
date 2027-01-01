@@ -355,8 +355,10 @@ public sealed partial class Builder
             if (!e.Bodies.TryGetValue(Target, out var body) && !e.Bodies.TryGetValue("common", out body)) throw new BuildError("MISSING_TARGET_IMPLEMENTATION", $"No {Target}/common body for {e.Id}", e.Loc);
             string path = PackPaths.Owned(Path.GetDirectoryName(Registry.Paths[PackPaths.Namespace(body.Origin)])!, body.Path, body.Loc);
             var executionFeature = Registry.Get(e.Function!, "function");
-            if (BlueprintAsync.Frame(executionFeature) is string lifetime && e.Imports.Values.Any(i=>BlueprintAsync.Frame(Registry.Get(i.Id,"function"))!=lifetime))
-                throw new BuildError("FRAME_PROVIDER_IMPORT","Frame providers require imports with the same explicit completion and cancellation contract",e.Loc);
+            if (BlueprintAsync.Frame(executionFeature) is string lifetime && e.Imports.Values.Any(i=>
+                !BlueprintAsync.AcceptsFrameImport(lifetime,Registry.Get(i.Id,"function"))||
+                i.Scope!=null&&!BlueprintAsync.Has(Registry.Get(i.Id,"function"))))
+                throw new BuildError("FRAME_PROVIDER_IMPORT","Frame providers require matching completion and cancellation contracts or an explicitly frame-safe direct calculation",e.Loc);
             if (BlueprintAsync.Has(executionFeature) && (body.SourceKind != "blueprint" || e.Bodies.Values.Any(b => b.SourceKind != "blueprint"))) throw new BuildError("ASYNC_PROVIDER", "Explicit async execution requires Blueprint targets; retain original C# bodies and convert explicitly", e.Loc);
             if (BlueprintExecutionBranches.Has(executionFeature) && (body.SourceKind != "blueprint" || e.Bodies.Values.Any(b => b.SourceKind != "blueprint"))) throw new BuildError("BLUEPRINT_EXECUTION_PROVIDER", "Public execution branches require Blueprint targets without opaque effective bodies", e.Loc);
             string candidateRelative = Path.GetRelativePath(Path.GetDirectoryName(Project)!, path);

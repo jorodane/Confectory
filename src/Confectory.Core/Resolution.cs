@@ -400,7 +400,9 @@ public sealed class Planner(Registry registry, string target)
             if(!path.Add(f.Id) || f.Parent!=null || f.Modules.Count!=0 || f.Includes.Count!=0 ||
                f.Uses.Count!=0 || f.Contains.Count!=0 || f.Requires.Count!=0 || f.Defaults.Count!=0 ||
                f.Imports.Count!=0 || f.Provides.Count!=1 || !f.Provides.TryGetValue(f.Id,out var chosen) ||
-               f.Values.Count!=(frame==null?0:1) || BlueprintExecutionBranches.Has(f) ||
+               f.Values.Keys.Any(k=>k!=BlueprintAsync.Metadata&&
+                   !(k=="frameSafe"&&BlueprintAsync.FrameSafeCalculation(f))&&
+                   !(k=="editorName"&&f.Values[k].Value.ValueKind==System.Text.Json.JsonValueKind.String)) || BlueprintExecutionBranches.Has(f) ||
                BlueprintAsync.Has(f)!=(frame!=null) || BlueprintAsync.Frame(f)!=frame)
                 throw new BuildError("MODULE_CONTRACT", $"Invalid dependency for {provider}", loc);
             var impl = Registry.Implementation(f.Id,chosen.Id,f.Id,chosen.Loc);

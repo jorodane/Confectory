@@ -15,6 +15,16 @@ public static class BlueprintAsync
     // outlive a frame and requires no thread-affine imports. Version 1 is
     // deliberately not a frame-capable or a cancellable contract.
     public static string? Frame(Element fn)=>Read(fn)?["frame"]?.GetValue<string>();
+    // Opt-in for bounded, value-only calculations in an approved frame graph.
+    // This never changes the synchronous ABI or authorizes an async provider.
+    public static bool FrameSafeCalculation(Element fn) =>
+        !Has(fn) && fn.Kind=="function" && fn.Parent==null &&
+        fn.Values.TryGetValue("frameSafe",out var safe) && safe.Value.ValueKind==JsonValueKind.True &&
+        fn.Provides.Count==1 && fn.Provides.ContainsKey(fn.Id) &&
+        fn.Signature is {} sig && sig.Return is "bool" or "int" or "string" &&
+        sig.Args.All(p=>p.Mode is null or "out" && p.Type is "bool" or "int" or "string");
+    internal static bool AcceptsFrameImport(string lifetime,Element fn)=>
+        Frame(fn)==lifetime||lifetime=="cooperative"&&FrameSafeCalculation(fn);
     public static bool Cooperative(Element fn)=>Frame(fn)=="cooperative";
     public static string CancelInterface(string id)=>"global::Confectory.Contracts."+Generation.Symbol(id)+".ICancellableInvoke";
     public const string Token="__frameCancellation";

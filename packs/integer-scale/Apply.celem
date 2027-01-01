@@ -1,3 +1,4 @@
 function Confectory.IntegerScale::Apply (int amount, int factor) -> int {
+value frameSafe = true;
 provide Confectory.IntegerScale::Apply with Confectory.IntegerScale::Compute;
 }

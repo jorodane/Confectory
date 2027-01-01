@@ -7415,12 +7415,13 @@ $('mcp-review-open').onclick=()=>{
 };
 function reviewValue(value){return typeof value==='string'?value:typeof value==='boolean'?(value?'참 (true)':'거짓 (false)'):JSON.stringify(value)}
 function appendCallLayout(parent,calls,definition=null){
-  const layout=calls?.[0]?.layout??(definition||calls?.[0]?.locals||calls?.[0]?.localFunctions||calls?.some?.(c=>c.receiverScope||c.outputStore||c.arguments?.__call_target__)?calls.map(x=>x.cell):null);
+  const layout=calls?.[0]?.layout??(definition||calls?.[0]?.async||calls?.[0]?.locals||calls?.[0]?.localFunctions||calls?.some?.(c=>c.frameContract||c.receiverScope||c.outputStore||c.arguments?.__call_target__)?calls.map(x=>x.cell):null);
   if(!Array.isArray(layout))return;
   const steps=new Map(calls.map(x=>[x.cell,x]));
   const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';
   pre.dataset.reviewSequence='';
   const lines=[definition?'지역 함수 본문 · '+definition.name+' ['+definition.id+']':'제안된 실행 순서'];
+  if(calls[0].async)lines.push('비동기 · 협력적 취소 · 완료 시 반환과 출력 전달');
   for(const row of calls[0].locals||[])lines.push('지역 변수 '+row.name+' ['+row.id+'] · '+row.type+' ← '+JSON.stringify(row.initial.constant));
   const source=v=>v.local?'지역 변수 '+v.local:v.binary?'('+v.binary.operands.map(source).join(' '+v.binary.operator+' ')+')':v.item?'현재 항목 · '+v.item:v.index?'반복 순번 i · '+v.index:v.node||v.input&&('입력 '+v.input)||JSON.stringify(v.constant);
   for(const d of calls[0].localFunctions||[]){
@@ -7433,6 +7434,7 @@ function appendCallLayout(parent,calls,definition=null){
   function line(id,indent){
     const c=steps.get(id);
     if(c.localFunctionId)lines.push(indent+'  지역 함수 '+c.localFunctionId);
+    if(c.frameContract)lines.push(indent+'  비동기 호출 · 완료 대기');
     if(c.onCompletionOf)lines.push(indent+'  완료 시 · '+c.onCompletionOf);
     lines.push(indent+'['+id+'] '+c.id+' '+c.signature+(c.packVersion?' · 팩 '+c.packVersion:''));
     if(c.outputStore){

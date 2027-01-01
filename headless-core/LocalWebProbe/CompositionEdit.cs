@@ -27,6 +27,24 @@ internal sealed partial class FunctionCreation
         Func<RevisionTarget,RevisionValue?> get,Func<RevisionTarget,bool>? visible=null,Func<RevisionTarget,bool>? writable=null)=>
         PlanRewire(t,request,revision,get,visible,false,writable);
 
+    // A change of execution ABI is a declaration change, even though its
+    // value pins are identical. Include dormant buttons and the immutable
+    // creation receipts that are reconstructed during a subsequent build.
+    bool CanSwitchExecution(string id,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(BoundSlot(id)!=null||moduleContracts?.UsesStandalone(id)==true||
+           references.Values.Any(d=>d.Reference?.Port?.Method?.Function==id))return false;
+        foreach(var (caller,recipe) in composed){
+            if(caller==id)continue;
+            if(RecipeSteps(recipe).Any(s=>StringAt(s,"id")==id)||
+               get(Marker(widgetFunctions[caller].Name,true)) is {} creation&&
+               creation.Value.TryGetProperty("calls",out var original)&&RecipeSteps(original).Any(s=>StringAt(s,"id")==id))return false;
+        }
+        foreach(var page in AllPages())
+            foreach(var button in (page==installed?Buttons(page):page.Buttons).Concat(Additions(page).Select(ControlLayout)))
+                if(get(new(Control(page,button),"Action")) is {} action&&StringAt(action.Value,"$ref")==id)return false;
+        return true;
+    }
     RevisionChange[]? PlanRewire(RevisionTarget t,JsonElement request,long revision,
         Func<RevisionTarget,RevisionValue?> get,Func<RevisionTarget,bool>? visible,bool provedPermutation,Func<RevisionTarget,bool>? writable=null)
     {
@@ -56,16 +74,25 @@ internal sealed partial class FunctionCreation
                 .SequenceEqual(b.Signature.Args.Skip(b.Targeted?1:0).Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null)));
         // Interval input names are part of the public frame contract. A body
         // edit must not silently change a button's pinned cancellation ABI.
-        if(before.Chain!.Mode!=after.Chain!.Mode||FrameClause(before.Chain)!=FrameClause(after.Chain))return null;
+        if(before.Chain!.Mode!=null&&after.Chain!.Mode!=null&&composed[id][0].TryGetProperty("async",out _)&&
+           !calls[0].TryGetProperty("async",out _))return null;
+        if(FrameClause(before.Chain)!=FrameClause(after.Chain)){
+            if(before.Chain!.Linear==null||after.Chain!.Linear==null||mapping||provedPermutation||
+               before.Chain.Mode!=null&&after.Chain.Mode!=null||
+               before.Chain.Layout?.IntervalInputs is {Length:>0}||after.Chain.Layout?.IntervalInputs is {Length:>0}||
+               after.Chain.Mode!=null&&!calls[0].TryGetProperty("async",out _)||
+               before.Chain.Mode!=null&&!composed[id][0].TryGetProperty("async",out _)||
+               !CanSwitchExecution(id,get))return null;
+        }
         // A public module supplier must stay independent through every import,
         // including a transitive body being edited behind a different caller.
         if(moduleContracts!=null&&moduleContracts.Overrides.Values.Any(root=>
             composed.ContainsKey(root)&&(root==id||Dependencies(root,null)?.Contains(id)==true))&&
-           after.Chain.Steps.Any(step=>step.Receiver!=null||step.ReceiverScope!=null||!IndependentCall(step.Id)))return null;
+           after.Chain!.Steps.Any(step=>step.Receiver!=null||step.ReceiverScope!=null||!IndependentCall(step.Id)))return null;
         if(!ValidMethodBodies(new Dictionary<string,JsonElement>{{id,calls}}))return null;
         // Check new authoring requests; replay remains compatible with earlier journals.
         if(visible!=null&&!mapping&&!restoring&&!SamePortContracts(composed[id],calls))return null;
-        if(before.Chain.Linear is {} oldSteps){
+        if(before.Chain!.Linear is {} oldSteps){
             if(after.Chain!.Linear is not {} next)return null;
             var byId=oldSteps.ToDictionary(s=>s.Cell,s=>s.Function,StringComparer.Ordinal);
             if(!provedPermutation&&!mapping&&!restoring&&next.Any(s=>byId.TryGetValue(s.Cell,out var prior)&&!Compatible(prior,s.Function)))return null;
@@ -104,6 +131,7 @@ internal sealed partial class FunctionCreation
         if(pairs.Length==0||commit.Changes.Length>64||!FlowReceipt(commit,state,pairs.Length*2))return false;
         foreach(var pair in pairs)
             if(!ExactPair(commit with{Changes=[pair.Command,pair.Graph]},state))return false;
+        if(pairs.Any(p=>ChangesExecution(p.Command))&&(commit.Author!="owner"||commit.Changes.Length!=2))return false;
         return SharedContracts(pairs.Select(p=>p.Command).ToArray());
     }
     internal IEnumerable<(RevisionChange Command,RevisionChange Graph)> FlowPairs(RevisionChange[] changes)
@@ -116,11 +144,15 @@ internal sealed partial class FunctionCreation
     internal bool SharedContracts(RevisionChange[] commands)
     {
         if(commands.Length<2)return true;
+        // A new caller in the same batch must not pin the outgoing ABI.
+        if(commands.Any(ChangesExecution))return false;
         var overlay=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
         foreach(var c in commands)
             if(!overlay.TryAdd(c.Target.ObjectId,c.Value.GetProperty("calls")))return false;
         return ValidMethodBodies(overlay)&&overlay.Keys.All(id=>Dependencies(id,null,overlay:overlay)!=null);
     }
+    bool ChangesExecution(RevisionChange cmd)=>Replacement(cmd.Target.ObjectId,cmd.Value.GetProperty("calls"))?.Chain?.Mode
+        !=frameFunctions.GetValueOrDefault(cmd.Target.ObjectId)?.Frame?.Mode;
     bool ExactPair(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)=>
         (commit.Author=="owner"&&commit.WorkerOrigin is null or {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null}||
          commit.WorkerOrigin==null&&System.Text.RegularExpressions.Regex.IsMatch(commit.Author,@"\A[\p{L}\p{Nd}_-]{1,48}-[0-9A-F]{12}\z")&&
@@ -155,7 +187,9 @@ internal sealed partial class FunctionCreation
         else pairedFlowRevisions.Remove(id);
         previousCalls[id]=composed[id];
         composed[id]=cmd.Value.GetProperty("calls").Clone();
-        if(moduleContracts?.Standalone(id)!=null&&Replacement(id,composed[id]) is {} def){
+        var def=Replacement(id,composed[id])??throw new InvalidDataException("Invalid confirmed composition");
+        ObserveFrame(widgetFunctions[id].Name,def.Signature,def.Chain!);
+        if(moduleContracts?.Standalone(id)!=null){
             var name=widgetFunctions[id].Name;
             moduleContracts.ObserveRecipe(new Parser(FeatureSource(name,def.Signature,chain:def.Chain),"<confirmed-call>").ParseElement(),
                 new Parser(ImplementationSource(name,def),"<confirmed-recipe>").ParseElement());
@@ -245,7 +279,7 @@ internal sealed partial class FunctionCreation
                 copy["feature"]=local.Id;
                 return copy;
             });
-            return (object)new{linear,id=c.Key,body=graph.ObjectId,signature=fn.Signature.Format(),field=t.FieldId,
+            return (object)new{linear,canSwitchExecution=linear&&single==null&&CanSwitchExecution(c.Key,t=>journal.Contains(t)?journal.Get(t):null),id=c.Key,body=graph.ObjectId,signature=fn.Signature.Format(),field=t.FieldId,
                 execution=new{version=journal.Get(graph).Version,entry=doc["entry"],edges=doc["edges"]},
                 version=journal.Contains(t)?journal.Get(t).Version:0,revision=journal.Revision,cellOrder=linear?c.Value.EnumerateArray().Select(step=>StringAt(step,"cell")!).ToArray():CompositionCells(c.Value.GetArrayLength()),calls=c.Value,adoptable=SelectableCells(c.Value),localContracts=LocalPortIndex(c.Value),callers=callers[c.Key].ToArray(),
                 pairedRevision=pairedFlowRevisions.GetValueOrDefault(c.Key),

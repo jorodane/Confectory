@@ -66,6 +66,12 @@ sealed partial class Scenarios
                 "provide Confectory.MultiPlay::Handle with Confectory.RoomControls::Lobby; }"));
         }
         if(paced){
+            foreach(var name in new[]{"Range","Offset"}){
+                string dir="integer-"+name.ToLowerInvariant();
+                Copy(Path.Combine(tools.Repo,"packs",dir),Path.Combine(source,"packs",dir));
+                manifest=manifest.Replace("element Start ",$"registry Confectory.Integer{name} \"packs/{dir}/pack.cpack\"; element Start ");
+            }
+            manifest=manifest.Replace("element Start ","dependency Confectory.IntegerOffset version \"1\"; element Start ");
             string folder=Path.Combine(source,"packs","timing");Directory.CreateDirectory(folder);
             foreach(string file in Directory.GetFiles(Path.Combine(tools.Repo,"packs","timing")).Where(path=>Path.GetExtension(path) is ".celem" or ".cpack" or ".json"))
                 HostTools.WriteFixture(Path.Combine(folder,Path.GetFileName(file)),File.ReadAllBytes(file));

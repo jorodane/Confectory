@@ -13434,7 +13434,7 @@ function linearSearch(pick,contracts,owner,create){
 }
 function editLinear(dialog,data,chain,apply,seed,scope=null){
   const box=dialog.querySelector('div'),status=dialog.querySelector('output'),save=$('chain-save'),undo=$('chain-undo');
-  const rules=scope?{...data.compose.linear,minCalls:1}:data.compose.linear,options=[...data.functions,...(data.readers||[]),...(scope?[]:data.liveSources||[]),...(data.outputFunctions||[]).filter(f=>!f.managed&&(f.frame?f.origin==="pack":f.outputs?.length)&&[...f.inputs,...f.outputs].every(p=>["int","bool","string"].includes(p.type))&&["int","bool","string"].includes(f.result))].filter(f=>!chain||f.id!==chain.id&&!f.dependencies?.includes(chain.id));
+  const rules=scope?{...data.compose.linear,minCalls:1}:data.compose.linear,options=[...data.functions,...(data.readers||[]),...(scope?[]:data.liveSources||[]),...(data.outputFunctions||[]).filter(f=>!f.managed&&(f.frame||f.outputs?.length)&&[...f.inputs,...f.outputs].every(p=>["int","bool","string"].includes(p.type))&&["int","bool","string"].includes(f.result))].filter(f=>!chain||f.id!==chain.id&&!f.dependencies?.includes(chain.id));
   const signature=scope?.feature||[...data.functions,...(data.outputFunctions||[])].find(f=>f.id===chain?.id);
   const privateFns=structuredClone(chain?.calls[0].localFunctions||[]);
   const library=scope?.available||privateFns;
@@ -13642,7 +13642,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   dialog.querySelector('pre').style.whiteSpace='pre-wrap';
   dialog.querySelector('pre').textContent=(chain?'사용처 '+[...chain.callers.map(c=>c.function+' / '+c.cell),...chain.uses.map(u=>u.screen+' / '+u.button)].join(', ')+'\n':'')+
     '공개 입력 1개 이상 · 입력과 출력 합계 4개까지 · 호출 2개 이상 · 실행 노드 '+rules.maxNodes+'개까지 · 조건마다 선택된 경로만 실행\n각 경로의 마지막 반환 외에도 이름과 형식을 지정해 값을 전달할 수 있습니다. 저장 후 공개 서명은 유지됩니다.';
-  if(scope)dialog.querySelector('pre').textContent=scope.def.frameMode?'비동기 본문 · '+(scope.def.frameMode==='cooperative'?'호출자의 취소 기한 공유':'취소 미지원')+' · 앞 호출의 정상 완료 후 다음 셀로 진행합니다. 같은 실행 계약의 팩과 지역 함수만 호출할 수 있습니다.':scope.def.parameters?'동기 본문 · 입력과 명명된 출력 합계 4개까지 · 마지막 결과를 반환합니다. 상위 값은 입력으로 전달하세요.':'지역 함수 입력은 호출 셀에서 전달합니다. 상위 변수는 직접 읽을 수 없습니다. 마지막 공개 호출의 반환과 출력 형식을 유지합니다.';
+  if(scope)dialog.querySelector('pre').textContent=scope.def.frameMode?'비동기 본문 · '+(scope.def.frameMode==='cooperative'?'호출자의 취소 기한 공유':'취소 미지원')+' · 앞 호출의 정상 완료 후 다음 셀로 진행합니다. 같은 취소 계약의 함수와 허용된 값 계산을 연결합니다.':scope.def.parameters?'동기 본문 · 입력과 명명된 출력 합계 4개까지 · 마지막 결과를 반환합니다. 상위 값은 입력으로 전달하세요.':'지역 함수 입력은 호출 셀에서 전달합니다. 상위 변수는 직접 읽을 수 없습니다. 마지막 공개 호출의 반환과 출력 형식을 유지합니다.';
   function consumers(key){
     if(!chain)return [];
     const routes=[];
@@ -13667,11 +13667,16 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   const picker=operandPicker;
   const controls=new Map(),raw=new Map(),history=[],future=[];
   let layout=structuredClone(chain?.calls[0].layout||steps.map(c=>c.cell)),top=[],problem='';
-  const snapshot=()=>structuredClone({steps,layout,raw,parameters,exports,locals,privateFns,scroll:body.scrollTop,outputScroll:rail.scrollTop});
+  // Legacy frame-only recipes derive their mode from their calls. Keep
+  // those receipts unchanged until the user actually changes the setting.
+  let asynchronous=!!chain?.calls[0].async;
+  const cooperative=()=>asynchronous||scope?.def.frameMode==='cooperative';
+  const modeOfBody=()=>asynchronous?'cooperative':scope?.def.frameMode||fn(steps[0]?.id)?.frame?.mode;
+  const snapshot=()=>structuredClone({asynchronous,steps,layout,raw,parameters,exports,locals,privateFns,scroll:body.scrollTop,outputScroll:rail.scrollTop});
   function rewind(stack,opposite){
     if(!stack.length)return;
     opposite.push(snapshot());
-    const old=stack.pop();layout=old.layout;
+    const old=stack.pop();layout=old.layout;asynchronous=old.asynchronous;
     for(const [to,from] of [[steps,old.steps],[parameters,old.parameters],[exports,old.exports],[locals,old.locals],[privateFns,old.privateFns]])
       to.splice(0,to.length,...from);
     raw.clear();for(const [k,v] of old.raw)raw.set(k,v);
@@ -14085,7 +14090,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   }
   function repeatControls(frame,key,t,scope,f,fixed,block){
           const array=!!t.items,bound=typeof t.count==='object'&&t.count!==null;
-          if(block&&steps.some(c=>fn(c.id)?.frame)){
+          if(block&&modeOfBody()){
             const source=picker(frame,'linear-gap-source-'+key,'회차 간격 원본');
             source.add(new Option('직접 지정 (ms)',''));
             for(const p of parameters)if(p.name&&p.type==='int')source.add(new Option('공개 입력 · '+p.name,p.name));
@@ -14247,6 +14252,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }
       const rows=structuredClone(def.calls);
       rows[0].parameters=structuredClone(def.parameters);
+      if(def.frameMode==='cooperative')rows[0].async=true;
       if(def.exports)rows[0].exports=structuredClone(def.exports);
       void saveOwnerFunction('widget-function',{id:data.entry,field:'function:create-blueprint:'+input.value,version:0},
         {calls:rows,type:def.type},chain.revision,status,()=>dialog.open&&panel.isConnected&&connected&&canWrite);
@@ -14259,7 +14265,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     const item=list[i],key=idOf(item);
     extractMenu(host,list,i);
     function action(kind,title,run,locked=false){
-      const frameOnly=steps.some(c=>fn(c.id)?.frame)&&['repeat','each','if','if-first'].includes(kind);
+      const frameOnly=modeOfBody()&&['repeat','each','if','if-first'].includes(kind);
       const b=button(title,()=>mutate(run));
       if(frameOnly){locked=true;b.title='비동기 호출은 복합 셀로 묶은 뒤 복합 셀 반복 또는 완료선을 사용하세요.'}
       b.id='linear-'+kind+'-'+key;b.disabled=locked;host.append(b)
@@ -14453,6 +14459,22 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     restore.disabled=!history.length;redo.disabled=!future.length;controls.clear();sources.clear();assignments.length=destinations.length=portChecks.length=tails.length=0;box.replaceChildren();
     stopDrag();rail.replaceChildren();resize();
     const params=document.createElement('fieldset');box.append(params);params.append(scope?'지역 함수 입력':'공개 입력');
+    if(!scope){
+      const label=document.createElement('label'),setting=document.createElement('input');
+      setting.type='checkbox';setting.id='linear-async';
+      setting.checked=!!modeOfBody();
+      setting.disabled=!!chain&&(!chain.canSwitchExecution||!!signature?.frame&&!chain.calls[0].async);
+      label.title=setting.disabled?'기존 호출자 또는 고정된 실행 계약을 유지합니다.':'협력적 취소 · 완료 후 반환과 이름 있는 출력을 함께 전달합니다.';
+      setting.onchange=()=>{
+        const desired=setting.checked;
+        if(!desired&&steps.some(c=>fn(c.id)?.frame)){
+          setting.checked=true;status.textContent='대기와 내부 비동기 호출을 먼저 제거하세요.';return;
+        }
+        mutate(()=>{asynchronous=desired});
+        $('linear-async').focus({preventScroll:true});
+      };
+      label.append(setting,' 비동기');params.prepend(' · ');params.prepend(label);
+    }
     parameters.forEach((arg,i)=>{
       if(chain||seed){params.append(document.createElement('br'),arg.name+' · '+showType(arg.type)+(arg.supplier?' · '+sourceFor(arg.supplier)?.owner:''));return}
       const row=document.createElement('div'),input=document.createElement('input');
@@ -14502,7 +14524,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     }
     declarations.append(button('지역 변수 추가',()=>mutate(()=>declareLocal(null,'int',null)),locals.length>=rules.maxLocals));
     if(!scope){
-      const mode=(signature||seed||fn(steps[0]?.id))?.frame?.mode;
+      const mode=modeOfBody();
       const add=button((mode?'새 비동기 지역 함수':'새 지역 함수')+' · 입력과 출력 정의',()=>editBody({id:crypto.randomUUID().replaceAll('-',''),name:'새 지역 함수',parameters:[],...(mode?{frameMode:mode}:{})},null,true),privateFns.length>=32);
       add.id='local-create';box.append(add);
     }
@@ -14571,12 +14593,14 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       const pick=picker(group,'linear-fn-'+key,'함수'),basis=original.get(key);
       pick.add(new Option('공개 함수 선택',''));
       for(const f of choices()){
-        if(scope&&(f.calls?.[0]?.parameters?.some(p=>p.supplier)||f.frame?.mode!==scope.def.frameMode||scope.owner&&(f.id===scope.owner||f.dependencies?.includes(scope.owner)))||f.local&&iteration)continue;
+        if(scope&&(f.calls?.[0]?.parameters?.some(p=>p.supplier)||f.frame?.mode!==scope.def.frameMode&&!(cooperative()&&f.frameSafe)||scope.owner&&(f.id===scope.owner||f.dependencies?.includes(scope.owner)))||f.local&&iteration)continue;
         if(iteration&&f.outputs?.length||branch&&(f.result!=='bool'||f.outputs?.length))continue;
         if(basis&&(JSON.stringify((basis.outputs||[]).map(p=>[p.name,p.type]))!==JSON.stringify((f.outputs||[]).map(p=>[p.name,p.type]))||basis.result!==f.result||basis.inputs.length!==f.inputs.length||basis.inputs.some((p,j)=>p.type!==f.inputs[j].type)))continue;
-        if(chain&&((signature?.frame?.mode||'')!==(f.frame?.mode||'')))continue;
+        if(cooperative()){
+          if(!f.frameSafe&&f.frame?.mode!=='cooperative'&&f.id!==c.id)continue;
+        }else if(chain&&(chain.calls[0].async?undefined:signature?.frame?.mode)!==f.frame?.mode)continue;
         const timing=f.frame?(f.frame.mode==='cooperative'?' · 비동기 · 취소 가능':' · 비동기 · 취소 미지원'):'';
-        pick.add(new Option(f.origin==='object'?'실행 객체 · '+f.id+' · '+f.owner:(f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.list?'목록 · ':f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.id===c.id&&c.arguments[targetPin]?{...f.receiver,route:boundPath(c,f.receiver)}:f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+f.id+' '+showType(f.signature)+timing,f.id));
+        pick.add(new Option(f.origin==='object'?'실행 객체 · '+f.id+' · '+f.owner:(f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.list?'목록 · ':f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.id===c.id&&c.arguments[targetPin]?{...f.receiver,route:boundPath(c,f.receiver)}:f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+(f.editorName?f.editorName+' · ':'')+f.id+' '+showType(f.signature)+timing,f.id));
       }
       pick.value=c.id;
       // Only a blank insertion slot in a new synchronous chain launched
@@ -14792,11 +14816,11 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     let expanded=steps.length;const used=new Set(),arrays=new Set(),loopItems=[];
     function countNodes(list){
       for(const item of list){
-        if(typeof item==='object'&&(item.guard||item.repeat)&&steps.some(c=>fn(c.id)?.frame))throw Error('비동기에는 복합 셀 반복과 완료선을 사용하세요.');
+        if(typeof item==='object'&&(item.guard||item.repeat)&&modeOfBody())throw Error('비동기에는 복합 셀 반복과 완료선을 사용하세요.');
         if(item.loop){
           if(item.loop.intervalMilliseconds){
             const {constant:ms,input}=item.loop.intervalMilliseconds;
-            if(!steps.every(c=>fn(c.id)?.frame)||(input? !parameters.some(p=>p.name===input&&p.type==='int') : !Number.isInteger(ms)||ms<0||ms>2147483647))throw Error(item.group+' · 비동기 회차 간격은 0~2147483647ms 정수입니다.');
+            if(!modeOfBody()||(input? !parameters.some(p=>p.name===input&&p.type==='int') : !Number.isInteger(ms)||ms<0||ms>2147483647))throw Error(item.group+' · 비동기 회차 간격은 0~2147483647ms 정수입니다.');
           }
           loopItems.push('loop_'+item.group+'.item');
           const taken=new Set([item.loop.carry]);
@@ -14882,7 +14906,8 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         });
         args[pin.name]=v;
       }
-      if((fn(steps[0].id)?.frame?.mode||'')!==(f.frame?.mode||''))throw Error('동기 함수와 비동기 함수 또는 취소 계약이 다른 함수를 한 본문에서 혼합할 수 없습니다.');
+      if(cooperative()?(!f.frameSafe&&f.frame?.mode!=='cooperative'||step.receiverScope&&f.frameSafe):modeOfBody()!==f.frame?.mode)
+        throw Error(step.cell+' · 비동기 설정과 호출 계약을 확인하세요. 협력적 취소를 지원하는 호출과 프레임에서 안전한 계산만 함께 연결할 수 있습니다.');
       if(step.onCompletionOf&&(scope||f.local||fn(steps[i-1]?.id)?.local||!f.frame||step.onCompletionOf!==lastRows.get(step.cell).previous||i>=9&&steps.slice(i-8,i+1).every(s=>s.onCompletionOf)))
         throw Error(step.cell+' · 같은 블록의 바로 앞 비동기 호출에 완료선을 다시 연결하세요.');
       for(const pin of f.frame?.intervalInputs||[])if(args[pin]?.constant<0)throw Error(pin+' · 간격은 0 이상이어야 합니다.');
@@ -14896,6 +14921,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       return {cell:step.cell,id:f.id,signature:f.signature,...(step.outputStore?{outputStore:step.outputStore}:{}),...(step.receiverScope?{receiverScope:step.receiverScope}:{}),...(step.localFunctionId?{localFunctionId:step.localFunctionId}:{}),...(f.frame?f.local?{frameMode:f.frame.mode}:{frameContract:f.frame.contract}:{}),
         ...(step.onCompletionOf?{onCompletionOf:step.onCompletionOf}:{}),...(f.packVersion?{packVersion:f.packVersion}:{}),...(i?{}:{parameters}),arguments:args};
     });
+    if(asynchronous)calls[0].async=true;
     if(exports.length){
       const names=new Set(parameters.map(p=>p.name));
       for(const pin of exports){
@@ -14962,7 +14988,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     save.disabled=true;trace();
     try{
       const calls=checkedCalls();
-      const same=chain&&JSON.stringify(calls[0].localFunctions)===JSON.stringify(chain.calls[0].localFunctions)&&JSON.stringify(calls[0].locals)===JSON.stringify(chain.calls[0].locals)&&JSON.stringify(calls[0].layout)===JSON.stringify(chain.calls[0].layout)&&exports.every((p,i)=>p.node===chain.calls[0].exports[i].node)&&calls.length===chain.calls.length&&calls.every((c,i)=>{
+      const same=chain&&calls[0].async===chain.calls[0].async&&JSON.stringify(calls[0].localFunctions)===JSON.stringify(chain.calls[0].localFunctions)&&JSON.stringify(calls[0].locals)===JSON.stringify(chain.calls[0].locals)&&JSON.stringify(calls[0].layout)===JSON.stringify(chain.calls[0].layout)&&exports.every((p,i)=>p.node===chain.calls[0].exports[i].node)&&calls.length===chain.calls.length&&calls.every((c,i)=>{
         const old=chain.calls[i];return JSON.stringify(old.outputStore)===JSON.stringify(c.outputStore)&&old.receiverScope?.binding===c.receiverScope?.binding&&old.localFunctionId===c.localFunctionId&&old.cell===c.cell&&old.id===c.id&&old.onCompletionOf===c.onCompletionOf&&Object.keys(old.arguments).length===Object.keys(c.arguments).length&&Object.keys(c.arguments).every(k=>JSON.stringify(c.arguments[k])===JSON.stringify(old.arguments[k]));
       });
       save.disabled=!!same||!!workerGroup;

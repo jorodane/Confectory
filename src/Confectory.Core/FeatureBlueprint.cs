@@ -217,7 +217,7 @@ public static partial class FeatureBlueprint
                 called = S(value, "feature");
                 var imported = Import(called);
                 if(frameFunction)
-                    Need(BlueprintAsync.Frame(imported.Element)==BlueprintAsync.Frame(feature)&&control=="next"&&
+                    Need(BlueprintAsync.AcceptsFrameImport(BlueprintAsync.Frame(feature)!,imported.Element)&&control=="next"&&
                         !BlueprintExecutionBranches.Has(imported.Element)&&!value.ContainsKey("postCall"),
                         "GRAPH_FRAME_IMPORT",id);
                 Need(signature.Matches(imported.Element.Signature) || inspectStalePostCalls && value.ContainsKey("postCall"), "GRAPH_CALLEE_SIGNATURE", id);

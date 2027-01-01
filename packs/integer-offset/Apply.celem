@@ -1,3 +1,4 @@
 function Confectory.IntegerOffset::Apply (int amount, int step) -> int {
+value frameSafe = true;
 provide Confectory.IntegerOffset::Apply with Confectory.IntegerOffset::Compute;
 }

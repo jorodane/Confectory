@@ -673,7 +673,9 @@ internal sealed partial class BlueprintScopeIndex
         {
             foreach(var pair in functions.FlowPairs(flows)){
                 var id=pair.Graph.Target.ObjectId;
-                scopes[id]=scopes[id] with{Observed=functions.RewiredGraph(pair.Command)};
+                var updated=functions.RewiredGraph(pair.Command);
+                scopes[id]=scopes[id] with{Observed=updated};
+                callContracts[pair.Command.Target.ObjectId]=updated.FeatureSource;
             }
         }
         ApplyDocument(commit);

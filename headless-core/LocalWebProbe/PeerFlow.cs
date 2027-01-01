@@ -26,7 +26,7 @@ internal sealed partial class FunctionCreation
                         !visible(new(dispatch.Implementation,SemanticDeclarationCreation.Description))))return false;
         }
         if(replacement is not {} next)return true;
-        if(!LinearCalls(next))return false;
+        if(!LinearCalls(next)||next[0].TryGetProperty("async",out _)!=current[0].TryGetProperty("async",out _))return false;
         // Preserve the approved set of capabilities, including nested and
         // scoped calls. A changed dependency set needs the owner route.
         static HashSet<(string?,string?)> Sites(JsonElement calls)=>RecipeSteps(calls)
@@ -44,7 +44,7 @@ internal sealed partial class FunctionCreation
             var pack=packCalls.GetValueOrDefault(key);
             var signature=pack?.Signature??widgetFunctions[key].Signature;
             return new{id=key,origin=pack==null?"project":"pack",packVersion=pack?.Version,targets=pack?.Targets,dispatch=VirtualTable(key,visible),
-                signature=signature.Format(),frame=pack?.Frame??frameFunctions.GetValueOrDefault(key)?.Frame,
+                signature=signature.Format(),frameSafe=pack?.FrameSafe==true,frame=pack?.Frame??frameFunctions.GetValueOrDefault(key)?.Frame,
                 inputs=signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}).ToArray(),
                 outputs=signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}).ToArray(),result=signature.Return};
         }).ToArray();

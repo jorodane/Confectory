@@ -73,7 +73,7 @@ internal sealed partial class FunctionCreation
                 if(row.TryGetProperty("localFunctionId",out _))keys.Add("localFunctionId");
                 // Inline only a sequential await under the caller's existing
                 // frame lifetime. No detached task or implicit completion edge.
-                if(lib.Resolve(row,keys) is not {} fn||fn.Mode!=anchor.Mode||fn.OnCompletionOf!=null||
+                if(lib.Resolve(row,keys) is not {} fn||!fn.AcceptsMode(anchor.Mode,independent)||fn.OnCompletionOf!=null||
                    fn.Live||fn.Targeted||fn.Signature.Args.Any(a=>InformationReferences.IsType(a.Type))||
                    !ValidSite(row,fn,out var cell,out var args)||!pins.TryAdd(cell,args.Clone()))return false;
                 inner.Add((cell,fn));
@@ -91,7 +91,7 @@ internal sealed partial class FunctionCreation
             }
             var parameters=anchor.Signature.Args.Where(p=>!p.IsOut).ToList();
             var signature=new FunctionSignature(parameters,anchor.Signature.Return);
-            var body=Read(calls,layout,inner,pins,signature,exports,declared?variables:null,lib);
+            var body=Read(calls,layout,inner,pins,signature,exports,declared?variables:null,lib,frame:anchor.Mode!=null);
             if(body==null||!independent&&body.result!=last.Cell)return false;
             // An anchored call normally doubles as its caller's continuation.
             // With trailing writes its control (possibly a branch) must wait for
@@ -206,9 +206,9 @@ internal sealed partial class FunctionCreation
             return next;
         }
         internal static CallLayout? Read(JsonElement steps,JsonElement layout,List<(string Cell,Callee Function)> sites,
-            Dictionary<string,JsonElement> pins,FunctionSignature declaration,JsonElement? exports,JsonElement? declarations,Library lib,bool rootScope=false)
+            Dictionary<string,JsonElement> pins,FunctionSignature declaration,JsonElement? exports,JsonElement? declarations,Library lib,bool rootScope=false,bool frame=false)
         {
-            bool frame=sites[0].Function.Mode!=null;
+            frame|=sites[0].Function.Mode!=null;
             var scoped=layout.ValueKind!=JsonValueKind.Undefined;
             var plan=new CallLayout{Document=scoped?layout.Clone():null};
             if(!plan.ResolveLocals(steps,sites,lib,rootScope))return null;

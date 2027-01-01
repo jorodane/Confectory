@@ -44,7 +44,7 @@ internal sealed partial class FunctionCreation
         }
         if(layout!=null&&!Splice(layout))return null;
         var metadata=new JsonObject();
-        foreach(var k in new[]{"parameters","exports","locals","layout","localFunctions"})
+        foreach(var k in new[]{"parameters","exports","locals","layout","localFunctions","async"})
             if(header.Remove(k,out var prop))metadata.Add(k,prop);
         var body=new JsonArray();
         static IEnumerable<JsonObject> References(JsonNode? value){
