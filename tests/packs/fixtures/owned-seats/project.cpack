@@ -2,8 +2,11 @@ project Test.Seats version "1" {
  standalone true; entry Test.Seats::Start;
  registry Confectory.Build.DotNet "../../../../targets/dotnet/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
  target linux Confectory.Build.DotNet::Linux;
+ target windows Confectory.Build.DotNet::Portable;
  registry Confectory.RoomControls "../../../../packs/room-controls/pack.cpack"; dependency Confectory.RoomControls version "0.1.0";
  registry Confectory.MultiPlay "../../../../packs/multiplay/pack.cpack"; dependency Confectory.MultiPlay version "0.1.0";
+ registry Confectory.ObjectModel "../../../../packs/object-model/pack.cpack"; dependency Confectory.ObjectModel version "0.1.0";
+ registry Confectory.SessionFields "../../../../packs/session-fields/pack.cpack"; dependency Confectory.SessionFields version "0.1.0";
  element Start function "Start.celem";
  element Entry implementation "Entry.celem";
 }

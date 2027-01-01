@@ -1,0 +1,10 @@
+pack Test.Unit version "0.1.0" {
+standalone false;
+dependency Confectory.ObjectModel version "0.1.0";
+dependency Confectory.RoomControls version "0.1.0";
+dependency Confectory.SessionFields version "0.1.0";
+element Toggle function "Toggle.celem";
+element ToggleBody implementation "ToggleBody.celem";
+element Offer function "Offer.celem";
+element OfferBody implementation "OfferBody.celem";
+}

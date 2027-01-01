@@ -1,0 +1,7 @@
+pack Confectory.SessionFields version "0.1.0" {
+standalone false;
+dependency Confectory.ObjectModel version "0.1.0";
+dependency Confectory.RoomControls version "0.1.0";
+element Bind function "Bind.celem";
+element BindBody implementation "BindBody.celem";
+}

@@ -20,6 +20,7 @@ sealed partial class Scenarios
     public Task LocalMcpNamedBody()=>PanelScenario(false,named:true);
     public Task LocalMcpDeclare()=>PanelScenario(false,firstTool:true);
     public Task LocalMcpRoom()=>PanelScenario(true,roomControls:true);
+    public Task LocalMcpFields()=>PanelScenario(true,roomControls:true,fieldSeat:true);
     public Task LocalMcpPeers()=>PanelScenario(true,roomControls:true,duplex:true);
     public Task LocalMcpPanel()=>PanelScenario(false);
     public Task LocalMcpEvent()=>PanelScenario(true,editableInput:true,extraPacks:true,eventFlow:true);
@@ -32,13 +33,13 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false,string? buildTarget=null,bool duplex=false,Func<int,int,Task>? pressHost=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false,string? buildTarget=null,bool duplex=false,Func<int,int,Task>? pressHost=null,bool fieldSeat=false,Func<string,Task>? invitePeer=null,string? peerTarget=null)
     {
         const string project="shared",model="editors.get('shared')",field="body:common";
         string ns=consumer?"Local.Other::":"Blank.Panel::",entry=ns+"Entry",
             function=ns+"Boost",provider=function+"_Body";
         string? binaryId=null;
-        string source=Path.Combine(tools.Root,consumer?"other-project":hostTarget is null?"mcp-panel":"mcp-panel-guest"),store=source+"-store",config=source+"-home.json",instances=source+"-instances";
+        string source=Path.Combine(tools.Root,consumer?"other-project":hostTarget is null?"mcp-panel":peerTarget==null?"mcp-panel-guest":"mcp-panel-peer"),store=source+"-store",config=source+"-home.json",instances=source+"-instances";
         if(binary)instances=Path.Combine(tools.Root,"pack-profile");
         string proofFile=Path.Combine(tools.Root,"seat-calls.txt");
         var blank=Path.Combine(tools.Repo,"examples","blank-panel");
@@ -66,6 +67,19 @@ sealed partial class Scenarios
             // Select the pack's presence-only provider. No states or screen definitions.
             Write(source,"Start.celem",File.ReadAllText(Path.Combine(blank,"Start.celem")).Replace("}",
                 "provide Confectory.MultiPlay::Handle with Confectory.RoomControls::Lobby; }"));
+        }
+        string fieldProof=Path.Combine(tools.Root,"seat-values.txt");
+        if(fieldSeat){
+            // The game pack selects a writable field on its own live unit.
+            // Both participants use exactly the same pack and contracts.
+            foreach(var (folder,pack) in new[]{("object-model","ObjectModel"),("session-fields","SessionFields")}){
+                Copy(Path.Combine(tools.Repo,"packs",folder),Path.Combine(source,"packs",folder));
+                manifest=manifest.Insert(manifest.LastIndexOf('}'),$"registry Confectory.{pack} \"packs/{folder}/pack.cpack\"; dependency Confectory.{pack} version \"0.1.0\";\n");
+            }
+            string folderName=Path.Combine(source,"packs","unit");
+            Copy(Path.Combine(tools.Repo,"tests","packs","fixtures","seat-unit"),folderName);
+            Write(folderName,"Toggle.csbody",File.ReadAllText(Path.Combine(folderName,"Toggle.csbody")).Replace("\"seat-values.txt\"",J(fieldProof)));
+            manifest=manifest.Insert(manifest.LastIndexOf('}'),"registry Test.Unit \"packs/unit/pack.cpack\"; dependency Test.Unit version \"0.1.0\";\n");
         }
         if(paced||roomControls){
             foreach(var name in new[]{"Range","Offset"}){
@@ -189,7 +203,8 @@ sealed partial class Scenarios
             That(review["revision"].I()==revisionExpected&&review["target"].S()==target,"Wrong revision/target");
             if(roomControls){
                 var routes=review["authored"]!["packImports"]!.AsArray();
-                That(routes.Count==4&&routes.Count(r=>r!["id"].S().StartsWith("Confectory.RoomControls::")&&r["version"].S()=="0.1.0")==3&&
+                That(routes.Count==4&&routes.Count(r=>(r!["id"].S().StartsWith("Confectory.RoomControls::")||
+                    fieldSeat&&r["id"].S().StartsWith("Test.Unit::"))&&r["version"].S()=="0.1.0")==3&&
                     routes.Any(r=>r!["id"].S()=="Confectory.IntegerOffset::Apply"&&r["version"].S()=="1"),
                     "Approval missing room imports");
             }
@@ -289,7 +304,7 @@ sealed partial class Scenarios
             string? player=null;
             for(int i=0;i<100&&player is null;i++){
                 var targets=(await browser.Send("Target.getTargets"))["targetInfos"]!.AsArray();
-                player=targets.SingleOrDefault(row=>row!["targetId"].S()!=hostTarget&&row["type"].S()=="page"&&row["title"].S()=="Confectory · Play"&&
+                player=targets.SingleOrDefault(row=>row!["targetId"].S()!=hostTarget&&row["targetId"].S()!=peerTarget&&row["type"].S()=="page"&&row["title"].S()=="Confectory · Play"&&
                     row["url"].S().StartsWith("http://127.0.0.1:",StringComparison.Ordinal)&&!row["url"].S().Contains('#'))?["targetId"].S();
                 if(player is null)await Task.Delay(100);
             }
@@ -355,6 +370,15 @@ sealed partial class Scenarios
                     await game.Wait("document.hasFocus()");
                 }
                 await game.KeyPress("b","KeyB",66);await State(2,duplex?14:9);
+                if(invitePeer!=null){
+                    // Keep the first Play and its authenticated connection
+                    // alive while another independent Play joins and writes.
+                    await invitePeer(player!);
+                    await browser.Send("Page.bringToFront",session:session);
+                    await game.Wait("!document.hidden&&!canvas.hidden&&runOutput?.surfaceCursor");
+                    await game.PointerClick(UI("guide"));
+                    await State(2,9);
+                }
                 if(duplex){
                     await Other(13,12);
                     await State(2,14);
@@ -368,9 +392,24 @@ sealed partial class Scenarios
                 await game.Wait("!document.getElementById('transfer-leave').hidden");
                 await game.PointerClick(UI("transfer-close"));
                 await game.Wait("document.activeElement===canvas");
-                await game.KeyPress("a","KeyA",65);await State(3,3);
-                await game.KeyPress("b","KeyB",66);await State(4,duplex?13:8);
-                await game.KeyPress("b","KeyB",66);await State(5,duplex?23:13);
+                if(fieldSeat){
+                    await game.KeyPress("b","KeyB",66);await State(3,14);
+                    if(peerTarget==null){
+                        await game.KeyPress("b","KeyB",66);await State(4,19);
+                        await game.Capture(Path.Combine(tools.Evidence,"seat-change.png"));
+                        // Read status (3), then submit it as an obsolete value.
+                        await game.KeyPress("a","KeyA",65);await State(5,3);
+                        await game.KeyPress("b","KeyB",66);await State(6,3);
+                        Console.WriteLine("FIELDS owner 4 -> 9, resumed 9 -> 14 -> 19, stale 3 refused");
+                    }else{
+                        await game.Capture(Path.Combine(tools.Evidence,"seat-peer.png"));
+                        Console.WriteLine("FIELDS second owner 4 -> 9 -> 14 while first remains at 9");
+                    }
+                }else{
+                    await game.KeyPress("a","KeyA",65);await State(3,3);
+                    await game.KeyPress("b","KeyB",66);await State(4,duplex?13:8);
+                    await game.KeyPress("b","KeyB",66);await State(5,duplex?23:13);
+                }
                 if(duplex){
                     await Other(15,22);
                     await State(5,23);
@@ -430,8 +469,15 @@ sealed partial class Scenarios
                     await game.KeyPress("b","KeyB",66);await State(seq,score);
                     if(seq==15)await game.Capture(Path.Combine(tools.Evidence,"seat-host.png"));
                 }
+                async Task InvitePeer(string firstPlayer){
+                    await ReturnToGame();
+                    var spent=await CopyInvitation(13,true);
+                    var ticket=await CopyInvitation(14,false);
+                    await PanelScenario(true,roomControls:true,hostTarget:player,validOffer:ticket,spentOffer:spent,
+                        fieldSeat:true,peerTarget:firstPlayer);
+                }
                 await PanelScenario(true,roomControls:true,hostTarget:player,validOffer:live,spentOffer:withdrawn,
-                    duplex:duplex,pressHost:duplex?CallHost:null);
+                    duplex:duplex,pressHost:duplex?CallHost:null,fieldSeat:fieldSeat,invitePeer:fieldSeat?InvitePeer:null);
                 await ReturnToGame();
                 int hostPid=await host.FrameProcess(playerJob);
                 var invoked=File.ReadAllLines(proofFile);
@@ -442,11 +488,15 @@ sealed partial class Scenarios
                     That(File.ReadAllLines(proofFile).Length==20,"Detached receiver fallback");
                     Console.WriteLine("PEERS host 6 cells, guest 14 cells, paused and disconnected owner refused");
                 }else{
-                    That(invoked.Length==6&&invoked.All(x=>int.Parse(x)==hostPid),"Unexpected executor or duplicate call");
-                    await game.KeyPress("b","KeyB",66);await State(13,2);
-                    await game.KeyPress("Enter","Enter",13);await State(14,0);
-                    That(File.ReadAllLines(proofFile).Length==6,"Host impersonated an owner");
-                    Console.WriteLine("SEAT host only: 3 authenticated calls, 6 cells, guest 4 -> 9, resume 3 -> 8 -> 13, direct host refused");
+                    int callsExpected=fieldSeat?10:6;
+                    That(invoked.Length==callsExpected&&invoked.All(x=>int.Parse(x)==hostPid),"Unexpected executor or duplicate call");
+                    await game.KeyPress("b","KeyB",66);await State(fieldSeat?15:13,2);
+                    await game.KeyPress("Enter","Enter",13);await State(fieldSeat?16:14,0);
+                    That(File.ReadAllLines(proofFile).Length==callsExpected,"Host impersonated an owner");
+                    if(fieldSeat){
+                        That(File.ReadAllLines(fieldProof).Last()==hostPid+" 19 14 987654","Incorrect field, sibling or host");
+                        Console.WriteLine("FIELDS host 19, sibling 14 and private field unchanged, 10 cells on host");
+                    }else Console.WriteLine("SEAT host only: 3 authenticated calls, 6 cells, guest 4 -> 9, resume 3 -> 8 -> 13, direct host refused");
                 }
                 Console.WriteLine("ROOM Play open, invite, accept, close, reopen, missing ticket, new invitation, restored seat, close");
             }
@@ -657,11 +707,11 @@ sealed partial class Scenarios
                 var choices=widgetRoom["functions"]!.AsArray();
                 Console.WriteLine("ROOM visible "+string.Join(",",choices.Select(x=>x!["id"].S())));
                 object RouteRoom(string button,string action,string version="0.1.0"){
-                    string id="Confectory.RoomControls::"+action;
+                    string id=(fieldSeat&&action!="Accept"?"Test.Unit::":"Confectory.RoomControls::")+action;
                     var f=choices.Single(row=>row!["id"].S()==id)!;
                     var b=widgetRoom["controls"]!.AsArray().Single(row=>row!["id"].S()==root+"__"+button)!;
                     That(f["targets"]![target].S()=="common"&&f["packVersion"].S()=="0.1.0","Wrong pack ABI");
-                    var args=f["inputs"]!.AsArray().Select(x=>new{name=x!["name"].S(),literal=x!["name"].S()=="room"?"Club":"Guest"}).ToArray();
+                    var args=f["inputs"]!.AsArray().Select(x=>new{name=x!["name"].S(),literal=x!["name"].S()=="room"?"Club":peerTarget==null?"Guest":"Peer"}).ToArray();
                     return new{id=b["id"].S(),field="Action",version=b["version"].I(),value=new Dictionary<string,object>{
                         {"$ref",id},{"signature",f["signature"].S()},{"packVersion",version},{"arguments",args},{"result",root}}};
                 }

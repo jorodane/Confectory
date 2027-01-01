@@ -106,6 +106,16 @@ public static partial class Generation
                 return new int[]{ {{values}} };
             });
             """);
+        // A trusted host pack may bind only actual Server pins. Do not
+        // expose this index to the socket or infer intent from CLR names.
+        if(target=="server"){
+            static string Names(IEnumerable<string> names)=>string.Join(",",names.Select(n=>System.Text.Json.JsonSerializer.Serialize(n)));
+            string inbound=Names(sig.Args.Where(a=>!a.IsOut).Select(a=>a.Name));
+            string outbound=Names(sig.Args.Where(a=>a.IsOut).Select(a=>a.Name).Append("$return"));
+            routes.AppendLine($$"""
+                __serverPins.Add({{System.Text.Json.JsonSerializer.Serialize(fn.Id)}},("{{key}}",new string[]{ {{inbound}} },new string[]{ {{outbound}} }));
+                """);
+        }
         if(target=="remote")routes.AppendLine($"__clients.Add(\"{key}\", __routes[\"{key}\"]);");
     }
 }

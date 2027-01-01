@@ -1,0 +1,6 @@
+int status=calls.Toggle.Invoke(room);
+if(status==0&&AppDomain.CurrentDomain.GetData("Test.Unit.Pair") is object[] units){
+    object Read(int i,string name)=>calls.Read.Invoke(units[i],"Test.Unit::Actor",name,new string('f',64));
+    System.IO.File.AppendAllText("seat-values.txt",Environment.ProcessId+" "+Read(0,"Count")+" "+Read(1,"Count")+" "+Read(0,"Hidden")+Environment.NewLine);
+}
+return status;

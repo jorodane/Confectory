@@ -77,3 +77,9 @@ The CLI fixture in tests/packs/fixtures/owned-seats exercises two authenticated
 loopback connections and replay, wrong-channel and revocation handling. The
 local-mcp-room and local-mcp-peers sections build and run authored graphs
 in two independent Play processes.
+
+An approved host can opt into [SessionFields](../session-fields/README.md)
+to bind a Server calculation to a checked integer field of a live instance
+before the participant joins. The host alone supplies the mapping. The
+guest receives the change on the existing result contract. Client, Remote
+and unbound Server calls retain their original behaviour.

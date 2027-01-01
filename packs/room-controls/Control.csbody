@@ -27,7 +27,7 @@ lock(string.Intern(key))
             }
             string state="ready",client="",continuation="";
             var gate=new object();
-            long sequence=0;
+            long sequence=0,lastChange=0;
             var serial=new System.Threading.SemaphoreSlim(1,1);
             string Owner()
             {
@@ -70,7 +70,17 @@ lock(string.Intern(key))
                         token.ThrowIfCancellationRequested();
                         lock(gate){
                             if(Owner()!=handle)throw new InvalidOperationException();
-                            if(!here)return Values(reply);
+                            if(!here){
+                                var result=Values(reply);
+                                if(reply["delta"] is {} change){
+                                    if(change is not System.Text.Json.Nodes.JsonObject {Count:2}||
+                                       change["output"]?.GetValue<int>() is not int output||output<0||output>=result.Length||
+                                       change["revision"]?.GetValue<long>() is not long version||version<=lastChange)
+                                        throw new InvalidOperationException("Invalid field delta.");
+                                    lastChange=version;
+                                }
+                                return result;
+                            }
                             if(reply["live"]?.GetValue<bool>()!=true)throw new InvalidOperationException();
                             return receivers![route](pins);
                         }
@@ -157,7 +167,7 @@ lock(string.Intern(key))
                         catch(System.Security.Authentication.AuthenticationException){result="identity";}
                         catch(System.Net.Sockets.SocketException){result="unavailable";}
                         catch(Exception){result="refused";}
-                        lock(gate){client=next;continuation=proof;sequence=0;state=result;}
+                        lock(gate){client=next;continuation=proof;sequence=0;lastChange=0;state=result;}
                         if(next!=""&&receivers!=null)_=System.Threading.Tasks.Task.Run(()=>Receive(next));
                     });
                     return Report();
@@ -180,7 +190,8 @@ lock(string.Intern(key))
         string routeId=RoomPrefix()+Guid.NewGuid().ToString("N"),slot="Confectory.MultiPlay.Pinned."+routeId,host;
         var identity=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         object[] pinned={leaf,identity,room};
-        Action<string>? nominate=null;
+        Action<string>? nominate=null,discard=null;
+        Func<string,string,string,string,string,object,object,bool>? bindField=null;
         Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>? deliver=null;
         if(app.GetData("Confectory.Execution.Server") is System.Collections.Generic.Dictionary<string,Func<int[],int[]>> table){
             // The current receiver is the single seat nominated by Offer.
@@ -205,14 +216,52 @@ lock(string.Intern(key))
             {
                 lock(gate)if(active==channelId)Release();
             }
-            if(receivers!=null){
-                nominate=seat=>{
-                    lock(gate){
-                        if(seat==""){Release();nominated=null;}
-                        else if(nominated==null)nominated=seat;
+            // Only a local project pack can grant a live field. A grant
+            // belongs to one issued seat, across authenticated resumptions.
+            var fields=new System.Collections.Generic.Dictionary<(string Seat,string Route),
+                (object Target,System.Runtime.CompilerServices.StrongBox<int> Cell,int Input,int Output)>();
+            var frozen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            long revision=0;
+            // Limit retained reservations to the actual pending tickets
+            // and admitted identities. Do not take admission locks in gate.
+            void ForgetPending(string seat){
+                lock(gate){
+                    if(frozen.Contains(seat))return;
+                    foreach(var k in System.Linq.Enumerable.ToArray(fields.Keys))
+                        if(k.Seat==seat)fields.Remove(k);
+                }
+            }
+            discard=ForgetPending;
+            nominate=seat=>{
+                lock(gate){
+                    if(seat==""){
+                        Release();nominated=null;fields.Clear();frozen.Clear();
+                    }else{
+                        // A replacement invitation must never inherit grants
+                        // from a withdrawn or expired ticket of the same name.
+                        ForgetPending(seat);
+                        if(nominated==null)nominated=seat;
                         else if(nominated!=seat){Release();nominated="";}
                     }
+                }
+            };
+            if(app.GetData("Confectory.Execution.ServerPins") is System.Collections.Generic.Dictionary<string,(string Route,string[] Inputs,string[] Outputs)> contracts){
+                bindField=(scope,seat,feature,input,output,targetObject,storage)=>{
+                    if(scope!=room||storage is not System.Runtime.CompilerServices.StrongBox<int> cell||
+                       !contracts.TryGetValue(feature,out var contract)||!table.ContainsKey(contract.Route))return false;
+                    int from=Array.IndexOf(contract.Inputs,input),to=Array.IndexOf(contract.Outputs,output);
+                    if(from<0||to<0)return false;
+                    lock(gate){
+                        if(frozen.Contains(seat))return false;
+                        foreach(var pair in fields){
+                            if(ReferenceEquals(cell,pair.Value.Cell)||
+                               pair.Key.Seat!=seat&&ReferenceEquals(targetObject,pair.Value.Target))return false;
+                        }
+                        return fields.TryAdd((seat,contract.Route),(targetObject,cell,from,to));
+                    }
                 };
+            }
+            if(receivers!=null){
                 deliver=async (route,pins,token)=>{
                     token.ThrowIfCancellationRequested();
                     var result=new System.Threading.Tasks.TaskCompletionSource<int[]>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
@@ -234,7 +283,10 @@ lock(string.Intern(key))
             Func<string,string> Bind(string seat,string identity)
             {
                 long last=0;
-                lock(gate)if(receivers!=null&&seat==nominated){Release();active=identity;}
+                lock(gate){
+                    frozen.Add(seat);
+                    if(receivers!=null&&seat==nominated){Release();active=identity;}
+                }
                 // Listen authenticates and rechecks the lease before each dispatch.
                 // No wire field can choose a different seat, object or handler.
                 return request=>{
@@ -267,7 +319,32 @@ lock(string.Intern(key))
                         }
                         if(route.Length!=64||!table.TryGetValue(route,out var invoke)||
                            call["pins"] is not System.Text.Json.Nodes.JsonArray {Count:>=1 and <=4} pins)return refused;
-                        var values=invoke(System.Text.Json.JsonSerializer.Deserialize<int[]>(pins.ToJsonString())!);
+                        var inputs=System.Text.Json.JsonSerializer.Deserialize<int[]>(pins.ToJsonString())!;
+                        // Listen serializes dispatch with revoke/close. Snapshot
+                        // the grant under gate, never run project code under it.
+                        bool bound;
+                        (object Target,System.Runtime.CompilerServices.StrongBox<int> Cell,int Input,int Output) grant;
+                        lock(gate){
+                            bound=fields.TryGetValue((seat,route),out grant);
+                            if(!bound&&System.Linq.Enumerable.Any(fields.Keys,k=>k.Route==route))return refused;
+                        }
+                        if(!bound){
+                            var result=invoke(inputs);
+                            return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,values=result});
+                        }
+                        int before=System.Threading.Volatile.Read(ref grant.Cell.Value);
+                        if(inputs[grant.Input]!=before||revision==long.MaxValue)return refused;
+                        var values=invoke(inputs);
+                        int after=values[grant.Output];
+                        // Only this exact cell may change. Recheck against any
+                        // simultaneous local writer, with no automatic retry.
+                        if(System.Threading.Interlocked.CompareExchange(ref grant.Cell.Value,after,before)!=before)return refused;
+                        if(after!=before){
+                            // The changed value already occupies an approved
+                            // output pin. Do not duplicate it or send an object.
+                            var delta=new{revision=++revision,output=grant.Output};
+                            return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,values,delta});
+                        }
                         return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,values});
                     }catch(Exception){return refused;}
                 };
@@ -279,7 +356,20 @@ lock(string.Intern(key))
         catch{leaf.Dispose();throw;}
         finally{app.SetData(slot,null);}
         instance=new object[]{room,host,new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal),
-            new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal),nominate!};
+            new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal),nominate!,discard!};
+        if(bindField!=null){
+            // Check admission before taking gate. Bind freezes grants for
+            // the authenticated seat under gate before its first request.
+            bool ReserveField(string scope,string seat,string feature,string input,string output,object targetObject,object storage){
+                lock(string.Intern(key)){
+                    if(scope!=room||app.GetData(key)!=instance||
+                       !((System.Collections.Generic.Dictionary<string,string>)instance[2]).ContainsKey(seat)||
+                       calls.Admission.Invoke(host,"pending",seat)!="pending")return false;
+                    return bindField(scope,seat,feature,input,output,targetObject,storage);
+                }
+            }
+            app.SetData("Confectory.Execution.BindField",new Func<string,string,string,string,string,object,object,bool>(ReserveField));
+        }
         if(deliver!=null)app.SetData("Confectory.Execution.ToClient",deliver);
         app.SetData(key,instance);
     }
@@ -311,6 +401,12 @@ lock(string.Intern(key))
             catch(InvalidOperationException){return -1;}
         }
         if(instance.Length>4&&instance[4] is Action<string> reserve)reserve(participant);
+        if(instance.Length>5&&instance[5] is Action<string> expire){
+            foreach(string prior in System.Linq.Enumerable.ToArray(tickets.Keys))
+                if(prior!=participant&&calls.Admission.Invoke(server,"pending",prior)!="pending"){
+                    expire(prior);tickets.Remove(prior);
+                }
+        }
         tickets[participant]=endpoint;
         long until=DateTimeOffset.UtcNow.AddSeconds(300).ToUnixTimeMilliseconds();
         var item=System.Text.Json.Nodes.JsonNode.Parse(endpoint)!;
@@ -323,6 +419,7 @@ lock(string.Intern(key))
                 string state=!pending?"spent":DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>=until?"expired":"offer";
                 if(op=="withdraw"&&pending){
                     state=calls.Admission.Invoke(server,"withdraw",participant)=="withdrawn"?"withdrawn":"spent";
+                    if(state=="withdrawn"&&instance.Length>5&&instance[5] is Action<string> forget)forget(participant);
                     tickets.Remove(participant);
                 }
                 return System.Text.Json.JsonSerializer.Serialize(new{room,participant,state,until,host=item["host"]!.ToString(),port=item["port"]!.ToString(),

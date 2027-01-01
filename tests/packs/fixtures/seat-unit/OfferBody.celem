@@ -1,0 +1,7 @@
+implementation Test.Unit::OfferBody for Test.Unit::Offer (string room,string participant) -> int {
+import Confectory.RoomControls::Offer as Offer (string,string) -> int;
+import Confectory.ObjectModel::Create as Create (string,string[],object[]) -> object;
+import Confectory.SessionFields::Bind as Bind (string,string,string,string,string,object,string,string,string) -> bool;
+import Confectory.ObjectModel::Read as Read (object,string,string,string) -> object;
+body common "Offer.csbody";
+}

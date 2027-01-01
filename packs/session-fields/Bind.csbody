@@ -1,0 +1,5 @@
+// No host handle, participant proof or live reference crosses the wire.
+if(AppDomain.CurrentDomain.GetData("Confectory.Execution.BindField") is not
+    Func<string,string,string,string,string,object,object,bool> bind)return false;
+var cell=calls.Cell.Invoke(target,owner,field,contractHash);
+return bind(room,participant,feature,input,output,target,cell);

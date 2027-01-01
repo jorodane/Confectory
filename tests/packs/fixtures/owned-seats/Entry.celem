@@ -6,5 +6,9 @@ implementation Test.Seats::Entry for Test.Seats::Start () -> int {
  import Confectory.MultiPlay::Revoke as Revoke (string,string) -> string;
  import Confectory.MultiPlay::Continuation as Resume (string) -> string;
  import Confectory.MultiPlay::Disconnect as Disconnect (string) -> void;
+ import Confectory.ObjectModel::Create as Create (string,string[],object[]) -> object;
+ import Confectory.ObjectModel::Read as Read (object,string,string,string) -> object;
+ import Confectory.ObjectModel::Set as Set (object,string,string,string,object) -> void;
+ import Confectory.SessionFields::Bind as Grant (string,string,string,string,string,object,string,string,string) -> bool;
  body common "Entry.csbody";
 }

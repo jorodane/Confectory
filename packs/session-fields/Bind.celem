@@ -1,0 +1,4 @@
+function Confectory.SessionFields::Bind (string room,string participant,string feature,string input,string output,object target,string owner,string field,string contractHash) -> bool {
+provide Confectory.SessionFields::Bind with Confectory.SessionFields::BindBody;
+description "Bind an authorized live integer field to a pending seat and a linked Server input and output before sharing its invitation.";
+}

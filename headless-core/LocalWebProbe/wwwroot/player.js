@@ -142,7 +142,15 @@ window.addEventListener('DOMContentLoaded',()=>{
      busy=false;
    }
  }
- $('transfer-open').onclick=e=>{if(e.isTrusted&&!busy){version++;field.value='';dlg.showModal();void act('status')}};
+ $('transfer-open').onclick=e=>{
+   if(!e.isTrusted||busy)return;
+   // A new invitation may belong to another seat. Until the current
+   // status arrives, no action from the last opening is actionable.
+   version++;field.value='';$('transfer-who').textContent='';
+   notice.textContent=messages.busy;
+   for(const id of ['field','join','copy','withdraw','leave','resume'])$('transfer-'+id).hidden=true;
+   dlg.showModal();void act('status')
+ };
  $('transfer-close').onclick=()=>dlg.close();
  dlg.onclose=()=>{version++;field.value='';notice.textContent=$('transfer-who').textContent='';canvas.focus()};
  for(const verb of ['copy','withdraw','join','leave','resume'])$('transfer-'+verb).onclick=e=>{if(e.isTrusted)void act(verb)};

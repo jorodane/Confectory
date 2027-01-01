@@ -4,6 +4,26 @@ string key=new string('a',64);
 app.SetData("Confectory.Execution.Server",new System.Collections.Generic.Dictionary<string,Func<int[],int[]>>{
     [key]=pins=>{count++;return new int[]{pins[0]*3};}
 });
+string edit=new string('e',64),hash=new string('f',64);
+const string type="Test.Seats::Unit",feature="Test.Seats::Adjust";
+object Create(int initial){
+    var schema=System.Text.Json.JsonSerializer.Serialize(new{schema=1,kind="object",id=type,lineage=new[]{type},schemas=Array.Empty<string>(),
+        fields=new[]{new{id="Value",hash,kind="general",type="int",cardinality="single"},
+                     new{id="Hidden",hash,kind="general",type="int",cardinality="single"}}});
+    return calls.Create.Invoke(schema,new[]{"Value","Hidden"},new object[]{initial,987654});
+}
+object firstUnit=Create(4),secondUnit=Create(4);
+int Read(object target,string name="Value")=>(int)calls.Read.Invoke(target,type,name,hash);
+int edits=0;
+var serverTable=(System.Collections.Generic.Dictionary<string,Func<int[],int[]>>)app.GetData("Confectory.Execution.Server")!;
+serverTable[edit]=args=>{
+    edits++;
+    if(args[1]==-1)calls.Set.Invoke(firstUnit,type,"Value",hash,77);
+    return new[]{checked(args[0]+args[1]),1};
+};
+app.SetData("Confectory.Execution.ServerPins",new System.Collections.Generic.Dictionary<string,(string,string[],string[])>{
+    [feature]=(edit,new[]{"prior","amount"},new[]{"next","$return"})
+});
 string ownKey=new string('c',64);
 app.SetData("Confectory.Execution.Client",new System.Collections.Generic.Dictionary<string,Func<int[],int[]>>{
     [ownKey]=pins=>throw new InvalidOperationException("The host must not run a client function.")
@@ -82,4 +102,60 @@ Require(!ok&&Submit(b,two,3,8,key)&&count==3);
 Refused(Call(25));
 Require(calls.Toggle.Invoke("Session")==0);
 Console.WriteLine("PASS two seats, spoof, replay, unknown contract, revocation and surviving seat");
+
+Require(calls.Toggle.Invoke("Session")==1);
+bool Grant(string user,object target,string pin="next",string field="Value")=>
+    calls.Grant.Invoke("Session",user,feature,"prior",pin,target,type,field,hash);
+string Pending(string user)=>((System.Collections.Generic.Dictionary<string,string>)state[2])[user];
+string Channel(string client)=>(string)((object[])app.GetData("Confectory.MultiPlay.Client."+client)!)[5];
+System.Text.Json.Nodes.JsonNode Update(string client,string channel,int number,int priorValue,int amount,bool forged=false)
+{
+    var request=new System.Text.Json.Nodes.JsonObject{["route"]=edit,["identity"]=channel,["number"]=number,
+        ["pins"]=new System.Text.Json.Nodes.JsonArray(priorValue,amount)};
+    if(forged)request["field"]="Hidden";
+    string reply=calls.Exchange.Invoke(client,request.ToJsonString());
+    Require(!reply.Contains("987654")&&!reply.Contains(type)&&!reply.Contains("Hidden"));
+    return System.Text.Json.Nodes.JsonNode.Parse(reply)!;
+}
+void Changed(System.Text.Json.Nodes.JsonNode result,int value,long revision){
+    Require(result.AsObject().Count==5&&result["values"]![0]!.GetValue<int>()==value&&result["values"]![1]!.GetValue<int>()==1&&
+        result["delta"]!.AsObject().Count==2&&result["delta"]!["output"]!.GetValue<int>()==0&&result["delta"]!["revision"]!.GetValue<long>()==revision);
+}
+bool Denied(System.Text.Json.Nodes.JsonNode result)=>result["state"]?.ToString()=="refused"&&result.AsObject().Count==1;
+Require(!Grant("C",firstUnit)&&calls.Offer.Invoke("Session","C")==2);
+Require(!Grant("C",firstUnit,"unknown"));
+try{calls.Grant.Invoke("Session","C",feature,"prior","next",firstUnit,type,"Value",new string('0',64));throw new Exception("Stale field accepted");}
+catch(InvalidOperationException){}
+Require(Grant("C",firstUnit)&&!Grant("C",secondUnit));
+string c=calls.Connect.Invoke(Pending("C"),"C"),cid=Channel(c);
+Require(!Grant("C",secondUnit)&&calls.Offer.Invoke("Session","D")==2);
+Require(!Grant("D",firstUnit)&&!Grant("D",firstUnit,"next","Hidden")&&Grant("D",secondUnit));
+string d=calls.Connect.Invoke(Pending("D"),"D"),did=Channel(d);
+Require(Denied(Update(c,did,1,4,15))&&Denied(Update(c,cid,1,4,15,true)));
+Changed(Update(c,cid,1,4,5),9,1);
+Require(Read(firstUnit)==9&&Read(secondUnit)==4&&Denied(Update(c,cid,1,9,5))&&Denied(Update(c,cid,2,4,5)));
+Require(edits==1);
+var equal=Update(c,cid,3,9,0);
+Require(equal["delta"]==null&&equal["values"]![0]!.GetValue<int>()==9);
+Changed(Update(d,did,1,4,7),11,2);
+string resume=calls.Resume.Invoke(c);
+calls.Disconnect.Invoke(c);
+c=calls.Connect.Invoke(resume,"C");
+Require(Denied(Update(c,cid,1,9,2)));
+cid=Channel(c);
+Changed(Update(c,cid,1,9,2),11,3);
+Require(Denied(Update(c,cid,2,11,-1))&&Read(firstUnit)==77&&Read(secondUnit)==11);
+Require(Read(firstUnit,"Hidden")==987654&&Read(secondUnit,"Hidden")==987654);
+Require(calls.Revoke.Invoke((string)state[1],"C")=="revoked");
+bool denied=false;
+try{denied=Denied(Update(c,cid,3,77,3));}catch(Exception){denied=true;}
+Require(denied&&Read(firstUnit)==77);
+Changed(Update(d,did,2,11,2),13,4);
+Require(calls.Toggle.Invoke("Session")==0&&calls.Toggle.Invoke("Session")==1);
+Require(calls.Offer.Invoke("Session","E")==2&&Grant("E",firstUnit));
+string e=calls.Connect.Invoke(Pending("E"),"E");
+Require(Denied(Update(e,cid,1,77,3)));
+Changed(Update(e,Channel(e),1,77,3),80,5);
+Require(Read(firstUnit)==80&&Read(secondUnit)==13&&calls.Toggle.Invoke("Session")==0);
+Console.WriteLine("PASS two live instances, bound named output, changed field only, CAS, replay, resume, revoke and explicit fresh owner");
 return 0;

@@ -1,0 +1,16 @@
+const string type="Test.Unit::Actor";
+string hash=new string('f',64);
+string schema=System.Text.Json.JsonSerializer.Serialize(new{schema=1,kind="object",id=type,lineage=new[]{type},schemas=Array.Empty<string>(),
+    fields=new[]{new{id="Count",hash,kind="general",type="int",cardinality="single"},
+                 new{id="Hidden",hash,kind="general",type="int",cardinality="single"}}});
+object Create()=>calls.Create.Invoke(schema,new[]{"Count","Hidden"},new object[]{4,987654});
+var app=AppDomain.CurrentDomain;
+var pair=app.GetData("Test.Unit.Pair") as object[]??new[]{Create(),Create()};
+app.SetData("Test.Unit.Pair",pair);
+// This project offers its second unit once the first has acted.
+bool next=(int)calls.Read.Invoke(pair[0],type,"Count",hash)!=4;
+string seat=next?"Peer":participant;
+int status=calls.Offer.Invoke(room,seat);
+if(status==2&&!calls.Bind.Invoke(room,seat,"Blank.Panel::Combine","amount","$return",pair[next?1:0],type,"Count",hash))
+    throw new InvalidOperationException("Field grant refused");
+return status;

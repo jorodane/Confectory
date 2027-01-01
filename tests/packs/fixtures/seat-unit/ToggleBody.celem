@@ -1,0 +1,5 @@
+implementation Test.Unit::ToggleBody for Test.Unit::Toggle (string room) -> int {
+import Confectory.RoomControls::Toggle as Toggle (string) -> int;
+import Confectory.ObjectModel::Read as Read (object,string,string,string) -> object;
+body common "Toggle.csbody";
+}

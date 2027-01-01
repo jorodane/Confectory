@@ -1,0 +1,4 @@
+implementation Confectory.SessionFields::BindBody for Confectory.SessionFields::Bind (string room,string participant,string feature,string input,string output,object target,string owner,string field,string contractHash) -> bool {
+import Confectory.ObjectModel::RefCell as Cell (object,string,string,string) -> object;
+body common "Bind.csbody";
+}

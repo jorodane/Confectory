@@ -139,9 +139,11 @@ public static partial class Generation
         if(routes.Length!=0)prologue += """
 
             var __routes = new global::System.Collections.Generic.Dictionary<string,global::System.Func<int[],int[]>>(global::System.StringComparer.Ordinal);
+            var __serverPins = new global::System.Collections.Generic.Dictionary<string,(string Route,string[] Inputs,string[] Outputs)>(global::System.StringComparer.Ordinal);
             var __clients = new global::System.Collections.Generic.Dictionary<string,global::System.Func<int[],int[]>>(global::System.StringComparer.Ordinal);
             """ + "\n" + routes + """
             global::System.AppDomain.CurrentDomain.SetData("Confectory.Execution.Server", __routes);
+            if(__serverPins.Count!=0)global::System.AppDomain.CurrentDomain.SetData("Confectory.Execution.ServerPins", __serverPins);
             if(__clients.Count!=0)global::System.AppDomain.CurrentDomain.SetData("Confectory.Execution.Client", __clients);
             """;
         string entry = plan.Registry.Project.Entry!;
