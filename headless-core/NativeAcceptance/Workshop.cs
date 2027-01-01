@@ -145,6 +145,9 @@ sealed partial class Scenarios
         That(!(await p.Eval(Frame("!!"+obj+".querySelector('[data-review-chat]')")))!.GetValue<bool>(),"Leaked cross-chat handoff");
         await CheckBoundView(p,Frame,obj,example,"base-ui-grid");
         string delta=Frame(obj+".querySelector('[data-helper-input=delta]')");
+        await p.PointerClick(Q("#logs-toggle"));
+        if((await p.Eval("$('logs').hidden"))!.GetValue<bool>())await FlowPointer(p,Frame(Q("#tab-logs")),"workshop Logs");
+        await p.Wait("!$('logs').hidden");
         await FlowPointer(p,delta,"bound input with Logs open");
         await p.Fill(delta,"-5");
         await p.Capture(Path.Combine(tools.Evidence,"workshop-short.png"));

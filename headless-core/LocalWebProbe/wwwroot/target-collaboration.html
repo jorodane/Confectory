@@ -29,8 +29,15 @@ button:disabled{opacity:.5}
 #conversation-tabs{display:flex;gap:.3rem;align-items:center;padding-inline:.5rem}
 #conversation-tabs button{color:inherit;font:inherit;background:none;border:none;border-bottom:2px solid transparent;border-radius:0;padding:.3rem .6rem}
 #conversation-tabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
-#conversation-bar #shared-chat{position:static;width:auto;height:min(48dvh,var(--conversation-size,165px));overflow:auto;padding:.3rem .7rem;border:0}
+#conversation-bar #shared-chat{position:static;width:auto;box-sizing:border-box;height:var(--conversation-body);max-height:none;box-shadow:none;overscroll-behavior:contain;overflow:auto;padding:.3rem .7rem;border:0}
 #conversation-bar #shared-chat>summary{display:none}
+#conversation-shade{position:fixed;inset:0;z-index:2147482099;touch-action:none}
+#conversation-bar[data-sheet]{position:fixed;bottom:0;inset-inline:0;z-index:2147482100;box-shadow:0 0 0 100vmax #0006;border-radius:14px 14px 0 0}
+#conversation-bar[data-sheet] #chat-grip{height:24px;display:grid;place-items:center;cursor:pointer;border-radius:14px 14px 0 0}
+#conversation-bar[data-sheet] #chat-grip::before{content:"";width:42px;height:4px;background:#ccc;border-radius:4px}
+#conversation-bar[data-sheet] #chat-input{flex-basis:100%}
+#conversation-bar[data-sheet] #chat-file{flex:1 1 7rem}
+#conversation-bar #chat-status:empty{display:none}
 #conversation-bar #chat-scope{color:var(--muted);font-size:.8rem}
 #chat-messages{overflow:auto;max-height:12rem;overflow-wrap:anywhere}
 #conversation-bar #shared-chat[open]::details-content{display:flex;flex-direction:column;height:100%;gap:.2rem}
@@ -563,12 +570,19 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
   dialog[data-member-picker] select{max-height:21dvh}
   dialog[data-member-picker] :is(h3,p){margin:.25rem 0}
 }
-/* Keep the collapsed collection tray clear of the primary document
-   when a short workbench has no explorer gutter. */
-@media (min-width:680px) and (max-height:460px){
-  .workbench:has(#finder[hidden]) #yogi-box:not([open]){left:auto;right:.8rem}
+/* Keep the existing disclosure in the project action dock. A sealed
+   package still needs its separate drag surface and double-click gesture. */
+#project-actions #yogi-box:not([open]):has(#yogi-chip[data-draggable=false]){
+  position:static;width:auto;flex:none;padding:0;box-shadow:none;border-radius:50%;overflow:visible
 }
-.workbench:has(#yogi-box:not([hidden])) #finder{padding-bottom:5rem;scroll-padding-bottom:5rem}
+#project-actions #yogi-box:not([open]):has(#yogi-chip[data-draggable=false]) summary{
+  display:grid;place-items:center;width:34px;height:34px;font-size:0;cursor:pointer;border-radius:50%
+}
+#project-actions #yogi-box:not([open]):has(#yogi-chip[data-draggable=false]) summary::before{content:'📦';font-size:20px}
+#project-actions #yogi-box:not([open]):has(#yogi-chip[data-draggable=false]) summary>*{display:none}
+#project-actions #yogi-box{white-space:normal}
+#project-actions #yogi-box[open]{left:50%;transform:translateX(-50%)}
+.workbench:has(#yogi-box[open],#yogi-chip[data-draggable=true]) #finder{scroll-padding-bottom:5rem}
 .workbench #window-popup{overflow:auto;max-height:calc(100dvh - 16px);background:#252525;border-color:#89734e}
 .workbench dialog:is(#space-editor,.find-placement){width:min(25rem,90vw);border:1px solid #79654a;border-radius:10px;background:var(--surface);color:inherit;box-shadow:0 10px 42px #0009}
 .workbench dialog::backdrop{background:#0007}
@@ -1172,6 +1186,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
   <button id="conflict-toggle" class="project-action-bubble" type="button" hidden aria-label="전투 로그" title="전투 로그" aria-controls="conflict-log" aria-expanded="false"><span aria-hidden="true">⚖</span><span id="conflict-attention" class="action-badge" hidden>!</span></button>
   <button id="history-toggle" class="project-action-bubble" type="button" hidden aria-label="확정 이력" title="확정 이력"><span aria-hidden="true">▤</span></button>
 </nav>
+<div id="conversation-shade" hidden></div>
 <section id="conversation-bar" hidden aria-label="채팅 · 로그">
   <div role="separator" aria-label="채팅바 높이 조절" aria-orientation="horizontal" tabindex="0" id="chat-grip"></div>
   <div id="conversation-tabs"><button id="tab-chat">프로젝트 채팅</button><button id="tab-logs">로그</button></div>
@@ -1495,7 +1510,7 @@ async function call(path,body,signal){
   }
   return result;
 }
-function presentConversation(id,tab,size,logUnread){
+function presentConversation(id,tab,size,logUnread,max,mobile){
   if(!embeddedWorkspace||id!==homeProjectId)return;
   const bar=$('conversation-bar'),chat=$('shared-chat'),grip=$('chat-grip');
   if(!bar.contains(chat))bar.append(chat);
@@ -1505,41 +1520,67 @@ function presentConversation(id,tab,size,logUnread){
   $('tab-logs').textContent='로그'+(logUnread?' · '+logUnread:'');
   $('tab-chat').setAttribute('aria-pressed',String(tab==='chat'));
   $('tab-logs').setAttribute('aria-pressed',String(tab==='logs'));
-  grip.setAttribute('aria-valuemin','0');grip.setAttribute('aria-valuemax','480');
+  const sheet=mobile&&!!tab;
+  bar.toggleAttribute('data-sheet',sheet);
+  $('conversation-shade').hidden=!sheet;
+  grip.setAttribute('aria-label',sheet?'채팅과 로그 아래로 쓸어 닫기':'채팅바 높이 조절');
+  grip.setAttribute('aria-valuemin','0');grip.setAttribute('aria-valuemax',String(max));
   grip.setAttribute('aria-valuenow',String(size));
-  document.body.style.setProperty('--conversation-size',size+'px');
+  const header=grip.offsetHeight+$('conversation-tabs').offsetHeight;
   const show=tab==='chat'&&chatAvailable&&size>0;
+  bar.style.setProperty('--conversation-body',Math.max(0,size-header)+'px');
+  bar.style.height=sheet?size+'px':'';
   chat.hidden=!show;
   if(chat.open!==show)chat.open=show;
   if(show&&chatUnread)markChatRead();
+  if(sheet&&popupOwner)closeWindowPopup();
+  return header;
 }
 function chooseConversation(tab,size){
   if(!embeddedWorkspace||!connected||!homeActive||tab==='chat'&&!chatAvailable)return;
   parent.selectConversation(window,tab,size);
 }
 if(embeddedWorkspace){
+  const bar=$('conversation-bar'),grip=$('chat-grip');
+  const sheet=()=>bar.hasAttribute('data-sheet'),size=()=>Number(grip.getAttribute('aria-valuenow'));
+  const limit=()=>Number(grip.getAttribute('aria-valuemax'));
+  const resize=n=>chooseConversation(null,n<=76?0:Math.min(limit(),n));
   $('tab-chat').onclick=()=>chooseConversation('chat');
   $('tab-logs').onclick=()=>chooseConversation('logs');
-  const grip=$('chat-grip'),size=()=>Number(grip.getAttribute('aria-valuenow'));
-  const resize=n=>chooseConversation(null,n<32?0:Math.min(480,Math.max(88,n)));
   grip.onpointerdown=e=>{
     if(e.button!==0)return;
     e.preventDefault();grip.setPointerCapture(e.pointerId);
-    const y=e.clientY,initial=size();let moved=false;
+    const y=e.clientY,initial=size(),mobile=sheet();let moved=false;
     grip.onpointermove=m=>{
       if(m.pointerId!==e.pointerId||Math.abs(m.clientY-y)<4&&!moved)return;
-      moved=true;resize(initial+y-m.clientY);
+      moved=true;
+      if(!mobile)resize(initial+y-m.clientY);
     };
     grip.onpointerup=grip.onpointercancel=end=>{
       grip.onpointermove=grip.onpointerup=grip.onpointercancel=null;
-      if(end.type==='pointercancel')resize(initial);
-      else if(!moved)chooseConversation(null,initial?0:undefined);
+      if(end.type==='pointercancel'){if(!mobile&&moved)chooseConversation(null,initial);return}
+      if(mobile){
+        const dy=end.clientY-y;
+        if(!moved||dy>80||dy>30&&dy/Math.max(1,end.timeStamp-e.timeStamp)>.45)parent.dismissConversation(window);
+      }else if(!moved)chooseConversation(null,initial?0:undefined);
     };
   };
   grip.onkeydown=e=>{
-    const value={Home:0,End:480,ArrowUp:size()+10,ArrowDown:size()<=88?0:size()-10}[e.key];
+    if(sheet()){
+      if(['ArrowDown','End','Enter',' '].includes(e.key)){e.preventDefault();parent.dismissConversation(window)}
+      return;
+    }
+    const value={Home:0,End:limit(),ArrowUp:size()?size()+10:88,ArrowDown:size()-10}[e.key];
     if(value!=null){e.preventDefault();resize(value)}
   };
+  bar.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();parent.dismissConversation(window)}
+  });
+  // Consume the dismiss gesture, including its click, before an editor
+  // underneath the mobile sheet can handle it.
+  const shade=$('conversation-shade');
+  shade.onpointerdown=e=>e.preventDefault();
+  shade.onclick=()=>parent.dismissConversation(window);
 }
 function setChatUnread(count){
   if(chatUnread===count)return;
@@ -1657,6 +1698,7 @@ function renderYogiDraft(){
   $('yogi-clear').disabled=!yogiState.available||yogiState.sending||yogiState.capturing;$('yogi-clear-all').disabled=$('yogi-clear').disabled;
   const chip=$('yogi-chip');chip.dataset.draggable=String(!!yogiState.sealed&&!yogiState.sealed.restored&&!yogiState.sending&&yogiState.available);
   chip.textContent=yogiState.sealed?(yogiState.sealed.restored?'이전 봉인 · 다시 확인':'봉인 상자 · 끌어서 첨부 ('+yogiState.ids.length+')'):'Yogi 수집 · 개인 초안';
+  chip.parentElement.setAttribute('aria-label','YogiBox · '+chip.textContent);
   const items=$('yogi-items');items.replaceChildren();
   for(const id of yogiState.ids){const row=document.createElement('div');row.dataset.yogiEy=id;row.textContent='EY · '+(catalogEntries.get(id)?.displayName||shortName(id));
     const remove=button('×',()=>{if(locked)return;yogiState.ids=yogiState.ids.filter(item=>item!==id);if(yogiState.image?.id===id)yogiState.image=null;yogiSave();renderYogiDraft()});remove.disabled=locked;row.append(remove);items.append(row)}
@@ -16955,7 +16997,15 @@ function positionWindowPopup(element,focus=true){
 }
 document.addEventListener('pointerdown',event=>{if(popupOwner&&!$('window-popup').contains(event.target)&&!popupAnchor?.contains(event.target))closeWindowPopup()});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(windowGesture)endWindowGesture(true);else if(popupOwner)closeWindowPopup(true)}});
-window.addEventListener('resize',()=>{closeWindowPopup();for(const row of windows.values())applyGeometry(row);sizeCanvas()});
+function fitWindowPopup(){
+  if(!popupOwner)return;
+  const anchor=popupAnchor,r=anchor?.isConnected&&anchor.getBoundingClientRect();
+  if(!r||!r.width||!r.height||r.right<=0||r.left>=innerWidth||r.top>=innerHeight||r.bottom<=0){
+    closeWindowPopup();return;
+  }
+  positionWindowPopup(anchor,false);
+}
+window.addEventListener('resize',()=>{for(const row of windows.values())applyGeometry(row);sizeCanvas();fitWindowPopup()});
 document.addEventListener('scroll',event=>{
   if(!popupOwner||$('window-popup').contains(event.target))return;
   const folderAnchor=popupOwner.finder&&popupAnchor?.hasAttribute('aria-haspopup')&&popupAnchor!==popupOwner.menu;
@@ -36425,6 +36475,9 @@ function setupWorkbench(){
   appUI.label(toggle,'탐색','☰ ');
   $('window-bar').remove();
   toolbar.append(toggle,back,forward,menu,current);
+  const yogi=$('yogi-box');
+  yogi.querySelector('summary').title='YogiBox';
+  $('project-actions').prepend(yogi);
   tools.append($('workspace-mode').parentElement,$('memo-toggle'),$('mixed-save-open'),$('project-actions'));
   const head=document.createElement('div');head.id='workbench-head';
   head.append(toolbar,tools);$('workspace').prepend(head);
@@ -36471,7 +36524,7 @@ function setupWorkbench(){
       canvasResizePending=false;
       if(!$('workspace-surface').hidden&&!$('workspace').hidden){
         for(const row of windows.values())if(row.detached)applyGeometry(row);
-        sizeCanvas();
+        sizeCanvas();fitWindowPopup();
       }
     });
   }).observe($('workspace-surface'));

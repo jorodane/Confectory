@@ -224,18 +224,27 @@ body:has(#project-view:not([hidden]))>main{flex:1;min-height:0;display:flex;flex
 #resource-document #resource-content-panel{flex:1;min-height:13rem}
 #resource-document #resource-content-text{height:calc(100% - 6rem);width:100%;box-sizing:border-box}
 #resource-document #resource-content-basis{margin:.3rem 0}
-#project-view>#editor-frames{position:relative;flex:1 0 min(46dvh,350px);display:flex;min-width:0}
+#project-view>#editor-frames{position:relative;flex:1 0 min(46dvh,350px);display:flex;flex-direction:column;min-width:0}
 /* Mirror only the lifetime of the same-origin composition dialog. Review
    stays mounted, with its pending selection, behind the modal editor. */
 #editor-frames iframe[data-flow-dialog]:not([hidden]){position:fixed;inset:0;z-index:131;width:100%;height:100%;box-sizing:border-box}
 body:has(#editor-frames iframe[data-flow-dialog]:not([hidden])) #mcp-panel{visibility:hidden}
 #editor-frames iframe{flex:1;min-width:0;min-height:0;height:100%;border:none;border-radius:0}
-/* Let Logs scroll on short displays instead of pushing the active
-   document header outside its embedded viewport. */
+/* The frame owns project chat. Home keeps the original diagnostic nodes.
+   Both consume the same measured space including the in-frame tab strip. */
+#logs{order:2;flex:none;margin:0;max-height:none;overscroll-behavior:contain;background:var(--panel)}
+#logs[data-sheet]{position:absolute;bottom:0;left:0;right:0;z-index:1}
+#logs[data-short]{padding:0 .6rem}
+#logs[data-short] .log-top{float:right}
+#logs[data-short] .log-top strong{display:none}
+#logs[data-short] .log{padding:.25rem 0}
+#logs .log strong{margin-right:.5rem}
 @media(max-height:560px){
-  #project-view>#logs{box-sizing:border-box;max-height:clamp(64px,18dvh,100px);overflow:auto}
+  body:has(#project-view:not([hidden]))>header,#project-head{padding-block:2px}
+  #home-participants:not([hidden]){padding-block:2px}
+  #home-participants>button,#home-participants .helper-tile{padding-block:3px}
+  #status{white-space:nowrap;max-height:2em;scrollbar-width:thin}
 }
-#logs{order:2;margin:0;max-height:30dvh;background:var(--panel)}
 #logs .log-top{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 #logs .log-top button{font-size:.9rem;padding:.3rem .6rem}
 #logs .log-top strong{color:var(--mint)}
@@ -254,6 +263,7 @@ body:has(#editor-frames iframe[data-flow-dialog]:not([hidden])) #mcp-panel{visib
  #catalog .card{padding:10px;gap:6px}
  #project-head{padding:4px 6px}
  #project-head>label:first-of-type,#project-head #build,#project-head #run,#project-head #stop{order:-2}
+ #project-head #logs-toggle{order:-3}
  #catalog .card-head{flex-basis:100%}
  #login{white-space:normal;flex-shrink:1}
 }
@@ -366,7 +376,7 @@ body:has(#editor-frames iframe[data-flow-dialog]:not([hidden])) #mcp-panel{visib
 #home-participants #participant-list button::before{display:none}
 #home-participants>div:empty{display:none}
 #helper-panel{overflow-wrap:anywhere}
-#helper-panel-close{float:right}
+#helper-panel-close,#participant-panel-close{position:sticky;top:0;z-index:2;float:right;background:var(--panel)}
 #helper-panel :is(p,summary){margin:.45rem 0}
 #helper-panel summary{cursor:pointer}
 #helper-chat-name{color:var(--mint);font-size:16px}
@@ -386,7 +396,8 @@ body:has(#editor-frames iframe[data-flow-dialog]:not([hidden])) #mcp-panel{visib
 }
 @media(max-width:1099px){
  #home-participants{flex-direction:row;align-items:center;padding:4px 6px;flex:none;border-bottom:1px solid var(--line)}
- #home-participants :is(#participant-list,#helper-roster){display:flex;flex-wrap:nowrap}
+ #home-participants :is(#participant-list,#helper-roster){display:flex;flex:none;flex-wrap:nowrap}
+ #home-participants :is(#participant-list,#helper-roster) .helper-tile{flex-wrap:nowrap;max-width:none}
  #home-participants button{white-space:nowrap;flex:none}
  #home-participants .helper-tile{padding:6px}
  #helper-profile-hover{max-width:calc(100vw - 24px)}
@@ -797,9 +808,9 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <button id="worker-approve">변경 승인 · 협업 제안</button><button id="worker-reject">변경 반려</button></div>
 </aside>
 <div id="helper-profile-hover" hidden role="group" aria-label="프로필과 작업 위치"></div>
-<aside id="logs" hidden aria-label="프로젝트 실행 로그"><div class="log-top"><strong>실행 로그</strong><button type="button" id="copy-build-report" disabled>최근 3건 진단 복사</button><span role="status" id="copy-report-result"></span></div><small id="report-help" hidden>아래 선택된 기록을 Ctrl+C로 복사하세요.</small><textarea readonly hidden rows="5" aria-label="실행 진단 기록" id="build-report"></textarea><div id="job-list"></div></aside>
 <nav id="resource-tabs" hidden aria-label="편집기와 자료 문서 탭"></nav>
 <div id="editor-frames">
+<aside id="logs" hidden aria-label="프로젝트 실행 로그"><div class="log-top"><strong>실행 로그</strong><button type="button" id="copy-build-report" disabled>최근 3건 진단 복사</button><span role="status" id="copy-report-result"></span></div><small id="report-help" hidden>아래 선택된 기록을 Ctrl+C로 복사하세요.</small><textarea readonly hidden rows="5" aria-label="실행 진단 기록" id="build-report"></textarea><div id="job-list"></div></aside>
 <section id="resource-document" hidden tabindex="-1" aria-label="자료 문서 보기 및 편집">
 <div class="helper-row"><button id="resource-doc-back">← 돌아가기</button><button id="resource-doc-parent">상위 카테고리 열기</button><button id="resource-doc-close">문서 닫기</button></div>
 <strong id="resource-doc-info" role="status"></strong>
@@ -1901,9 +1912,16 @@ function selectConversation(source,tab,size){
     panel.tab=tab;
   }
   panel.open=true;
-  panel.size=Number.isFinite(size)?Math.max(0,Math.min(480,Math.round(size))):panel.restore;
+  panel.size=Number.isFinite(size)?Math.max(0,Math.round(size)):panel.restore;
   if(panel.size)panel.restore=panel.size;
   paintConversation(editor);
+}
+function dismissConversation(source){
+  const editor=editors.get(selected);
+  if(!editor?.ready||editor.frame.contentWindow!==source||!editor.conversation.open)return;
+  editor.conversation.open=false;
+  paintConversation(editor);
+  $('logs-toggle').focus({preventScroll:true});
 }
 function showJobLog(editor){
   const panel=editor.conversation;
@@ -1939,24 +1957,44 @@ function clearReviewView(){
   for(const id of ['worker-review-title','worker-before','worker-after','worker-group-review','worker-review-status'])$(id).replaceChildren();
   $('worker-approve').disabled=$('worker-reject').disabled=true;
 }
+const compactConversation=matchMedia('(max-width:760px), (max-width:1100px) and (any-pointer:coarse)');
 function paintConversation(editor){
   if(editors.get(selected)!==editor)return;
   const panel=editor.conversation,tab=panel.open?panel.tab:null;
-  const logs=tab==='logs'&&panel.size>0;
-  $('logs').hidden=!logs;
-  if(logs){
-    $('logs').style.height=panel.size+'px';
-    if(!document.hidden&&$('logs').checkVisibility())panel.unread.clear();
-  }
+  const area=$('editor-frames').clientHeight,mobile=compactConversation.matches;
+  const max=mobile?Math.min(area,Math.round(innerHeight*.72)):Math.max(72,Math.floor(Math.min(area*.7,area-280)));
+  const height=panel.size?Math.min(mobile?max:panel.size,max):0;
+  const logs=tab==='logs'&&height>0,body=$('logs');
+  body.hidden=!logs;
+  if(logs&&!document.hidden&&body.checkVisibility())panel.unread.clear();
   const unread=panel.unread.size+(editor.chatUnread||0);
   const launcher=$('logs-toggle');
   launcher.disabled=!editor.ready;
   launcher.textContent='채팅 · 로그'+(unread?' · '+unread:'');
   launcher.setAttribute('aria-expanded',String(panel.open));
-  if(editor.ready)editor.frame.contentWindow.presentConversation?.(editor.id,tab,panel.size,panel.unread.size);
+  const header=editor.ready&&editor.frame.contentWindow.presentConversation?.(editor.id,tab,height,panel.unread.size,max,mobile);
   if(!logs)return;
+  body.toggleAttribute('data-sheet',mobile);
+  body.toggleAttribute('data-short',height<130);
+  body.style.height=Math.max(0,height-(header||0))+'px';
   renderJobLog(editor);
 }
+new ResizeObserver(()=>{
+  const editor=editors.get(selected);
+  if(editor?.ready&&editor.conversation.open)paintConversation(editor);
+}).observe($('editor-frames'));
+compactConversation.addEventListener('change',()=>{
+  const editor=editors.get(selected);
+  if(!editor?.ready)return;
+  // Resizing into a phone layout must not put an overlay over an active edit.
+  if(compactConversation.matches&&editor.conversation.open)editor.conversation.open=false;
+  paintConversation(editor);
+});
+$('logs').addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!event.isComposing&&!event.defaultPrevented){
+    event.preventDefault();dismissConversation(editors.get(selected)?.frame.contentWindow);
+  }
+});
 function showHome(){
   clearConversationView();
   $('project-menu').hidePopover();
@@ -1989,8 +2027,12 @@ async function openProject(id,fromPacks=false){
     const creating=project.template&&!project.available&&project.viewPacks?.length;
     const result=await request(creating?'/home/open-new':'/home/open',{id,...(creating&&project.includePacks?{packs:project.includeFunctions?project.viewPacks.concat(project.functionPacks):project.viewPacks}:{})});
     const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
-    const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,size:165,restore:165,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
-    frame.onload=()=>{frame.removeAttribute('data-flow-dialog');frame.contentWindow.postMessage({kind:'home-connect',id,token:result.token},location.origin)};
+    const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,size:180,restore:180,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
+    frame.onload=()=>{
+      frame.removeAttribute('data-flow-dialog');
+      frame.contentDocument?.addEventListener('pointerdown',()=>dismissHelperCard(editor),true);
+      frame.contentWindow.postMessage({kind:'home-connect',id,token:result.token},location.origin);
+    };
     frame.src='/project/'+encodeURIComponent(id)+'/';
     editors.set(id,editor);$('editor-frames').append(frame);project.available=true;showProject(id);if(fromPacks)$('home-pack-return').hidden=false;status('편집기 연결 중…');
   }catch(error){status(error.message)}
@@ -3097,7 +3139,7 @@ $('helper-profile-hover').onfocusout=e=>{
   if(!e.currentTarget.contains(e.relatedTarget)&&!e.currentTarget.matches(':hover'))leaveHelperHover();
 };
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&helperHoverAnchor){
+  if(e.key==='Escape'&&!e.isComposing&&helperHoverAnchor){
     e.preventDefault();e.stopPropagation();
     if($('helper-profile-hover').contains(document.activeElement))helperHoverAnchor.focus({preventScroll:true});
     closeHelperHover();
@@ -3883,15 +3925,28 @@ async function sendLocalTalk(editor,actor,text){
     editor.helperChatPending={actor,text,sequence:receipt.sequence};editor.helperChatStatus='응답 대기';
   });
 };
+// A card opened from a person is transient. A pinned companion and the
+// explicitly opened supervision panel have independent lifetimes.
+function dismissHelperCard(editor){
+  if(!editor?.helperOpen||editors.get(selected)!==editor||!editor.helperCard||
+     helperCompanions.has(companionKey(editor,editor.helperSelected)))return;
+  editor.helperOpen=false;closeHelperHover();renderLocalPanels(editor);
+}
+document.addEventListener('pointerdown',event=>{
+  if(!event.target.closest('#helper-panel,#helper-profile-hover,#home-participants,dialog,[popover]'))
+    dismissHelperCard(editors.get(selected));
+},true);
 function openHelperCard(editor,actor,load=true){
   if(!mayPinOwner(editor,actor)||selected!==editor.id||!editor.ready)return;
   closeHelperHover();
   if(load&&helperCompanions.focus(companionKey(editor,actor)))return;
-  editor.helperOpen=true;
+  editor.helperOpen=true;editor.helperCard=true;
   editor.participantsOpen=false;editor.resourceOpen=false;editor.mcpOpen=false;renderResources(editor);
   selectHelper(editor,actor,load);
   $('helper-panel').scrollTop=0;
-  $('helper-chat-input').focus({preventScroll:true});
+  const input=$('helper-chat-input');
+  input.focus({preventScroll:true});
+  input.scrollIntoView({block:'nearest'});
 }
 function selectHelper(editor,actor,load=true){
   editor.helperSelected=actor;renderLocalPanels(editor);if(readingHelper(editor,actor))editor.helperUnread.delete(actor);updateTabJobs();
@@ -6212,6 +6267,10 @@ for(const id of ['agent-panel','global-helper-panel'])
 function renderLocalPanels(editor){
   if(editors.get(selected)!==editor)return;
   helperCompanions.update();
+  if(compactConversation.matches&&editor.conversation.open&&(editor.helperOpen||editor.participantsOpen||editor.mcpOpen)){
+    editor.conversation.open=false;
+    paintConversation(editor);
+  }
   positionLocalPanels();
   renderPeople(editor);$('mcp-toggle').hidden=!editor.mcpAvailable;$('mcp-panel').hidden=!editor.mcpOpen;
   if(!editor.participantsOpen||$('policy-editor').editor!==editor)$('policy-manager').close();
@@ -6232,6 +6291,7 @@ function renderLocalPanels(editor){
   if(!editor.helperOpen)editor.chatTool=null;
   renderChatTool(editor);
   if(!editor.helperOpen){
+    editor.helperCard=false;
     $('helper-chat-input').ownerEditor=null;
     return;
   }
@@ -6350,7 +6410,22 @@ $('participants-toggle').onclick=async()=>{
 $('helper-toggle').onclick=()=>{
   const editor=editors.get(selected);if(!editor)return;editor.helperOpen=!editor.helperOpen;if(editor.helperOpen){editor.participantsOpen=false;editor.resourceOpen=false;editor.mcpOpen=false;renderResources(editor)}closeHelperHover();if(editor.helperOpen){editor.helperUnread.delete(editor.helperSelected);updateTabJobs()}renderLocalPanels(editor);if(editor.helperOpen)pollHelper(editor);
 };
-$('helper-panel-close').onclick=()=>$('helper-toggle').click();$('participant-panel-close').onclick=()=>$('participants-toggle').click();
+for(const kind of ['helper','participant']){
+  const close=$(kind+'-panel-close'),panel=$(kind+'-panel');
+  const toggle=$(kind==='helper'?'helper-toggle':'participants-toggle');
+  close.onclick=()=>{
+    const editor=editors.get(selected);
+    const tile=kind==='helper'&&[...$('helper-roster').children].find(node=>node.dataset.helperId===editor?.helperSelected);
+    toggle.click();
+    const anchor=tile?.isConnected?tile:toggle;
+    anchor.focus({preventScroll:true});anchor.scrollIntoView({block:'nearest',inline:'nearest'});
+    closeHelperHover();
+  };
+  panel.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||event.target.closest('dialog,[popover],select'))return;
+    event.preventDefault();close.click();
+  });
+}
 $('helper-start').onclick=async()=>{
   const editor=editors.get(selected);if(!editor)return;
   try{editor.helperGeneration=(editor.helperGeneration||0)+1;editor.helperReplySequence=-1;editor.helperState=await request('/home/supervision/open',{id:editor.id});if(selected===editor.id)renderLocalPanels(editor);pollHelper(editor)}
@@ -7809,8 +7884,8 @@ async function requestRun(execute,{context=null,interactiveStage=false,runtimeEx
     content.style.cssText='background:#0d1721;color:#dfeef6;padding:10%;font:18px/1.8 system-ui';
     content.textContent=editor.label+' · r'+revision+(direct?' · 확정본을 빌드하고 있습니다. 완료되면 이 창에서 게임이 열립니다.':ownerWindow?'  —  편집기에서 이번 실행을 승인하세요. 완료되면 이 창에서 플레이할 수 있습니다.':'  —  검은 호스트 창에서 실행을 승인하세요. 빌드가 끝나면 여기에 게임이 열립니다.');
   }
-  $('logs').scrollTop=0;
-  editor.jobEpoch++;editor.requesting=true;showJobLog(editor);renderProject(editor);
+  // A job publishes to Logs. Only explicit navigation selects that tab.
+  editor.jobEpoch++;editor.requesting=true;renderProject(editor);
   try{const resourceRevision=profile?profile.resourceRevision:runtimeExport||includeResources||sourcePackage?(await request('/home/resources?id='+encodeURIComponent(id))).revision:null;
     const result=await request('/home/run',{id,revision,target,execute,...(profile?{plan:profile.plan}:{}),...(playerWindow?{playerWindow}:{}),...(modsEnabled?{modsEnabled}:{}),...(fixedApplication?{fixedApplication}:{}),...(nodeTask?{nodeTask}:{}),...(runtimeExport||includeResources||sourcePackage?{resourceRevision}:{}),...(sourcePackage?{sourcePackage:true}:{}),...(includeResources?{includeResources:true}:{}),...(context?{context}:{}),...(scene?{scene}:{}),...(interactiveStage?{interactiveStage:true}:{}),...(functionBuild?{functionBuild:true}:{})});
     rememberBuildStart(result.id,buildClick);
@@ -7873,6 +7948,13 @@ $('stage-run').onclick=()=>requestRun(true,{interactiveStage:true});$('runtime-e
 $('logs-toggle').onclick=()=>{
   const editor=editors.get(selected);if(!editor?.ready)return;
   const panel=editor.conversation;panel.open=!panel.open;
+  if(panel.open){
+    closeHelperHover();
+    if(compactConversation.matches&&(editor.helperOpen||editor.participantsOpen||editor.mcpOpen)){
+      editor.helperOpen=editor.participantsOpen=editor.mcpOpen=false;
+      renderLocalPanels(editor);
+    }
+  }
   if(panel.open&&!panel.size)panel.size=panel.restore;
   paintConversation(editor);
 };

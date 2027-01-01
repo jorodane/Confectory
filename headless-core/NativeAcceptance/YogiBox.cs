@@ -45,7 +45,7 @@ sealed partial class Scenarios
             That((await limited.Eval(E("yogi-box")+".hidden"))!.GetValue<bool>(),"Scoped reader offered Yogi");
             That(await Api(limited,"/project/shared/api/yogi/prepare",new{targets=new[]{obj}})==403,"Scoped prepare accepted");
             await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
-            await p.PointerClick(E("logs-toggle"));await p.Wait(Inside(E("shared-chat")+".open"));await p.Click(Inside(E("yogi-box")+".querySelector('summary')"));
+            await p.PointerClick(E("logs-toggle"));await p.Wait(Inside(E("shared-chat")+".open"));await FlowPointer(p,Inside(E("yogi-box")+".querySelector('summary')"),"YogiBox from action dock");
             await p.Eval(Inside("window.yogiWire=[];const oldYogiFetch=window.fetch;window.fetch=async(path,opt)=>{if(String(path).includes('/api/yogi/'))yogiWire.push({path:String(path),keys:opt?.body?Object.keys(JSON.parse(opt.body)):[]});return oldYogiFetch(path,opt)}"));
             long before=SharedLength();int rev=Frames(store).Count;
             // A separate persistent browser owns an unsent box; no
@@ -192,7 +192,9 @@ sealed partial class Scenarios
             await p.Wait(Inside(E("shared-chat")+".open"));
             await p.Wait(Inside("document.querySelectorAll('#chat-messages [data-yogi-receipt]').length>=2"));
             // Another private collection cannot mutate the earlier row.
-            await p.Click(Inside(E("yogi-collect")));await p.Fill(Inside(E("yogi-text")),"other unsent");
+            if(!(await p.Eval(Inside(E("yogi-box")+".open")))!.GetValue<bool>())
+                await FlowPointer(p,Inside(E("yogi-box")+".querySelector('summary')"),"reopen YogiBox");
+            await FlowPointer(p,Inside(E("yogi-add-ey")),"collect another selection");await p.Fill(Inside(E("yogi-text")),"other unsent");
             await p.Click(Inside(Receipt(message)+".querySelector('button')"));await p.Wait(Inside(Receipt(message)+".textContent.includes('Explicit local EY / LaY')&&"+Receipt(message)+".querySelector('[data-yogi-image]')!==null"));
             await p.Click(Inside(E("yogi-clear-all")));
             Same(source,original);
@@ -200,7 +202,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,port))
         {
             await using var p=await Owner(host);
-            await p.PointerClick(E("logs-toggle"));await p.Wait(Inside(E("shared-chat")+".open"));await p.Click(Inside(E("yogi-box")+".querySelector('summary')"));
+            await p.PointerClick(E("logs-toggle"));await p.Wait(Inside(E("shared-chat")+".open"));await FlowPointer(p,Inside(E("yogi-box")+".querySelector('summary')"),"YogiBox from action dock");
             await p.Click(Inside(E("chat-history")));await p.Wait(Inside(Receipt(message)+"!==null&&"+Receipt(message)+".closest('#chat-messages')!==null"));
             That((await p.Eval(Inside("document.querySelector('#yogi-history')===null")) )!.GetValue<bool>(),"Separate stored Yogi library was restored");
             await p.Click(Inside(Receipt(message)+".querySelector('button')"));await p.Wait(Inside("document.querySelector('[data-yogi-image]')!==null"));

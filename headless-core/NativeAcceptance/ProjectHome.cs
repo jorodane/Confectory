@@ -470,6 +470,10 @@ sealed partial class Scenarios
             await p.Wait("selected==='fresh'&&editors.get(selected).info.revision===1");
             string build=await RequestJob(p,false);await Approve(host,build);await p.Wait(JobState(build,"completed"),120);
             string run=await RequestJob(p);await Approve(host,run);await LogOutput(p,run,"fresh home run");
+            That((await p.Eval("!editors.get('fresh').conversation.open"))!.GetValue<bool>(),"Build or Run opened Logs");
+            await p.PointerClick("document.querySelector('#logs-toggle')");
+            if((await p.Eval("$('logs').hidden"))!.GetValue<bool>())
+                await FlowPointer(p,Inside("fresh","$('tab-logs')"),"read actual output");
             That((await p.Eval("!document.querySelector('#logs').hidden&&!editors.get('fresh').frame.hidden"))!.GetValue<bool>(),"Logs blocked project editor");
             // Select the actual process output. An unchanged Home status refresh must
             // leave the same text node selected, even with the project editor mounted.
