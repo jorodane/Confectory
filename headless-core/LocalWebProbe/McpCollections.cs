@@ -13,6 +13,9 @@ internal sealed partial class TargetCollaborationProbe
     // Existing typed-data stores a whole ordered field. Never expose element
     // indices as revision targets, accept envelope metadata or clear inheritance.
     const int CollectionLimit=ValueArrayContract.Limit;
+    bool DirectCollection(RevisionTarget t)=>creation?.DirectPair(t.ObjectId)==true&&
+        descriptors.TryGetValue(t,out var field)&&ValueArrayContract.Supports(field.Type)&&
+        CreatedValue.TryArray(field.Type,journal.Get(t).Value,out _);
     bool StateCollection(RevisionTarget t)=>t.FieldId=="Initial"&&functions?.GameObject(t.ObjectId)==true&&
         ValueArrayContract.Supports(functions.ValueType(t.ObjectId));
     JsonElement? CollectionItems(RevisionTarget t,JsonElement value)=>StateCollection(t)?value:TypedDataCatalog.EffectiveNative(value);

@@ -88,6 +88,7 @@ internal sealed partial class FunctionCreation
     internal Definition? Reference(string function)=>references.GetValueOrDefault(function);
     internal Definition? ReadReference(JsonElement request)
     {
+        if(request.ValueKind==JsonValueKind.Object&&StringAt(request,"operation")=="list")return ProjectList(request);
         if(request.ValueKind==JsonValueKind.Object&&StringAt(request,"operation") is "read" or "method")return ProjectRead(request);
         if(Shape(request,"operation","owner","schema","lifetime","values")&&StringAt(request,"operation")=="supply"&&
            StringAt(request,"lifetime")=="run"&&StringAt(request,"owner") is {} owner&&StringAt(request,"schema") is {} schema)
@@ -146,7 +147,7 @@ internal sealed partial class TargetCollaborationProbe
         if(typedData.RunOwner(id,direct))
             foreach(var (field,type) in model.Fields.Where(p=>Visible(new(id,p.Key))))
             {
-                if(type is "int" or "string" or "bool"){initializers.Add(new{field,type});continue;}
+                if(type is "int" or "string" or "bool"||ValueArrayContract.Supports(type)){initializers.Add(new{field,type});continue;}
                 if(!CreatedValue.TryNominal(type,out var slot)||slot.Kind!="reference"||!ActiveEntry(role,slot.Id))continue;
                 var suppliers=functions!.RunChoices(slot.Id,Visible).ToArray();
                 if(suppliers.Length>0)initializers.Add(new{field,type=slot.Id,many=slot.Cardinality=="multiple",suppliers});
@@ -154,6 +155,8 @@ internal sealed partial class TargetCollaborationProbe
         if(targets.Length==0||fields.Length+lists.Length+initializers.Count==0)return null;
         var receivers=functions!.ReadPorts(id,t=>McpTargetVisible(role,t)).ToArray();
         return new{receivers,initializers,revision=journal.Revision,
+            collections=functions.ListOffers(id,Visible,t=>MayWrite(new Session("",role),t)),
+            listUsage="Use a JSON array for primitive arrays. For resizable references explicitly use {items:[{supplier:id},...],sources:[{supplier:id},...]} instead of a fixed array. Sources supplement initial items. Choose 1..128 distinct run suppliers in all. Copy collections[].reference as offered. Zero-based index selects a current item, source selects a fixed supplier from the offered pool. get returns fallback and valid=false out of range. Mutations return new length or -1 without writing (invalid index/source or limit 128).",
             lifetime="For shared state use reference={operation:'supply',owner,schema,lifetime:'run',values:{fieldName:value,...}}. Select one or more initializers. Use a scalar literal, {supplier:id}, or an ordered array of 0..128 such suppliers from the field's choices. Declaration locks the schema. Same binding shares one instance until exit. For read/method use this root owner/schema and copy receiver field, supplier, fieldHash, version and route (when offered).",
             placed=functions.Readers(t=>McpTargetVisible(role,t),id),
             placement="Only on this exact owner. Use placed[].id, signature and typed pins for synchronous composition. Read/write operate on live instances only. A declaration does not execute it. No inferred provider from containment, inheritance or a data reference.",
@@ -169,7 +172,7 @@ internal sealed partial class TargetCollaborationProbe
         if(!MenuOwner(author.Role)||revision!=journal.Revision||functions?.MarkerName(target) is not {} name||
            !McpName(name)||target!=functions.UnboundMarker(name)||!command.TryGetProperty("reference",out var request)||
            request.ValueKind!=JsonValueKind.Object||!request.TryGetProperty("operation",out var op)||
-           op.ValueKind!=JsonValueKind.String||op.GetString() is not ("supply" or "read" or "method"))return false;
+           op.ValueKind!=JsonValueKind.String||op.GetString() is not ("supply" or "read" or "method" or "list"))return false;
         return NativeEditPlan("reference-function",target,command,author.Role)!=null;
     }
     internal WorkerScalarProposal McpReferenceFunction(string site,string name,JsonElement reference,long revision)

@@ -8,7 +8,7 @@ using Confectory.Headless.Legacy;
 // create the receiver. Do not hydrate the instance from journal/draft data.
 internal sealed partial class TypedDataCatalog
 {
-    internal FunctionCreation.ReadPort? ReadablePort(string supplier,FunctionCreation.ReferenceLink link)
+    internal FunctionCreation.ReadPort? ReadablePort(string supplier,FunctionCreation.ReferenceLink link,FunctionCreation.RunSlot? list=null)
     {
         if(!HasObjectFactory||link.Operation!="supply"||link.Direct!=link.Schema||
            DirectSchema(link.Owner)!=link.Direct||(link.Slots==null?!PairLocked(link.Direct):!RunOwner(link.Owner,link.Direct))||!PairInstance(link.Direct,link.Owner))return null;
@@ -22,10 +22,16 @@ internal sealed partial class TypedDataCatalog
                 !body.Bodies.TryGetValue("common",out var common)||common.SourceKind!="csharp")return null;
             var meta=RuntimeObjectContracts.Describe(registry,link.Owner);
             var f=meta["fields"]!.AsArray().SingleOrDefault(x=>x!["name"]!.ToString()==link.Field);
-            if(meta["lineage"]!.AsArray().Count!=1||f==null||!ObservedBlueprint.SupportedPropertyField(f)||
-               RuntimeObjectContracts.ResolvePort(meta,link.Owner,link.Field,f["hash"]!.ToString())==null||
-               f["origin"]!.ToString()!=link.Direct||f["kind"]!.ToString()!="general"||
-               f["cardinality"]!.ToString()!="single"||f["clrType"]!.ToString() is not ("bool" or "int" or "string"))return null;
+            if(f==null||!ObservedBlueprint.SupportedPropertyField(f)||
+               RuntimeObjectContracts.ResolveSupplyPort(registry,meta,link.Owner,link.Direct,link.Field,f["hash"]!.ToString()) is not {} port)return null;
+            if(list!=null)
+            {
+                if(!list.Dynamic||!list.Many||port.Id!=list.Id||port.Hash!=list.Hash||
+                   f["cardinality"]!.ToString()!="multiple"||f["type"]!.ToString()!=list.Type||
+                   f["kind"]!.ToString()!=(list.Sources.Length==0?"general":"reference"))return null;
+            }
+            else if(f["kind"]!.ToString()!="general"||f["cardinality"]!.ToString()!="single"||
+                f["clrType"]!.ToString() is not ("bool" or "int" or "string"))return null;
             return new(link.Owner,link.Schema,link.Field,supplier,f["id"]!.ToString(),f["hash"]!.ToString(),
                 f["clrType"]!.ToString(),registry.Packs["Confectory.ObjectModel"].Version.ToString());
         }
@@ -39,7 +45,9 @@ internal sealed partial class FunctionCreation
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         MethodBinding? Method=null,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string? Route=null);
+        string? Route=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        ListBinding? List=null);
     bool VisibleReferenceFunction(string id,Func<RevisionTarget,bool> visible)
     {
         var name=id.Split("::").Last();
@@ -77,14 +85,14 @@ internal sealed partial class FunctionCreation
     }
     string ReadImports(ReadPort p)=>
         $"import {p.Supplier} as Receiver {Reference(p.Supplier)!.Signature.Format(false)}; "+
-        $"import {FeatureBlueprint.PropertyReader} as Read (object, string, string, string) -> object; "+MethodImports(p);
+        $"import {FeatureBlueprint.PropertyReader} as Read (object, string, string, string) -> object; "+MethodImports(p)+ListImports(p);
 
     bool Readable(string id,Func<RevisionTarget,bool>? visible,out Definition def)
     {
         def=Reference(id)!;
         return def?.Reference is {Port:{} p}&&Reference(p.Supplier)?.Reference is {} source&&
             (visible==null||VisibleReferenceFunction(id,visible)&&CanReadPort(p,visible))&&
-            Projections(p.Supplier,source).Any(x=>x.Port==(p with{Method=null}))&&
+            Projections(p.Supplier,source,p.List!=null).Any(x=>x.Port==(p with{Method=null}))&&
             (p.Method==null||MethodAllowed(p,p.Method,visible));
     }
     // One callable projection for object editors, discovery and composition.
@@ -97,7 +105,8 @@ internal sealed partial class FunctionCreation
             var method=d.Reference!.Port!.Method;
             string? provider=method==null?null:packCalls.GetValueOrDefault(method.Function)?.Implementation??
                 BodyTarget(method.Function.Split("::").Last()).ObjectId;
-            return (object)new{id,provider,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
+            var port=d.Reference.Port;
+            return (object)new{id,provider,sources=port.List?.Action is "append" or "replace"?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
                 inputs=d.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
                 outputs=d.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),receiver=d.Reference!.Port};
         }).ToArray();

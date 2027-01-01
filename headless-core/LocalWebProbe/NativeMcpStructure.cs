@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Confectory.Headless.Legacy;
 using System.Text.Json.Nodes;
 using Confectory.Headless.Core;
 
@@ -169,9 +170,10 @@ internal sealed partial class TargetCollaborationProbe
                     functions.ReadReference(request)?.Reference is not {} link||
                     ReferenceAuthoring(role,link.Owner,false)==null||!ActiveEntry(role,link.Schema)||
                     link.Operation=="supply"&&!functions.VisibleSupply(link,t=>McpTargetVisible(role,t))||
-                    link.Operation is "read" or "method"&&(link.Port==null||!functions.CanReadPort(link.Port,t=>McpTargetVisible(role,t)))||
+                    link.Operation is "read" or "method" or "list"&&(link.Port==null||!functions.CanReadPort(link.Port,t=>McpTargetVisible(role,t)))||
+                    link.Port is {List.Action:"append" or "replace" or "remove"} change&&!MayWrite(author,new(change.Owner,change.Field))||
                     link.Port is {Method.Write:not "$none"} port&&!MayWrite(author,new(port.Owner,port.Field))||
-                    link.Operation is not ("supply" or "read" or "method")&&!VisibleList(role,new(link.Owner,link.Field))||
+                    link.Operation is not ("supply" or "read" or "method" or "list")&&!VisibleList(role,new(link.Owner,link.Field))||
                     functions.Plan(target,value,journal.Contains) is not {Length:3} provider||
                     !MayWrite(author,target)||!reservations.Available(target,journal.Contains))return null;
                 changes=provider;targets=[BasisOf(changes[0])];basis=Basis(target);affected=Affected(target);
@@ -530,7 +532,7 @@ internal sealed partial class TargetCollaborationProbe
                 creation?.McpReuseTarget(schema,name,journal) is not { } target)
                 throw new InvalidOperationException("Exact supported existing schema and typed initial values required");
             var contract=creation.McpReusable(schema,journal)!;
-            if(contract.Fields.Values.Any(creation.McpReference))
+            if(contract.Fields.Values.Any(type=>creation.McpReference(type)||ValueArrayContract.Supports(type)))
                 values=JsonSerializer.SerializeToElement(values.EnumerateObject().ToDictionary(row=>row.Name,
                     row=>McpInitial(role,contract.Fields.GetValueOrDefault(row.Name)??"",row.Value),StringComparer.Ordinal));
             return CaptureNativeMcp("object",target,values,revision);

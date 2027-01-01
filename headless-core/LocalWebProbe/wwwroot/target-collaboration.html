@@ -12795,7 +12795,7 @@ async function openReceiverEditor(row,slot){
         dialog.close();editComposition(null,{seed:f,receiverOwner:row.id,current:valid});
       }));
     }
-    if(!d.fields.length&&!d.initializers.length&&!d.receivers.length){line('p','먼저 참조 대상에서 실행 중 공유할 수신자를 선언하세요.');return}
+    if(!d.fields.length&&!d.initializers.length&&!d.receivers.length&&!d.collections.length){line('p','먼저 참조 대상에서 실행 중 공유할 수신자를 선언하세요.');return}
     line('h3','이 객체에 기능 추가');
     const control=(key,label,kind='select')=>{
       const field=document.createElement(kind),wrap=line('label',label+' ');
@@ -12815,34 +12815,59 @@ async function openReceiverEditor(row,slot){
       editor.input.style.maxWidth='100%';
       const value=document.createElement('div');value.append(editor.input);
       use.onchange=()=>{value.hidden=!use.checked};use.onchange();
-      wrap.append(label,value);live.append(wrap);slots.push({use,f,editor});
+      let mutable,extra;
+      if(f.many&&choices){
+        const option=document.createElement('label'),pool=document.createElement('div');
+        mutable=document.createElement('input');mutable.type='checkbox';
+        option.append(mutable,' 실행 중 목록 변경 허용');
+        extra=FunctionInputs.create({name:f.field+' 추가 후보',type:'reference[]',choices});
+        pool.append('초기 항목 외에 허용할 수신자 · 같은 수신자는 한 번만 등록됩니다. 고정 위치 대신 인덱스로 읽습니다.',extra.input);
+        mutable.onchange=()=>{pool.hidden=!mutable.checked};mutable.onchange();
+        value.append(option,pool);
+      }
+      wrap.append(label,value);live.append(wrap);slots.push({use,f,editor,mutable,extra});
     }
     const field=control('field','직접 속성'),literal=control('initial','초기값','input');
     const supplier=control('supplier','수신자'),provider=control('provider','호출 기능과 입력'),write=control('write','실행 중 쓰기');
     const detail=line('p','');
     const set=(select,rows)=>select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)));
     set(lifetime,[...(d.fields.length?[['call','호출할 때마다 새로 만들기']]:[]),...(slots.length?[['run','이번 실행 동안 공유']]:[])]);
-    set(op,[['supply','수신자 제공'],...(d.receivers.length?[['read','속성 읽기']]:[]),...(d.methods.length?[['method','메서드 호출']]:[])]);
+    set(op,[['supply','수신자 제공'],...(d.receivers.length?[['read','속성 읽기']]:[]),...(d.methods.length?[['method','메서드 호출']]:[]),...(d.collections.length?[['list','목록']]:[])]);
     if(slot){
       op.options[0].remove();
       line('p','기능은 즉시 저장되고 현재 셀은 초안으로 배치됩니다. 본문은 별도로 저장하세요.');
     }
     set(field,d.fields.map(f=>[f.field,f.field+' · '+f.type]));
-    set(supplier,d.receivers.map(p=>[p.route||p.supplier,receiverCaption(p)]));
+    const listRoutes=[...new Set(d.collections.map(c=>c.reference.route))];
+    const listChoice=()=>d.collections[provider.value];
     const receiver=()=>d.receivers[supplier.selectedIndex];
     const selected=()=>d.methods[provider.value];
     function method(){
+      if(op.value==='list'){
+        const c=listChoice();
+        if(c)detail.textContent=listHint(c.reference.action,c.sources);
+        return;
+      }
       const c=selected();
       set(write,[['$none','읽기 전용'],...(c?.writes||[]).map(w=>[w,w+' → '+receiver().field])]);
       detail.textContent=!c?'':c.method.packVersion?'팩 v'+c.method.packVersion+' · '+c.implementation+' · '+Object.keys(c.targets).join(', '):'프로젝트 · 공통 구현';
     }
     function draw(){
-      const supply=op.value==='supply',dispatch=op.value==='method';
+      const supply=op.value==='supply',dispatch=op.value==='method',list=op.value==='list';
+      if(supplier.dataset.kind!==(list?'list':'field')){
+        supplier.dataset.kind=list?'list':'field';
+        set(supplier,list?listRoutes.map(route=>[route,route]):d.receivers.map(p=>[p.route||p.supplier,receiverCaption(p)]));
+      }
       const shared=lifetime.value==='run';
       lifetime.parentElement.hidden=!supply||lifetime.options.length<2;
       live.hidden=!supply||!shared;
       field.parentElement.hidden=literal.parentElement.hidden=!supply||shared;
-      supplier.parentElement.hidden=supply;provider.parentElement.hidden=write.parentElement.hidden=!dispatch;
+      supplier.parentElement.hidden=supply;provider.parentElement.hidden=!dispatch&&!list;write.parentElement.hidden=!dispatch;
+      if(list){
+        set(provider,d.collections.flatMap((c,i)=>c.reference.route===supplier.value?
+          [[String(i),listCaption(c.reference.action,c.member)+' '+c.signature]]:[]));
+        method();save.disabled=!listChoice();return;
+      }
       const type=d.fields[field.selectedIndex]?.type||'';
       literal.placeholder=type==='bool'?'true 또는 false':type;
       set(provider,d.methods.flatMap((c,i)=>dispatch&&(c.route||c.supplier)===supplier.value?[[String(i),c.method.function+' '+c.method.signature+' ← '+c.method.input]]:[]));
@@ -12855,10 +12880,16 @@ async function openReceiverEditor(row,slot){
       if(operation==='supply'&&lifetime.value==='run'){
         const values=Object.create(null);
         try{
-          for(const {use,f,editor} of slots)if(use.checked){
+          for(const {use,f,editor,mutable,extra} of slots)if(use.checked){
             const v=editor.read();
             if(!f.suppliers&&f.type==='string'&&v.length>512)throw Error(f.field+' · 512자까지 입력하세요.');
             values[f.field]=f.many?v.map(supplier=>({supplier})):f.suppliers?{supplier:v}:v;
+            if(mutable?.checked){
+              const sources=extra.read();
+              if(!v.length&&!sources.length)throw Error(f.field+' · 목록 또는 추가 후보에 수신자를 지정하세요.');
+              if(new Set([...v,...sources]).size>128)throw Error(f.field+' · 서로 다른 수신자는 최대 128개입니다.');
+              values[f.field]={items:values[f.field],sources:sources.map(supplier=>({supplier}))};
+            }
           }
           if(!Object.keys(values).length)throw Error('초기화할 속성을 선택하세요.');
         }catch(e){out.textContent=e.message;return}
@@ -12868,6 +12899,8 @@ async function openReceiverEditor(row,slot){
         if(f.type==='int'&&(!/^-?(0|[1-9][0-9]*)$/.test(s)||Number(s)<-2147483648||Number(s)>2147483647)||
            f.type==='bool'&&!['true','false'].includes(s)){out.textContent='초기값 형식을 확인하세요 · '+f.type;return}
         Object.assign(reference,{field:f.field,initial:f.type==='int'?Number(s):f.type==='bool'?s==='true':s});
+      }else if(operation==='list'){
+        Object.assign(reference,listChoice().reference);
       }else{
         const p=receiver();
         if(p.route)reference.route=p.route;
@@ -12882,7 +12915,17 @@ async function openReceiverEditor(row,slot){
     lifetime.onchange=op.onchange=supplier.onchange=field.onchange=draw;provider.onchange=method;draw();
   }catch(e){if(current())out.textContent=e.message}
 }
+function listCaption(action,member){
+  return ({count:'개수',get:'항목 읽기',append:'끝에 추가',remove:'삭제',replace:'교체'})[action]+(member?' · '+member:'');
+}
+function listHint(action,sources){
+  if(action==='count')return '현재 항목 수를 반환합니다.';
+  if(action==='get')return 'index는 0부터 시작합니다. 범위 밖이면 fallback과 valid=false를 반환합니다.';
+  return (sources?.length?'source · '+sources.map((id,i)=>i+' = '+id).join(', ')+' · ':'')+
+    '인덱스는 0부터 시작합니다. 성공하면 새 개수, 범위 오류나 128개 초과 시 변경 없이 -1을 반환합니다. 이번 실행에만 적용됩니다.';
+}
 function receiverCaption(r){
+  if(r.list)return r.route+' · '+listCaption(r.list.action,r.list.member?.field);
   const m=r.method;
   return (r.route?r.route+' ('+r.type+') · 실행 중 공유':r.owner+' · '+r.field+' ('+r.type+') ← '+r.supplier)+
     (m?' → '+m.function+(m.packVersion?' · 팩 v'+m.packVersion:'')+' · '+m.input+(m.write==='$none'?' (읽기)':' · '+m.write+' → '+r.field+' (실행 중 쓰기)'):'');
@@ -13940,7 +13983,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         if(basis&&(JSON.stringify((basis.outputs||[]).map(p=>[p.name,p.type]))!==JSON.stringify((f.outputs||[]).map(p=>[p.name,p.type]))||basis.result!==f.result||basis.inputs.length!==f.inputs.length||basis.inputs.some((p,j)=>p.type!==f.inputs[j].type)))continue;
         if(chain&&((signature?.frame?.mode||'')!==(f.frame?.mode||'')))continue;
         const timing=f.frame?(f.frame.mode==='cooperative'?' · 비동기 · 취소 가능':' · 비동기 · 취소 미지원'):'';
-        pick.add(new Option((f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+f.id+' '+f.signature+timing,f.id));
+        pick.add(new Option((f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.list?'목록 · ':f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+f.id+' '+f.signature+timing,f.id));
       }
       pick.value=c.id;
       // Only a blank insertion slot in a new synchronous chain launched
@@ -14026,7 +14069,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         const r=active.receiver,info=document.createElement('p');
         info.dataset.receiver=key;
         info.textContent=receiverCaption(r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
-          (r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
+          (r.list?' · '+listHint(r.list.action,active.sources):r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
             (r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
             ' 프로젝트나 초안에는 쓰지 않습니다.':' · 수신자의 초기화된 속성을 읽습니다. 프로젝트 값은 변경하지 않습니다.');
         group.append(info);
@@ -18686,7 +18729,7 @@ const callFinder=(()=>{
             }
           }
           traceBody(def);
-          for(const r of properties)inside.push(r.method?'객체 메서드':'속성 읽기',receiverCaption(r),r.fieldId,r.schema,r.supplier+'_Body',r.method?.signature||'',r.provider||'');
+          for(const r of properties)inside.push(r.list?'목록':r.method?'객체 메서드':'속성 읽기',receiverCaption(r),r.fieldId,r.schema,r.supplier+'_Body',r.method?.signature||'',r.provider||'');
           const dispatch=dispatchTrace(functions.get(cell.function));
           const detail=[graph.body,...dispatch.map(r=>r.caption),...inside,...variables,...(paths.get(cell.id)||[]),cell.id,cell.function,...Object.entries(cell.pins).map(([k,v])=>k+' ← '+callValueCaption(v)),cell.output,event.c.id].join(' · ');
           const hit={...event,title,detail,text:finderFold(title+' '+detail),graph,cell};

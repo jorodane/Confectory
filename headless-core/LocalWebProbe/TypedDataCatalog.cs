@@ -229,7 +229,7 @@ internal sealed partial class TypedDataCatalog
         // A direct local pair can also hold references to previously admitted
         // pairs. No imported, embedded, mutable or cyclic schema is inferred.
         if(PackPaths.Namespace(id)==registry.Project.Namespace&&fields.Count is >=1 and <=5&&fields.Values.All(t=>
-            t is "bool" or "int" or "string"||CreatedValue.TryNominal(t,out var slot)&&slot.Kind=="reference"&&PairLocked(slot.Id)))
+            t is "bool" or "int" or "string"||ValueArrayContract.Supports(t)||CreatedValue.TryNominal(t,out var slot)&&slot.Kind=="reference"&&PairLocked(slot.Id)))
             referencePairs.Add(id);
     }
     public void RegisterCreatedObject(string id,string schema,bool direct=false)

@@ -25,6 +25,18 @@ public static class RuntimeObjectContracts
         return new(ids[0],owner,origin,origin+"/field:"+field,hash,ids);
     }
 
+    // A supplier may only initialize a field provided by the chosen schema.
+    // An effective field retains its origin across inheritance. The owner may
+    // also use independent schemas which must not leak into this binding.
+    public static PropertyPort? ResolveSupplyPort(Registry registry,JsonObject descriptor,string owner,
+        string schema,string field,string hash)
+    {
+        if(ResolvePort(descriptor,owner,field,hash) is not {} port||
+            descriptor["schemas"] is not JsonArray schemas||!schemas.Any(s=>s?.ToString()==schema)||
+            !registry.Effective(schema).Fields.TryGetValue(field,out var declared)||declared.Origin!=port.Origin)return null;
+        return port;
+    }
+
     static JsonObject DescribeCore(Registry registry, string id, string? source, bool reference)
     {
         var declared = registry.Get(id, source: source);

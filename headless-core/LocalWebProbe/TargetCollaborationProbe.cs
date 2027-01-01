@@ -3150,6 +3150,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     // uses the typed JSON text representation; never parse a scalar as an ID.
     JsonElement McpInitial(Role role,string type,JsonElement value)
     {
+        if(ValueArrayContract.Supports(type)){
+            _=ValueArrayContract.Decode(type,value);
+            return JsonSerializer.SerializeToElement(JsonSerializer.Serialize(value));
+        }
         if(creation?.McpReference(type)!=true)return value;
         if(CreatedValue.Cardinality(type)=="multiple"){
             var schema=CreatedValue.NativeType(type);
@@ -3193,7 +3197,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     bool McpTargetVisible(Role role,RevisionTarget target,bool allowManaged=false)=>!DirectMedia(target)&&
         !(!allowManaged&&target.FieldId=="Action"&&journal.Contains(target)&&FunctionCreation.IsManagedCall(journal.Get(target).Value))&&!(target.FieldId=="SourceImage"&&Widgets?.IsSprite(target.ObjectId)==true)&&role.Read.Contains(target.ObjectId)&&CatalogContains(target.ObjectId)&&semantic?.Retired(target.ObjectId)!=true&&
         journal.Contains(target)&&CanReadField(role,target)&&creation?.Available(target,journal)!=false&&
-        descriptors.TryGetValue(target,out var field)&&(field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference" or AuthoredSourceTarget.Type or TypedDataCatalog.Type or OverlayCompound.Type||StateCollection(target)||field.Type==ContractAuthoring.AttachmentType&&MenuOwner(role)||McpReferenceField(role,target)||VisibleList(role,target));
+        descriptors.TryGetValue(target,out var field)&&(field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference" or AuthoredSourceTarget.Type or TypedDataCatalog.Type or OverlayCompound.Type||StateCollection(target)||DirectCollection(target)||field.Type==ContractAuthoring.AttachmentType&&MenuOwner(role)||McpReferenceField(role,target)||VisibleList(role,target));
     bool McpMetadataAllowed(RevisionTarget target)
     {
         var role=roles[Tokens["writerA"]];
@@ -3250,7 +3254,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {
             var role=McpRole();var target=new RevisionTarget(id,field);if(!McpTargetVisible(role,target))throw new InvalidOperationException("Target unavailable");
             var value=journal.Get(target);if(value.Value.GetRawText().Length>65536)throw new InvalidOperationException("Field read exceeds bounded scope");
-            return new{id,field,version=value.Version,revision=journal.Revision,type=descriptors[target].Type,value=McpReferenceField(role,target)||VisibleList(role,target)?TypedDataCatalog.NativeText(value.Value):value.Value.Clone(),collection=CollectionInfo(target,readOnly,true),proposalKind=readOnly?null:McpProposalKind(target)};
+            return new{id,field,version=value.Version,revision=journal.Revision,type=descriptors[target].Type,value=DirectCollection(target)||McpReferenceField(role,target)||VisibleList(role,target)?TypedDataCatalog.NativeText(value.Value):value.Value.Clone(),collection=CollectionInfo(target,readOnly,true),proposalKind=readOnly?null:McpProposalKind(target)};
         }
     }
     internal sealed record McpChange(string Id,string Field,long Version,JsonElement Value);

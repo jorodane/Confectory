@@ -673,7 +673,7 @@ internal sealed partial class ObjectCreationSpec
     internal IEnumerable<string> DirectPairs()=>typed?.DirectPairs()??[];
     internal bool ReferenceInstance(string schema,string id)=>typed?.PairInstance(schema,id)==true;
     internal bool McpReference(string type)=>PairReference(type)||NominalAuthoring&&typed!.ListReference(type);
-    bool McpType(string type)=>type is "int" or "bool" or "string"||McpReference(type);
+    bool McpType(string type)=>type is "int" or "bool" or "string"||ValueArrayContract.Supports(type)||McpReference(type);
     SchemaView? McpReusable(string id,Func<RevisionTarget,RevisionValue?> get)
     {
         if(!Pair||standalone.Contains(id)||!id.StartsWith(projectNamespace+"::",StringComparison.Ordinal)||
@@ -691,7 +691,7 @@ internal sealed partial class ObjectCreationSpec
         return MarkerName(target) is { } key&&IsReuse(key)&&Available(target,journal)?target:null;
     }
     internal object McpSchemaSpec()=>new{projectNamespace,operation="workspace_stage_object",
-        localNames="[A-Z][a-z0-9]{0,31}",fieldTypes=new[]{"int","bool","string"},maxFields=5,
+        localNames="[A-Z][a-z0-9]{0,31}",fieldTypes=new[]{"int","bool","string","int[]","bool[]","string[]"},maxFields=5,
         reference=NominalAuthoring?"Inspect a confirmed local target. Use referenceTarget.type for a single or referenceTarget.listType for an ordered list of referenceTarget.value. Supply [] explicitly for empty. This locks the target schema structure, not scalar values.":null,
         requires="owner review of schema and first object together",reuse="workspace_inspect.objectCreation"};
     internal bool McpPair(string key,JsonElement value)=>Pair&&!key.Contains('/')&&
