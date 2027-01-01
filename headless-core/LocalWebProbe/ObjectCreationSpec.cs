@@ -669,6 +669,8 @@ internal sealed partial class ObjectCreationSpec
     internal bool PairReference(string type)=>NominalAuthoring&&typed!.PairReference(type);
     internal string? ReferenceType(string schema)=>typed?.PairTarget(schema)==true?
         CreatedValue.NominalType("single","reference",schema):null;
+    internal bool DirectPair(string id)=>typed?.DirectPair(id)==true;
+    internal IEnumerable<string> DirectPairs()=>typed?.DirectPairs()??[];
     internal bool ReferenceInstance(string schema,string id)=>typed?.PairInstance(schema,id)==true;
     internal bool McpReference(string type)=>PairReference(type)||NominalAuthoring&&typed!.ListReference(type);
     bool McpType(string type)=>type is "int" or "bool" or "string"||McpReference(type);

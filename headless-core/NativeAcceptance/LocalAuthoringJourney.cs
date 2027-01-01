@@ -248,6 +248,70 @@ sealed partial class Scenarios
             await OpenDoc(p,"project",native);await Save(p,"project",native,"body:common","return n * 3;","return n * 3;");
             await OpenDoc(p,"project",blueprint);await Save(p,"project",blueprint,"node:result","return n + 2;","return n + 2;");
 
+            // No dependency or managed pack was created. The ProjectPack
+            // owns the requirement, its common implementation and the receiver.
+            const string slot=ns+"Reward",rules=ns+"Rules",bound=ns+"Resolve",attach="$module-attachment";
+            await p.Viewport(1680,1020);
+            anchor=await CreateForm(p,"function:new");
+            await p.Wait(InProject(Page.State(anchor,"function:new")+".functionForm.mode.querySelector('option[value=module-provider]:enabled')"));
+            await FillForm(p,anchor,"function:new","[data-part=function-kind]","module-provider");
+            await FillForm(p,anchor,"function:new","[data-part=function-name]","Reward");
+            await FillForm(p,anchor,"function:new","[data-parameter-name='0']","points");
+            await FillForm(p,anchor,"function:new","[data-part=function-source]","return points + 7;");
+            await SaveForm(p,anchor,"function:new",slot);
+            await p.Wait(InProject("moduleChoices.some(c=>c.function==="+J(slot)+")"));
+            await p.Click(InProject("document.querySelector('#finder-areas [data-area=module]')"));
+            await p.Click(InProject(E("finder-create")));
+            await p.Click(InProject("document.querySelector('[data-declaration-kind=module]')"));
+            await p.Wait(InProject("documents.get(activePanel)?.fields.get('contract:new')?.contractForm.kind.value==='module'"));
+            anchor=(await p.Eval(InProject("activePanel"))).S();
+            await FillForm(p,anchor,"contract:new","[data-part=contract-name]","Rules");
+            await FillForm(p,anchor,"contract:new","[data-add-requirement]",slot);
+            await FillForm(p,anchor,"contract:new","[data-requirement]",slot+"_Body");
+            await p.Eval(InProject(Page.State(anchor,"contract:new")+".contractRows.scrollIntoView({block:'center'})"));
+            await p.Capture(Path.Combine(tools.Evidence,"function-rules.png"));
+            await SaveForm(p,anchor,"contract:new",rules);
+            await p.Click(InProject("document.querySelector(\"#finder-areas [data-area='']\")"));
+            await OpenDoc(p,"project",obj);
+            string attachment=Page.State(obj,attach);
+            await FlowPointer(p,InProject(attachment+".methodButton"),"object module");
+            await p.Fill(InProject("document.querySelector('dialog[data-method-picker][open] input')"),"Rules");
+            string choice=InProject("document.querySelector("+J("[data-method-choice='"+rules+"']")+")");
+            await p.Wait(choice);
+            await p.Capture(Path.Combine(tools.Evidence,"function-attach.png"));
+            await FlowPointer(p,choice,"select Rules");
+            await p.Wait(InProject(attachment+".dirty&&!"+attachment+".save.disabled"));
+            await FlowPointer(p,InProject(attachment+".save"),"attach module");
+            await p.Wait(InProject(attachment+".saved.value==="+J(rules)+"&&!"+attachment+".pending"));
+            string scope="document.querySelector("+J("[data-method-scope='"+obj+"']")+")";
+            await FlowPointer(p,InProject(scope+".querySelector('summary')"),"receiver methods");
+            string bind=scope+".querySelector('[data-method-bind]')";
+            await p.Wait(InProject(bind+"?.dataset.methodBind==="+J(slot)));
+            await FlowPointer(p,InProject(scope+".querySelector('input')"),"receiver call name");
+            await p.CommitText("Resolve");
+            await p.Wait(InProject(scope+".querySelector('input').value==='Resolve'"));
+            await FlowPointer(p,InProject(bind),"save receiver call");
+            try{await p.Wait(InProject("catalogEntries.has("+J(bound)+")"),10);}
+            catch(TimeoutException){
+                Console.WriteLine("PROJECT receiver status "+await p.Eval(InProject(scope+"?.innerText")));
+                Console.WriteLine("PROJECT requests "+await p.Eval(InProject("performance.getEntriesByType('resource').filter(e=>/api\\/(propose|submit)$/.test(e.name)).slice(-3).map(e=>[e.name.split('/').pop(),e.responseStatus])")));
+                await p.Capture(Path.Combine(tools.Evidence,"function-timeout.png"));throw;
+            }
+            await p.Capture(Path.Combine(tools.Evidence,"function-bound.png"));
+            Console.WriteLine("PROJECT local requirement and implementation, Rules on Counter, Resolve bound with no managed pack");
+
+            await OpenDoc(p,"project",concept);
+            var chooser="document.querySelector("+J(".window[data-id='"+concept+"'] .relation-picker")+")";
+            string target=chooser+".querySelector('[data-part=relation-target]')";
+            await p.Fill(InProject(chooser+".querySelector('[data-part=relation-kind]')"),"contain");
+            await p.Wait(InProject("![..."+target+".options].some(o=>o.value==="+J(obj)+")"));
+            await p.Fill(InProject(chooser+".querySelector('[data-part=relation-kind]')"),"use");
+            await p.Fill(InProject(target),obj);
+            await p.Wait(InProject(target+".selectedOptions[0]?.textContent.includes('Counter')"));
+            await p.Click(InProject(chooser+".querySelector('button')"));
+            await Save(p,"project",concept,Relation("use",obj),"true",true);
+            await p.Capture(Path.Combine(tools.Evidence,"function-concept.png"));
+            Console.WriteLine("PROJECT Device uses Counter, no implicit containment");
             // The clean-project path must also offer a native View creation
             // route, even though no object existed at baseline admission.
             That((await p.Eval(Inside("project","[...catalogEntries.values()].some(e=>e.operations.includes('create-view'))")))!.GetValue<bool>(),"Blank project cannot create a View after its first confirmed object");
@@ -301,7 +365,7 @@ sealed partial class Scenarios
                     var data=element.GetProperty("typedData");
                     int n=data.GetProperty("Count").GetProperty("scalar").GetInt32();
                     string id=data.GetProperty("Asset").GetProperty("scalar").GetString()!;
-                    Console.WriteLine("journey="+calls.Adjust.Invoke(calls.Twice.Invoke(n)));
+                    Console.WriteLine("journey="+calls.Resolve.Invoke(calls.Adjust.Invoke(calls.Twice.Invoke(n))));
                     Console.WriteLine("asset-id="+id);
                     if(Guid.TryParseExact(id,"N",out _)){
                         string path=System.IO.Path.Combine(AppContext.BaseDirectory,"assets",id);
@@ -337,16 +401,17 @@ sealed partial class Scenarios
             That(code.Length>0&&code.SequenceEqual(changed)&&timing["Revision"].I()==revision&&timing["compiled"].I()==0,
                 "Changing a Kind value rebuilt the game");
             Console.WriteLine("KIND selected Waiting via project View, compile/link 0, identical "+code.Length+" game DLLs");
-            await Job(host,p,"project","run","journey=32");
+            await Job(host,p,"project","run","journey=39");
             That((await p.Eval(Inside("project",Page.State(obj,"Count")+".dirty&&"+Page.State(obj,"Count")+".input.value==='99'")))!.GetValue<bool>()&&Frames(store).Count==revision,"Build/Run mutated or dropped draft");
             await p.Click(Inside("project",Page.State(obj,"Count")+".reset"));
+            Console.WriteLine("PROJECT Count=10 via Dashboard, Twice then Adjust then Resolve=39; draft 99 stayed private");
             await Job(host,p,"project","runtime-export","");
         }
         Same(source,original);
         string runtime=Directory.GetDirectories(prepared["exportRoot"].S()).Single();
         That(System.IO.File.ReadAllText(Path.Combine(runtime,"assets",asset))==assetText,"Runtime export lost selected resource");
         var run=await tools.Command(tools.Dotnet,[Path.Combine(runtime,"Confectory.App.dll")],useTemp:true);
-        That(run.Code==0&&run.Out.Contains("journey=32")&&run.Out.Contains("asset="+assetText),"Exported native execution differs: "+run.Out+run.Err);
+        That(run.Code==0&&run.Out.Contains("journey=39")&&run.Out.Contains("asset="+assetText),"Exported native execution differs: "+run.Out+run.Err);
 
         // Reopen the original managed history, then use the existing
         // explicit native source package path to restore a new project.
@@ -381,8 +446,13 @@ sealed partial class Scenarios
             await p.Click(E("resource-toggle"));await p.Wait(Model("restored")+".resources?.items.some(a=>a.id==="+J(asset)+")");
             await p.Click("document.querySelector("+J("[data-resource-id='"+asset+"']")+")");await p.Wait(Model("restored")+".resourceRead?.preview==="+J(assetText));
             await p.Click(E("resource-close"));
-            await Job(host,p,"restored","run","journey=32");
+            await Job(host,p,"restored","run","journey=39");
             await Save(p,"restored",obj,"Count","11",11);
+            // Run submits the revision visible in Home, which follows the document Save receipt.
+            Console.WriteLine("PROJECT Home revision on Count save "+await p.Eval(Model("restored")+".info.revision"));
+            await p.Wait(Model("restored")+".info.revision===1&&!document.getElementById('run').disabled");
+            await Job(host,p,"restored","run","journey=42");
+            Console.WriteLine("PROJECT restored Count=11, same receiver call returned 42");
             That(Frames(restore["store"].S()).Count==1,"Restored project not independently editable");
         }
         Same(package,packageBytes);Same(source,original);That(Frames(store).Count==revision,"Export/restore changed original history");

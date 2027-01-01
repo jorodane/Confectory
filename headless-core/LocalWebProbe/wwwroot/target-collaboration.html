@@ -6075,7 +6075,7 @@ function refreshFunctionTypes(field){
     for(const option of [...select.options])if(option.dataset.nominal)option.remove();
     for(const choice of functionTypeChoices){
       const option=new Option(choice.id+' · '+choice.representation,choice.type);option.dataset.nominal='true';
-      option.disabled=!!field.publicCall||!!form.pack?.value||form.mode?.value==='blueprint';select.append(option);
+      option.disabled=!!field.publicCall||!!form.pack?.value||['blueprint','module-provider'].includes(form.mode?.value);select.append(option);
     }
     if([...select.options].some(o=>o.value===selected&&!o.disabled))select.value=selected;
   }
@@ -6482,7 +6482,7 @@ function functionDraft(field){
     if(!name)continue;
     if(!/^[a-z][A-Za-z0-9_]{0,31}$/.test(name)||names.has(name)||name==='calls')return null;
     names.add(name);
-    if(row.mode.value!=='value'&&form.mode?.value!=='unbound'&&!!form.pack?.value)return null;
+    if(row.mode.value!=='value'&&form.mode?.value!=='unbound'&&(!!form.pack?.value||form.mode?.value==='module-provider'))return null;
     parameters.push({name,type:row.type.value,...(row.mode.value==='value'?{}:{mode:row.mode.value})});
   }
   return {parameters,returns:form.returns.value,source:form.source.value};
@@ -9175,7 +9175,7 @@ function clean(field){
   }else if(field.type==='semantic-create'){
     const f=field.semanticForm;f.kind.value='category';f.name.value='';f.description.value='';f.parent.value='';if(f.pack){f.pack.value='';f.parent.parentElement.hidden=false}f.group.value='concept';f.group.parentElement.hidden=false;if(f.transferSource)f.transferSource.value='';if(f.transferChild)f.transferChild.value='';
   }else if(field.type==='function-create'){
-    const form=field.functionForm;form.name.value='';if(form.pack)form.pack.value='';if(form.mode){for(const option of form.mode.options)option.disabled=option.value==='module-provider';form.mode.value='csharp'};form.returns.value='int';form.source.value='';
+    const form=field.functionForm;form.name.value='';if(form.pack)form.pack.value='';if(form.mode){for(const option of form.mode.options)option.disabled=false;form.mode.value='csharp'};form.returns.value='int';form.source.value='';
     for(const row of form.parameters){row.name.value='';row.type.value='int';row.mode.value='value'}
   }else if(field.type==='object-create'){
     field.objectForm.name.value='';
@@ -9422,7 +9422,7 @@ function addField(row,name,saved){
     let mode=null;
     if(saved.allowBlueprint){
       mode=document.createElement('select');mode.dataset.part='function-kind';mode.append(new Option('C# 공통 구현 · 진입 함수에 가져오기','csharp'),new Option('미연결 C# 함수 (계약 수정 가능)','unbound'),new Option('Blueprint 초기 코드 셀','blueprint'));
-      if(saved.allowModuleProvider){const provider=new Option('Module 범위 함수 및 공통 제공자','module-provider');provider.disabled=true;mode.append(provider)}
+      if(saved.allowModuleProvider)mode.append(new Option('규격 기능 · 공통 구현','module-provider'));
       add('구현 형식',mode);
     }
     const returns=document.createElement('select');returns.dataset.part='return-type';
@@ -9441,7 +9441,7 @@ function addField(row,name,saved){
     add(mode?'C# 본문 / Blueprint 첫 셀 본문 (Blueprint만 빈 칸이면 기본 반환값)':'공통 C# 본문',source);
     const pack=document.createElement('select');pack.dataset.part='function-pack';pack.append(new Option('ProjectPack (기본)',''));
     for(const ns of saved.managedPacks||[])pack.append(new Option(ns,ns));add('소유 팩 (관리 팩은 C# / Blueprint / Module 제공자, 값 매개변수)',pack);pack.parentElement.hidden=pack.options.length===1;
-    pack.addEventListener('input',()=>{if(!mode)return;for(const option of mode.options)option.disabled=!!pack.value&&option.value==='csharp'||!pack.value&&option.value==='module-provider';if(pack.value&&mode.value==='csharp')mode.value='unbound';else if(!pack.value&&mode.value==='module-provider')mode.value='csharp'});
+    pack.addEventListener('input',()=>{if(!mode)return;for(const option of mode.options)option.disabled=!!pack.value&&option.value==='csharp';if(pack.value&&mode.value==='csharp')mode.value='unbound';});
     functionForm={name,returns,parameters,source,mode,pack};
   }else if(saved.type==='object-create'){
     const name=document.createElement('input');name.dataset.part='name';
@@ -17018,10 +17018,29 @@ async function loadObject(id,presentationOnly=false){
     if(response.relationChoices&&canWrite){
       const picker=document.createElement('section');picker.className='relation-picker';
       const kind=document.createElement('select');kind.dataset.part='relation-kind';kind.append(new Option('사용','use'),new Option('포함','contain'));
-      const destination=document.createElement('input');destination.dataset.part='relation-target';destination.placeholder='Namespace::Declaration';
-      const list=document.createElement('datalist');list.id='relation-'+row.id.replace(/[^A-Za-z0-9]/g,'_');destination.setAttribute('list',list.id);
-      for(const id of response.relationChoices)list.append(new Option(id,id));
-      picker.append(kind,destination,list,button('관계 편집',()=>{
+      const destination=document.createElement('select');destination.dataset.part='relation-target';
+      destination.setAttribute('aria-label','관계 대상');
+      function choices(){
+        const selected=destination.value;
+        const ids=kind.value==='use'?response.relationChoices.concat(response.relationUses||[]):response.relationChoices;
+        destination.replaceChildren(new Option('대상 선택',''),...ids.map(id=>new Option(callTitle(id),id)));
+        if(ids.includes(selected))destination.value=selected;
+      }
+      kind.oninput=choices;choices();
+      // Declarations can arrive while this document stays open. Refresh
+      // only the candidates and keep the user's other fields untouched.
+      let ticket=0;
+      row.refreshRelations=async()=>{
+        const serial=++ticket,owner=session;
+        try{
+          const snapshot=await readSnapshot(row.id);
+          if(owner!==session||!connected||ticket!==serial||documents.get(row.id)!==row||!snapshot.relationChoices)return;
+          response.relationChoices=snapshot.relationChoices;
+          response.relationUses=snapshot.relationUses;
+          choices();
+        }catch{/* A failed read does not change the draft. Save checks both endpoints. */}
+      };
+      picker.append(kind,destination,button('관계 편집',()=>{
         const field='$'+kind.value+':'+destination.value;
         if(!destination.value||row.reloading||row.semanticRetired)return;
         if(!row.fields.has(field)){
@@ -21196,7 +21215,10 @@ function addCatalogObject(id,entry){
       if(conceptState?.loaded&&entry?.kind==='category')updateConceptLabels();
       // The local copy receipt can select an ID before its catalog delta arrives.
       if(finderSelection.has(id))renderSelection();
-      for(const row of documents.values())if(row.semanticGroup)refreshNativeGroupAdditional(row);
+      for(const row of documents.values()){
+        if(row.semanticGroup)refreshNativeGroupAdditional(row);
+        if(['object','concept','category'].includes(entry?.kind))row.refreshRelations?.();
+      }
       scheduleOfficeRefresh();if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();if(projectViews.some(view=>view.id===id||view.target===id||view.template===id))refreshProjectViews();}
   }
   if(entry?.kind&&priorPin!==JSON.stringify(entry.pinPresentation??null)){

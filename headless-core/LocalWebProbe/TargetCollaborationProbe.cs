@@ -561,7 +561,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     static bool FullRole(Role role)=>role.Full;
     void AddProviderForm(Session session,string id,Dictionary<string,object> fields)
     {
-        if(FullRole(session.Role)&&functions?.IsScopedProvider(id)==true&&session.Role.Write)
+        if(FullRole(session.Role)&&functions?.CanAddProvider(id)==true&&session.Role.Write)
             fields[FunctionCreation.ProviderForm]=new {version=0,value="",type=FunctionCreation.ProviderFormType,canWrite=true,graph=(object?)null,copyChoices=functions.CopyChoices(id,journal).Where(choice=>session.Role.Read.Contains(choice.Id)&&session.Role.Read.Contains(choice.BodyOrigin)&&(choice.Origins?.All(session.Role.Read.Contains)??true)).ToArray(),
                 privateOwners=(functions.PrivateSlots?.Owners(id)??[]).Where(session.Role.Read.Contains).ToArray(),
                 structuralOwners=(functions.PrivateSlots?.StructureOwners(id)??[]).Where(session.Role.Read.Contains).ToArray(),
@@ -2385,7 +2385,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             fields["$definition"]=new {version=journal.Revision,value=JsonSerializer.SerializeToElement(currentHeader),type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null};
         if(semantic?.IsKnown(input.Id)==true)
             return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,optionalSchema=optionalSchemaId,
-                relationChoices=semantic.RelationChoices(input.Id,session.Role.Read.Contains)});
+                relationChoices=semantic.RelationChoices(input.Id,session.Role.Read.Contains),
+                relationUses=FullRole(session.Role)?semantic.DataUses(input.Id,id=>ReferenceVisible(session.Role,id)):[]});
         if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && FullRole(session.Role))
             return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
@@ -3975,7 +3976,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     }
     IResult ReceiverEditor(Session session,string id)
     {
-        if(!MenuOwner(session.Role)||journal.IsUncertain||!McpAvailable||!ActiveEntry(session.Role,id))
+        if(!MenuOwner(session.Role)||journal.IsUncertain||!ActiveEntry(session.Role,id))
             return Results.StatusCode(403);
         return ReferenceAuthoring(session.Role,id,false) is {} contract
             ? Results.Json(contract) : Results.Conflict(new{error="현재 객체에는 승인된 직접 속성과 수신자 생성 계약이 필요합니다."});
@@ -5028,7 +5029,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         var functionName=functions?.MarkerName(target);
         if(functionName!=null&&stored.ValueKind==JsonValueKind.Object&&stored.TryGetProperty("moduleCall",out _)&&
             (p.WorkerReview==null?input.LinearRevision!=journal.Revision||!McpName(functionName)||
-                NativeMcpPlan("method-bind",target,stored,author.Role)==null:p.WorkerReview.Proposal.Native?.Kind!="method-bind"))
+                NativeEditPlan("method-bind",target,stored,author.Role)==null:p.WorkerReview.Proposal.Native?.Kind!="method-bind"))
         {Cancel(p);return Results.StatusCode(403);}
         if(functionName!=null&&stored.ValueKind==JsonValueKind.Object&&stored.TryGetProperty("reference",out _)&&
             (p.WorkerReview==null?!DirectReference(author,target,stored,input.LinearRevision):

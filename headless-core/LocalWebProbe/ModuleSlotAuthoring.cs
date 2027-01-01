@@ -15,7 +15,7 @@ internal sealed partial class FunctionCreation
     }
     internal bool PublicStandalone(string feature)=>unbound.Contains(feature)&&!IsScopedProvider(feature)&&!references.ContainsKey(feature);
     internal string? UnownedFeature(string id)=>NameForImplementation(id) is {} name&&BodyTarget(name).ObjectId==id?Qualified(name):null;
-    internal RevisionTarget SlotDeclaration(string pack,string name)=>ScopedMarker(pack+"/"+name);
+    internal RevisionTarget SlotDeclaration(string pack,string name)=>ScopedMarker(pack==projectNamespace?name:pack+"/"+name);
     internal FunctionSignature? SlotSignature(string feature)=>scopedSignatures.GetValueOrDefault(feature);
     internal string? SlotFeature(string implementation)
     {
@@ -164,13 +164,13 @@ internal sealed partial class FunctionCreation
 internal sealed partial class TargetCollaborationProbe
 {
     object? SlotSites(Role role)=>MenuOwner(role)&&contracts!=null&&functions is {SupportsScopedProvider:true} f&&
-        ActiveEntry(role,f.Anchor)&&ActiveEntry(role,contracts.Anchor)&&f.ManagedOwners().Length>0?
+        ActiveEntry(role,f.Anchor)&&ActiveEntry(role,contracts.Anchor)?
         new{tool="workspace_stage_method",declarationSite=f.Anchor,moduleSite=contracts.Anchor,
             packs=f.ManagedOwners().Intersect(contracts.ManagedOwners()).ToArray(),
             projectPack=contracts.ProjectOwner,
             frameRequirements=contracts.PublicPacks.Values.Where(p=>p.Frame!=null&&ActiveEntry(role,p.Id)&&ActiveEntry(role,p.Implementation))
                 .Select(p=>new{function=p.Id,provider=p.Implementation,signature=p.Signature.Format(),p.Version,p.Frame,p.Targets}),
-            rule="Declare a module slot with a separate common body. No global provider for authored sync slots. For an approved async requirement use projectPack with module and one frameRequirements pair, then widget.receiverScopes and the frameContract on a linear call. Inspect methodScope on the function, implementation, module or owner. Use exact revision and signature. Only explicit object attachments choose overrides. With methodSearch choose an existing standalone public function by its declaration, never its body. Inspect publicUses for reverse links. New implementation bodies use int/bool expressions, no calls or statements. Review and Build are separate."}:null;
+            rule="Use projectPack or a listed writable pack for declare and module. Only managed packs support additional providers. Declare a module slot with a separate common body. No global provider for authored sync slots. For an approved async requirement use projectPack with module and one frameRequirements pair, then widget.receiverScopes and the frameContract on a linear call. Inspect methodScope on the function, implementation, module or owner. Use exact revision and signature. Only explicit object attachments choose overrides. With methodSearch choose an existing standalone public function by its declaration, never its body. Inspect publicUses for reverse links. New implementation bodies use int/bool expressions, no calls or statements. Review and Build are separate."}:null;
 
     Dictionary<string,string>? MethodTargets(string provider)=>targetBodies?.Slots(contracts?.Standalone(provider)?.Id??provider,journal)
         .ToDictionary(t=>t.Variant,t=>journal.Contains(t.Target)&&targetBodies.IsPresent(t,k=>journal.Contains(k)?journal.Get(k):null)?t.Variant:"common");
@@ -334,7 +334,7 @@ internal sealed partial class TargetCollaborationProbe
         if(!See(feature)||functions.SlotSignature(feature) is not {} sig||
            contracts.ModuleChoice(feature) is not {} choice||!choice.Providers.All(See))return null;
         if(feature==id)return new{kind="slot",feature,signature=sig.Format(),providers=choice.Providers,
-            uses=contracts.SlotUses(feature,See),canAdd=!readOnly&&functions.ManagedOwners().Contains(PackPaths.Namespace(id))};
+            uses=contracts.SlotUses(feature,See),canAdd=!readOnly&&functions.CanAddProvider(id)};
         var variants=targetBodies?.Slots(id,journal).Select(s=>new{s.Variant,active=journal.Contains(s.Target)&&
             targetBodies.IsPresent(s,t=>journal.Contains(t)?journal.Get(t):null),canWrite=Write(s.Target),version=Version(s.Target)}).ToArray();
         return new{kind="implementation",feature,signature=sig.Format(),common=journal.Contains(new(id,"body:common")),variants};
@@ -369,7 +369,7 @@ internal sealed partial class TargetCollaborationProbe
                 return functions.SlotExpression(t,v)?functions.Plan(t,v,journal.Contains):null;
             case "method-provider":
                 if(PrivateSlotCopy.Target(t)||functions.SlotSignature(t.ObjectId) is not {} sig||
-                    !functions.ManagedOwners().Contains(PackPaths.Namespace(t.ObjectId))||
+                    !functions.CanAddProvider(t.ObjectId)||
                     !v.TryGetProperty("source",out var source)||!FunctionCreation.ExpressionBody(sig,source.GetString()!))return null;
                 return functions.PlanNewProvider(t,v,Get);
             case "method-target":
@@ -399,7 +399,7 @@ internal sealed partial class TargetCollaborationProbe
             if(functions==null||contracts==null||revision!=journal.Revision)throw new InvalidOperationException();
             JsonElement J(object obj)=>JsonSerializer.SerializeToElement(obj);
             WorkerScalarProposal Stage(string kind,RevisionTarget t,JsonElement v)=>CaptureNativeMcp("method-"+kind,t,v,revision);
-            if(name!=null&&!McpName(name)||pack!=null&&!(op=="module"&&pack==contracts.ProjectOwner)&&!functions.ManagedOwners().Intersect(contracts.ManagedOwners()).Contains(pack))
+            if(name!=null&&!McpName(name)||pack!=null&&!(op is "module" or "declare"&&pack==contracts.ProjectOwner)&&!functions.ManagedOwners().Intersect(contracts.ManagedOwners()).Contains(pack))
                 throw new InvalidDataException();
             if(op=="declare"&&site==functions.Anchor&&name!=null&&pack!=null&&parameters!=null&&result!=null&&expression!=null){
                 var (pins,body)=FunctionCreation.Expressions(parameters.Value,null,expression);

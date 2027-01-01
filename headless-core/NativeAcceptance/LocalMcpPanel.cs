@@ -27,7 +27,7 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
     {
         const string project="shared",model="editors.get('shared')",ns="Blank.Panel::",entry=ns+"Entry",
             function=ns+"Boost",provider=function+"_Body",field="body:common";
@@ -163,6 +163,10 @@ sealed partial class Scenarios
                 That(routes.Count==3&&routes.All(r=>r!["id"].S().StartsWith("Confectory.RoomControls::")&&r["version"].S()=="0.1.0"),
                     "Approval missing room imports");
             }
+            else if(projectSlot){
+                var receipt=review["authored"]!.ToJsonString();
+                That(receipt.Contains("calls.Resolve.Invoke(state_Points)")&&receipt.Contains("calls.BoundSlot.Invoke(points)"),"Wrong receiver call");
+            }
             else if(paced){
                 var authored=review["authored"]!.ToJsonString();
                 That(authored.Contains("DelayValue")&&authored.Contains("Paced")&&!authored.Contains("987654"),"Incorrect timed approval");
@@ -272,7 +276,13 @@ sealed partial class Scenarios
             }
             bool routed=widgets&&!channel;
             await State(0,initial);
-            if(roomControls&&hostTarget!=null){
+            if(projectSlot){
+                await game.KeyPress("Enter","Enter",13);await State(1,initial+7);
+                await game.Capture(Path.Combine(tools.Evidence,"function-play.png"));
+                await game.KeyPress(" ","Space",32);await State(2,(initial+7)*3);
+                await game.Capture(Path.Combine(tools.Evidence,"function-triple.png"));
+            }
+            else if(roomControls&&hostTarget!=null){
                 await game.KeyPress("a","KeyA",65);await State(1,4);
                 await game.Wait("!document.getElementById('transfer-open').hidden");
                 await game.PointerClick(UI("transfer-open"));
@@ -490,6 +500,8 @@ sealed partial class Scenarios
             string scopeId=await Scope();
             string stage=widgets?"workspace_stage_widget":"workspace_stage_panel";
             That(!(await client.Names()).Contains("workspace_stage_view_layout")&&!(await client.Names()).Contains("workspace_stage_view_target")&&!(await client.Names()).Contains("workspace_stage_view")&&!(await client.Names()).Contains("workspace_stage_function")&&!(await client.Names()).Contains("workspace_stage_membership")&&!(await client.Names()).Contains("workspace_stage_button")&&!(await client.Names()).Contains("workspace_stage_screen")&&!(await client.Names()).Contains("workspace_stage_state")&&!(await client.Names()).Contains(stage)&&!(await client.Names()).Contains(bind)&&(await client.Tool("workspace_list",new{scopeId,projectId=project}))["blankPanel"]==null,"Read-only grant exposed creation");
+            if(projectSlot)That((await client.Tool("workspace_list",new{scopeId,projectId=project}))["methodAuthoring"]==null&&
+                !(await client.Names()).Contains("workspace_stage_method"),"Reader offered method creation");
             if(firstTool)That((await client.Tool("workspace_list",new{scopeId,projectId=project}))["declareFunction"]==null,"Reader offered declaration");
             if(firstSchema)That((await client.Tool("workspace_list",new{scopeId,projectId=project}))["schemaCreation"]==null&&
                 !(await client.Names()).Overlaps(["workspace_stage_object","workspace_stage_field"]),"Creation offered to reader");
@@ -510,7 +522,7 @@ sealed partial class Scenarios
             Task<JsonNode> Stage(bool error=true,string name="Boost",string other="Triple",string type="int",string expr="n * 3",
                 int revision=0,string projectId=project,string key="Space",string? bind=null,string secondId="Right")=>
                 client.Tool(stage,new{scopeId,projectId,revision,entry=bind??anchor,screen="Board",state="Points",type,initial=2,
-                    buttons=new[]{new{id="Left",key="Enter",label="두 점 더하기",function=name,input="amount",expression=firstTool?"amount + 1":"amount + 2"},
+                    buttons=new[]{new{id="Left",key="Enter",label=projectSlot?"점수 받기":"두 점 더하기",function=name,input="amount",expression=firstTool?"amount + 1":"amount + 2"},
                     new{id=secondId,key,label="세 배",function=other,input="n",expression=expr}}},error);
             await Stage(name:"Start");await Stage(other:"Boost");await Stage(secondId:"Left");await Stage(type:"bool");
             await Stage(key:"Enter");await Stage(key:"Unknown");await Stage(expr:"amount+1");await Stage(expr:"n == 0");
@@ -2239,6 +2251,14 @@ sealed partial class Scenarios
                 That(choices.Any(x=>x!["id"].S()==MathId),"Eligible dependency absent: "+choices.ToJsonString());
             }
             Console.WriteLine("PANEL approved atomic bundle in r"+revisionExpected+"; two new public declarations and providers, no automatic job");
+            if(projectSlot){
+                await p.Click(Inside(text+".reset"));
+                revisionExpected=await ConnectProjectSlot(client,p,scopeId,store,Review);
+                await p.Click(UI("build"));await Job(host,p,"build");
+                await Play(host,p,2);Same(source,original);await host.GracefulQuit();
+                pass("ProjectPack method through a reviewed receiver and graphical Play, no managed dependency");
+                return;
+            }
             if(paced){
                 revisionExpected=await AuthorPaced(p,client,scopeId,store,Review);
                 await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));

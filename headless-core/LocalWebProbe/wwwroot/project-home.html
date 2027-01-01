@@ -1998,7 +1998,7 @@ function renderProject(editor){
   $('build-profile-label').hidden=!editor.developmentFunctionBuild;$('build-profile').value=editor.buildProfile||'pack';
   if(editor.settingsOpen&&editor.settings?.configurationVersion!==editor.info.configurationVersion){renderSettings(editor);loadSettings(editor)}
   const active=activeJob(editor);updateTabJobs();scheduleBackgroundStatus();publishJobIssues(editor);
-  $('build').disabled=$('run').disabled=!!active||editor.requesting||!editor.ready||!!editor.info.uncertain||!options.length;
+  $('build').disabled=$('run').disabled=!!active||editor.requesting||editor.commitPending===true||!editor.ready||!!editor.info.uncertain||!options.length;
   $('mods-label').hidden=editor.buildProfile==='function'||!['portable','linux','windows'].includes(editor.target);
   $('export-layout-label').hidden=!editor.runtimeExportAvailable||['browser','android'].includes(editor.target);
   $('export-layout').disabled=$('build').disabled;$('export-layout').value=editor.fixedApplication?'fixed':'modular';
@@ -2047,7 +2047,7 @@ async function refreshStatus(id,epoch){
   try{
     const editor=editors.get(id),generation=editor.jobEpoch;
     const result=await request('/home/status?id='+encodeURIComponent(id));if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
-    statusChecked=true;editor.info=result.info;recordJobs(editor,result.jobs);
+    statusChecked=true;editor.info=result.info;editor.commitPending=false;recordJobs(editor,result.jobs);
     $('revision').textContent='확정 r'+editor.info.revision+' · 초안 제외';
     // Publish counters before awaiting log, roster or frame requests.
     showDiagnostics(editor);
@@ -7974,6 +7974,10 @@ window.addEventListener('message',async event=>{
   // A frame can wake the status reader, never certify a revision or run a job.
   if(event.data.kind==='home-commit-notice'){
     if(editor.ready&&selected===editor.id&&!editor.commitWake){
+      // A Save receipt can arrive before Home has the new host revision.
+      // Do not offer a job for the old snapshot in that interval.
+      editor.commitPending=true;
+      renderProject(editor);
       editor.commitWake=true;
       queueMicrotask(()=>{
         editor.commitWake=false;

@@ -18,8 +18,13 @@ internal sealed partial class TargetCollaborationProbe
     static RevisionTarget Key(TargetBasis item)=>new(item.Id,item.Field);
 
     McpNativePlan? NativeMcpPlan(string kind,RevisionTarget target,JsonElement value,Role role,string? callSite=null,bool media=false)
+        =>McpAvailable?NativeEditPlan(kind,target,value,role,callSite,media):null;
+
+    // Owner submissions and reviewed proposals prove the same native rows.
+    // Only the proposal channel requires an enrolled helper connection.
+    McpNativePlan? NativeEditPlan(string kind,RevisionTarget target,JsonElement value,Role role,string? callSite=null,bool media=false)
     {
-        if(!McpAvailable||journal.IsUncertain||!FullRole(role)||!role.Write||(semantic is null&&!kind.StartsWith("method-",StringComparison.Ordinal)&&kind is not ("script-region" or "script-field" or "script-batch" or "script-pin" or "motion" or "language" or "game-function" or "game-panel" or "widget-binding" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "widget-call" or "reference-function" or "expression-edit")))return null;
+        if(journal.IsUncertain||!FullRole(role)||!role.Write||(semantic is null&&!kind.StartsWith("method-",StringComparison.Ordinal)&&kind is not ("script-region" or "script-field" or "script-batch" or "script-pin" or "motion" or "language" or "game-function" or "game-panel" or "widget-binding" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "widget-call" or "reference-function" or "expression-edit")))return null;
         JsonElement? adoption=null;
         FunctionCreation.Binding? binding=null;
         FunctionCreation.Panel? panel=null;

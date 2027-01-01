@@ -324,6 +324,7 @@ internal sealed partial class SemanticDeclarationCreation
         var result=new SemanticDeclarationCreation(project.Namespace,anchor,project.Elements.Keys,inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
             .Select(path=>path[prefix.Length..].Split('/')[0]));
         if(objects!=null)objects.CopySemantics=result;
+        if(integrated&&objects is {Pair:true,RemovalProof:false})result.objectCreation=objects;
         var managed=ManagedPackScope.Admit(inputs);
         if(managed is not null&&selection.ManagedAuthoring)
         {
@@ -522,8 +523,17 @@ internal sealed partial class SemanticDeclarationCreation
     string? RelationElementKind(string id)=>nodes.TryGetValue(id,out var node)?node.Kind:relationObjects.Contains(id)?"object":null;
     bool RelationPair(string source,string destination)=>HasRelationPanel(source)&&HasRelationPanel(destination)&&
         (nodes.ContainsKey(source)||nodes.ContainsKey(destination));
+    // Authored data can be used by a concept. It stays under its
+    // own schema. Never infer containment, a reverse edit or a grant.
+    bool CanUseData(string id)=>nodes.TryGetValue(id,out var node)&&node.Kind=="concept"&&RootOwned(id)&&Present(id)&&
+        objectCreation is {NominalAuthoring:true,RemovalProof:false};
+    bool DirectUse(string owner,string id)=>CanUseData(owner)&&objectCreation!.DirectPair(id)&&TypedTransfer?.Destination(id)==null;
+    public string[] DataUses(string owner,Func<string,bool> visible)=>CanUseData(owner)?objectCreation!.DirectPairs()
+        .Where(id=>TypedTransfer?.Destination(id)==null&&visible(id)).Order(StringComparer.Ordinal).ToArray():[];
     public bool CanEditRelation(RevisionTarget target)=>IsRelation(target)&&Present(target.ObjectId)&&
-        Present(RelationDestination(target))&&RelationPair(target.ObjectId,RelationDestination(target))&&originalRelations.GetValueOrDefault(target)<=1;
+        Present(RelationDestination(target))&&originalRelations.GetValueOrDefault(target)<=1&&
+        (RelationPair(target.ObjectId,RelationDestination(target))||
+         RelationKind(target)=="use"&&DirectUse(target.ObjectId,RelationDestination(target)));
     public string[] RelationChoices(string owner,Func<string,bool> visible)=>nodes.Keys.Concat(relationObjects)
         .Where(id=>Present(id)&&visible(id)&&RelationPair(owner,id)).Order(StringComparer.Ordinal).ToArray();
     bool CanContain(string id,string destination)

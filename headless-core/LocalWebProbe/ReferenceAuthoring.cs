@@ -154,7 +154,7 @@ internal sealed partial class TargetCollaborationProbe
            !McpName(name)||target!=functions.UnboundMarker(name)||!command.TryGetProperty("reference",out var request)||
            request.ValueKind!=JsonValueKind.Object||!request.TryGetProperty("operation",out var op)||
            op.ValueKind!=JsonValueKind.String||op.GetString() is not ("supply" or "read" or "method"))return false;
-        return NativeMcpPlan("reference-function",target,command,author.Role)!=null;
+        return NativeEditPlan("reference-function",target,command,author.Role)!=null;
     }
     internal WorkerScalarProposal McpReferenceFunction(string site,string name,JsonElement reference,long revision)
     {

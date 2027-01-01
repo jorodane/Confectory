@@ -489,7 +489,7 @@ internal sealed partial class FunctionCreation
         if(target.ObjectId!=Anchor||target.FieldId is not { } field)return null;
         if(field.StartsWith(Prefix,StringComparison.Ordinal)&&!ManagedName(field[Prefix.Length..])&&CanName(field[Prefix.Length..]))
             return field[Prefix.Length..];
-        if(IsScopedMarker(target)&&ManagedName(field[ScopedPrefix.Length..])&&CanName(field[ScopedPrefix.Length..]))return field[ScopedPrefix.Length..];
+        if(IsScopedMarker(target)&&CanName(field[ScopedPrefix.Length..]))return field[ScopedPrefix.Length..];
         if(IsUnboundMarker(target)&&CanName(field[UnboundPrefix.Length..]))return field[UnboundPrefix.Length..];
         if(BlueprintMarker(target)&&CanBlueprintName(field[BlueprintPrefix.Length..]))
             return field[BlueprintPrefix.Length..];
@@ -612,6 +612,8 @@ internal sealed partial class FunctionCreation
     // contract proof remains authoritative when its call sites evolve.
     public bool EvolvableCall(string id)=>evolvable.Contains(id);
     public bool IsScopedProvider(string id)=>scopedProviders.Contains(id);
+    // Additional implementations and private copies still require a writable managed pack.
+    public bool CanAddProvider(string id)=>IsScopedProvider(id)&&ManagedOwners().Contains(PackPaths.Namespace(id));
     public bool IsReorder(RevisionTarget target)=>target.FieldId==ContractReorder&&evolvable.Contains(target.ObjectId)&&linked.Contains(target.ObjectId)&&!specialized.Contains(target.ObjectId)&&moduleContracts?.UsesStandalone(target.ObjectId)!=true;
     public bool IsContractEdit(RevisionTarget target)=>target.FieldId==ContractEdit&&RootFunction(target.ObjectId)&&unbound.Contains(target.ObjectId)&&!references.ContainsKey(target.ObjectId);
     public bool CanEvolve(RevisionTarget target)=>IsContractEdit(target)&&!linked.Contains(target.ObjectId)&&moduleContracts?.UsesStandalone(target.ObjectId)!=true;

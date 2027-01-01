@@ -117,6 +117,10 @@ internal sealed partial class TypedDataCatalog
         spec is {Cardinality:"single",Kind:"reference"}&&PairTarget(spec.Id);
     internal bool PairInstance(string schema,string id)=>PairTarget(schema)&&
         directInstances.Contains(id)&&createdObjects.GetValueOrDefault(id)==schema&&PackPaths.Namespace(id)==registry.Project.Namespace;
+    // A use edge can point to a confirmed local pair without making it
+    // a structural child or giving it an editable inheritance contract.
+    internal bool DirectPair(string id)=>createdObjects.TryGetValue(id,out var schema)&&PairInstance(schema,id);
+    internal IEnumerable<string> DirectPairs()=>directInstances.Where(DirectPair);
     internal bool ListTarget(string schema)=>PairTarget(schema)||immutableSchemas.Contains(schema)&&LocalMember(schema);
     internal bool ListReference(string type)=>CreatedValue.TryNominal(type,out var spec)&&
         spec is {Cardinality:"multiple",Kind:"reference"}&&ListTarget(spec.Id);
@@ -518,7 +522,8 @@ internal sealed partial class TypedDataCatalog
         if(!authoringEnabled||feature.Kind!="function"||feature.Provides.Count!=0||feature.Parent is not null||
             implementation.Kind!="implementation"||implementation.Parent is not null||
             PackPaths.Namespace(feature.Id)!=PackPaths.Namespace(implementation.Id)||
-            !managedSyntheticOwners.Contains(PackPaths.Namespace(feature.Id))||implementation.Function!=feature.Id||
+            (PackPaths.Namespace(feature.Id)!=registry.Project.Namespace&&!managedSyntheticOwners.Contains(PackPaths.Namespace(feature.Id)))||
+            implementation.Function!=feature.Id||
             feature.Signature?.Matches(implementation.Signature)!=true||implementation.Bodies.Count!=1||
             implementation.Bodies.GetValueOrDefault("common")?.SourceKind!="csharp")
             throw new InvalidDataException("Invalid confirmed scoped provider");
