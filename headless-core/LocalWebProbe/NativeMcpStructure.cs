@@ -277,6 +277,8 @@ internal sealed partial class TargetCollaborationProbe
                     views.Plan(target,value,journal.Contains) is not {Length:2} viewChanges||
                     !value.TryGetProperty("target",out var obj)||obj.GetString() is not {} destination||
                     !ViewDestination(role,destination)||value.GetProperty("main").ValueKind!=JsonValueKind.Null)return null;
+                if(value.TryGetProperty("tool",out var metadata)&&ResolveEditor(metadata.GetString(),destination,
+                    value.GetProperty("name").GetString()!,value.GetProperty("menu").GetString()!)==null)return null;
                 var template=value.GetProperty("template").GetString();
                 if(template!=null&&(!VisibleReference(role,template)||views.Menu(template)==null||
                     value.GetProperty("menu").ValueKind!=JsonValueKind.Null))return null;
@@ -494,7 +496,7 @@ internal sealed partial class TargetCollaborationProbe
         catalog.ViewSettings.Eligible(id)&&VisibleReference(role,id)&&Describe(role,id).Kind=="object";
 
     internal WorkerScalarProposal ProposeView(long revision,string name,string title,string destination,
-        string? expectedSchema,string? template,string? version,string renderer)
+        string? expectedSchema,string? template,string? version,string renderer,string? tool=null)
     {
         lock(gate){
             var role=McpRole();var views=catalog.ViewSettings;
@@ -506,7 +508,8 @@ internal sealed partial class TargetCollaborationProbe
                    spec.Version!=version||spec.Renderer!=renderer))throw new InvalidOperationException("Check the object, schema and template contract");
             // For a template, store inheritance rather than copying its current
             // renderer. Never import editorMain, code, grants or private controls.
-            var value=JsonSerializer.SerializeToElement(new{target=destination,template,name=title,
+            var value=tool!=null?JsonSerializer.SerializeToElement(new{target=destination,template,name=title,menu=renderer,main=(string?)null,tool}):
+                JsonSerializer.SerializeToElement(new{target=destination,template,name=title,
                 menu=template==null?renderer:null,main=(string?)null});
             return CaptureNativeMcp("project-view",new(views.Anchor!,"view:create:"+name),value,revision);
         }
@@ -625,6 +628,7 @@ internal sealed partial class TargetCollaborationProbe
                 prior="새 선언";
                 after=v.GetProperty("name").GetString()+" → "+Name(destination)+" ["+destination+"] · "+
                     (template==null?v.GetProperty("menu").GetString():template.Id+" @"+template.Version+" · "+template.Renderer+" 상속");
+                if(v.TryGetProperty("tool",out var meta))after+=" · "+ProjectToolView.Parse(meta.GetString()!)!.Summary()+" · 실행 권한 별도";
             }else if(plan.Kind.StartsWith("method-",StringComparison.Ordinal)){
                 label=change.Target.ObjectId+" · "+change.Target.FieldId;
                 if(plan.Kind=="method-assign"&&index==0)prior=contracts!.VirtualValue(change.Target,journal).Value;

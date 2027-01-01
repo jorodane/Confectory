@@ -23,6 +23,57 @@ sealed partial class Scenarios
         }
         Console.WriteLine("VIEW shared declaration, single output, private placement "+layout+" native="+native);
     }
+    async Task ReopenWorkshop(HomeHost host,Page p,Func<HomeHost,Page,string,Task<string>> job,string instances,
+        string projectView,string function,string example,string target,string old)
+    {
+        const string projectId="shared",model="editors.get('shared')";
+        string Q(string css)=>"document.querySelector("+J(css)+")";
+        string adapter=Path.Combine(tools.Repo,"targets/mcp-host/bin/Release/net10.0/Confectory.Mcp.dll");
+        await using var client=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:McpEnvironment()));
+        await client.Initialize();
+        var engines=await client.Tool("confectory_instances",new{});
+        await client.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
+        await p.Viewport(1440,1020);
+        await p.Click(Q("#mcp-toggle"));await p.Wait(model+".mcpState!=null");
+        That(!(await p.Eval(model+".mcpState.active"))!.GetValue<bool>(),"Grant restored on restart");
+        foreach(var box in new[]{"mcp-readonly","mcp-share-status","mcp-actions","mcp-context-list"})await p.PointerClick(Q("#"+box));
+        await p.Wait(model+".contextChoices?.some(c=>c.function==="+J(function)+")");
+        int index=(await p.Eval(model+".contextChoices.findIndex(c=>c.function==="+J(function)+")")).I();
+        await p.Fill(Q("#mcp-context"),index.ToString());
+        await p.PointerClick(Q("#mcp-grant"));await p.Wait(model+".mcpState.active");
+        string scopeId=(await client.Tool("confectory_status",new{}))["scope"]!["id"].S();
+        Task<JsonNode> Stage(object action,bool fail=false)=>client.Tool("workspace_stage",new{scopeId,projectId,action},fail);
+        async Task<JsonArray> Find()=>(await client.Tool("workspace_changes",new{scopeId,projectId,example,query="Measure"}))["workshop"]!.AsArray();
+        var leaf=(await client.Tool("workspace_inspect",new{scopeId,projectId,id=projectView}))["projectView"]!;
+        That(leaf["renderer"].S()=="base-ui-grid"&&leaf["target"].S()==example&&leaf["binding"]?["output"].S()=="Count"&&
+            leaf["binding"]!["resultSource"].S()=="bonus"&&leaf["binding"]!["readouts"]![0].S()=="$return"&&(await Find()).Count==0,
+            "Project binding or lifetime changed "+leaf);
+        var spec=leaf["binding"]!;
+        var request=new{operation="requestWorkshop",actionId=old,projectView};
+        await Stage(request,true);
+        await p.Click(Q("#build"));await job(host,p,"build");
+        var grant=await Stage(new{operation="registerContext",owner=spec["owner"].S(),function=spec["function"].S(),
+            provider=spec["provider"].S(),signature=spec["signature"].S(),target,revision=4});
+        var offer=request with{actionId=grant["actionId"].S()};
+        await Stage(offer with{projectView=example},true);
+        await Stage(offer);await p.Wait(Q("[data-workshop-approve]"));
+        That((await Find()).Count==0,"Published without audience approval");
+        await p.Fill(Q("[data-audience]"),"helpers");
+        await p.PointerClick(Q("[data-workshop-approve]"));await p.Wait(Q("[data-workshop-withdraw]"));
+        var copy=await Stage((await Find()).Single()!["registration"]!);
+        string actionId=copy["actionId"].S(),viewId=copy["viewId"].S();
+        var command=(await client.Tool("workspace_changes",new{scopeId,projectId,example,actionId,viewId}))["action"]!;
+        command["inputs"]!["delta"]=-1;
+        string requestId=(await Stage(command))["requestId"].S();
+        string accept=Q("[data-action-request='"+requestId+"'] [data-accept=true]");
+        await p.Wait(accept);await p.PointerClick(accept);await job(host,p,"context");
+        var receipt=await client.Tool("workspace_changes",new{scopeId,projectId,actionId,requestId});
+        That(receipt["value"].I()==1&&receipt["outputs"]!["bonus"].I()==5,"Restored command read a draft");
+        await p.PointerClick(Q("[data-workshop-withdraw]"));await p.Wait("!"+Q("[data-workshop-withdraw]"));
+        await Stage(command,true);
+        Console.WriteLine("WORKSHOP restart: no grant, inspect + approved context, audience, invoke 2 -> 1/5, withdrawal");
+    }
+
     async Task Workshop(HomeHost host,Page p,Func<HomeHost,Page,string,Task<string>> job,NativeMcpClient author,
         string instances,string scopeId,string tool,string editor,string example,string store)
     {

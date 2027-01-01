@@ -490,9 +490,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                 "revision","title","layout","children"));
             list.Add(Descriptor("workspace_stage_view_target","Rebind a shared leaf View id from projectView.target to another object. Applies to ALL projectView.parents. Supply new object's schemaId as schema when present. Create a distinct leaf for a single placement instead.",
                 new(){["revision"]=Revision(),["id"]=String(512),["from"]=String(512),["object"]=String(512),["schema"]=String(512)},"revision","id","from","object"));
-            list.Add(Descriptor("workspace_stage_view","Propose a shared project menu View for workspace_inspect(object).viewAuthoring. Supply exact object ID, its schemaId as schema when present, new local name, title and renderer. For inheritance inspect a view from workspace_list and copy viewTemplate.id, version and renderer as template, templateVersion and renderer together. Display only. No private Actions, messages, permissions or startup change.",
+            list.Add(Descriptor("workspace_stage_view","Propose a shared project menu View for workspace_inspect(object).viewAuthoring. Supply exact object ID, its schemaId as schema when present, new local name, title and renderer. For inheritance inspect a view from workspace_list and copy viewTemplate.id, version and renderer as template, templateVersion and renderer together. Alternatively supply your current actionId and viewId together for a reviewed, reusable context function and matching editor (same object, schema, renderer, title up to 48). No revision-only graphs. No permissions, calls or private labels. Reopen via workspace_inspect.projectView.binding.",
                 new(){["revision"]=Revision(),["name"]=String(32),["title"]=String(160),["object"]=String(512),["schema"]=String(512),
-                    ["renderer"]=Choice(NativeProjectView.Layouts.ToArray()),["template"]=String(512),["templateVersion"]=String(128)},
+                    ["renderer"]=Choice(NativeProjectView.Layouts.ToArray()),["template"]=String(512),["templateVersion"]=String(128),["actionId"]=String(32),["viewId"]=String(32)},
                 "revision","name","title","object","renderer"));
             list.Add(Descriptor("workspace_stage_object","Reuse an existing qualified schema ID with exact values per workspace_inspect.objectCreation. Only when workspace_list.schemaCreation exists, create schema + first object together using two distinct local names (schema, name), fieldTypes and matching values. Use a JSON array (0..128) for int[], bool[] or string[]. For a local single reference copy workspace_inspect(target).referenceTarget.type and .value exactly. For an ordered list use .listType with an explicit array of .value (0..128, duplicates allowed). No defaults or implicit providers. This locks the target schema structure. Owner review required.",
                 new(){["revision"]=Revision(),["schema"]=String(256),["name"]=String(32),["fieldTypes"]=new JsonObject{["type"]="object",["minProperties"]=1,["maxProperties"]=5,["additionalProperties"]=new JsonObject{["type"]="string",["maxLength"]=300,["pattern"]="^((int|bool|string)(\\[\\])?|native:(single|multiple):reference:[A-Za-z0-9_.]+::[A-Za-z0-9_]+)$"}},["values"]=new JsonObject{["type"]="object",["minProperties"]=1,["maxProperties"]=5}},"revision","schema","name","values"));
@@ -924,9 +924,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                         proposal=current.State.StageViewTarget(revision,Text(args,"id"),Text(args,"from"),Text(args,"object"),Optional(args,"schema"));
                     }
                     else if(name=="workspace_stage_view"){
-                        Shape(args,"scopeId","projectId","revision","name","title","object","schema","renderer","template","templateVersion");
+                        Shape(args,"scopeId","projectId","revision","name","title","object","schema","renderer","template","templateVersion","actionId","viewId");
                         proposal=current.State.ProposeView(revision,Text(args,"name",32),Text(args,"title",160),Text(args,"object"),
-                            Optional(args,"schema"),Optional(args,"template"),Optional(args,"templateVersion",128),Text(args,"renderer",32));
+                            Optional(args,"schema"),Optional(args,"template"),Optional(args,"templateVersion",128),Text(args,"renderer",32),EditorBinding(current,call[..32],args));
                     }
                     else if(name=="workspace_stage_object")
                     {

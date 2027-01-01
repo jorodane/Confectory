@@ -188,7 +188,7 @@ sealed partial class Scenarios
                     }
                 }else That(review["authored"]!["functionDeclarations"]!.AsArray().Count==2&&!review["authored"]!.ToJsonString().Contains("987654"),"Wrong build or private draft");
             }
-            else if(named&&(revisionExpected==3||viewReuse)){
+            else if(named&&(revisionExpected==3||viewReuse||workshop)){
                 if(kind=="context")That(review["context"]!["function"].S()==ns+"Measure"&&review["context"]!["args"]!.AsArray().Count==2,"Wrong context");
                 else That(review["authored"]!["functionDeclarations"]!.AsArray().Single()!["id"].S()==ns+"Measure"&&
                     !review["authored"]!.ToJsonString().Contains("987654"),"Unexpected function or private draft");
@@ -1701,6 +1701,26 @@ sealed partial class Scenarios
                     button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{sumPin with{label="기본값"}}}))["viewId"].S();
                 if(workshop){
                     await Workshop(host,p,Job,client,instances,scopeId,tool,editor,example,store);
+                    var declaration=new{scopeId,projectId=project,revision=3,name="Dashboard",title="공유 계산기",
+                        @object=example,schema=fields["schema"].S(),renderer="base-ui-grid",actionId=tool,viewId=editor};
+                    const string stageView="workspace_stage_view";
+                    await client.Tool(stageView,declaration with{viewId=tool},true);
+                    await client.Tool(stageView,declaration with{renderer="element-view-card"},true);
+                    var queued=(await client.Tool(stageView,declaration))["task"].S();
+                    await Review(queued);
+                    var detail=(await p.Eval(UI("worker-group-review")+".textContent")).S();
+                    That(detail.Contains(identifier)&&detail.Contains("Count")&&detail.Contains("bonus")&&
+                        !detail.Contains(editor)&&!detail.Contains(tool)&&Frames(store).Count==3,"Unexpected review "+detail);
+                    await p.PointerClick(UI("worker-approve"));await p.Wait(model+".info.revision===4");revisionExpected=4;
+                    var journalText=File.ReadAllText(Path.Combine(store,"confirmed.journal"));
+                    foreach(var hidden in new[]{editor,tool,call,"기본값","987654"})
+                        That(!journalText.Contains(hidden),"Private state serialized in View");
+                    await Act(invoke,true);
+                    await host.GracefulQuit();
+                    Console.WriteLine("WORKSHOP r4 inert project View reviewed, exact bindings, no private state");
+                    await using var nextHost=await StartHome(config,environment:env);
+                    await using var ui=await Owner(nextHost);
+                    await ReopenWorkshop(nextHost,ui,Job,instances,ns+"Dashboard",identifier,example,target,tool);
                     Same(source,original);
                     pass("Shared workshop commands, private adoption, chat review, Finder and revocation");
                     return;

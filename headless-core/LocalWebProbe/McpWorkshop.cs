@@ -5,13 +5,13 @@ internal sealed partial class LocalMcpBridge
 {
     // A proposal is tied to the exact private editor. Approval freezes a new
     // declaration for this project grant. No chat binding or UI receipt is copied.
-    sealed record WorkshopOffer(string Key,string Label,Registration Author,HelperEditor Source);
+    sealed record WorkshopOffer(string Key,string Label,Registration Author,HelperEditor Source,string? ProjectView=null);
     sealed record WorkshopItem(string Key,string Audience,string? Recipient,Registration Owner,HelperEditor View)
     {
         internal bool Visible(string client)=>Audience=="helpers"||Audience=="one"&&Recipient==client;
     }
     static JsonObject WorkshopSchema()=>new(){["actionId"]=String(32),["viewId"]=String(32),["label"]=String(48)};
-    static bool CurrentOffer(Scope s,WorkshopOffer p)=>s.Editors.GetValueOrDefault(p.Source.ViewId)==p.Source&&
+    static bool CurrentOffer(Scope s,WorkshopOffer p)=>(p.ProjectView!=null||s.Editors.GetValueOrDefault(p.Source.ViewId)==p.Source)&&
         s.AllowActions&&s.Channel==null&&Live(s,p.Author);
     static void PruneWorkshop(Scope s)
     {
@@ -38,23 +38,30 @@ internal sealed partial class LocalMcpBridge
 
     static object RequestWorkshop(Scope s,string client,JsonObject action,bool preview=false)
     {
-        Shape(action,"operation","actionId","viewId","label");
-        var r=Require(s,client,Text(action,"actionId",32));
-        var name=ControlLabel(action,"label",48);
-        if(s.Channel!=null||r.Saved!=null||r.WorkshopKey!=null||r.Proposal==null&&!r.Tool.ExistingContext||
-           r.Tool.Linked!=null||r.Tool.SentenceProgram!=null||r.Tool.References!=null||r.Tool.Declaration.HasReferences||
-           !Live(s,r)||!s.Editors.TryGetValue(Text(action,"viewId",32),out var view)||view.ActionId!=r.Id)
-            throw new McpRefusal("workshop_source_unavailable");
+        var r=WorkshopSource(s,client,action);
+        string? project=null;
+        HelperEditor view;
+        string name;
+        if(action.ContainsKey("projectView")){
+            Shape(action,"operation","actionId","projectView");
+            project=Text(action,"projectView");
+            view=s.State.ReopenEditor(project,r.Tool);
+            name=view.Title;
+        }else{
+            Shape(action,"operation","actionId","viewId","label");
+            name=ControlLabel(action,"label",48);
+            view=OwnedEditor(s,r,action);
+        }
         var form=PublicForm(view,name,"","");
         s.State.ViewFields(form,form.Example,r.Tool,checkOnly:true,forClient:true);
         var declaration=WorkshopSpec(r.Tool,form);
         if(preview)return new{effect="request_workshop_command",declaration,requires=new[]{"owner_audience_review"},
             copiesPrivateLabels=false,projectChanged=false,willInvoke=false};
         PruneWorkshop(s);
-        if(s.WorkshopOffers.Count>=12||s.WorkshopOffers.Values.Any(p=>p.Source==view))
+        if(s.WorkshopOffers.Count>=12||s.WorkshopOffers.Values.Any(p=>project==null?p.Source==view:p.ProjectView==project))
             throw new McpRefusal("workshop_pending");
         string key=Guid.NewGuid().ToString("N");
-        s.WorkshopOffers.Add(key,new(key,name,r,view));
+        s.WorkshopOffers.Add(key,new(key,name,r,view,project));
         return new{pending=true,declaration};
     }
 

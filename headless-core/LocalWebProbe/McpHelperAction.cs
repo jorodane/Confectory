@@ -534,6 +534,7 @@ internal sealed partial class LocalMcpBridge
             Choice("registerView",EditorSchema()),Choice("rebindView",RebindSchema()),
             Choice("adaptView",AdaptSchema()),Choice("removeView",new(){["actionId"]=String(32),["viewId"]=String(32)}),
             Choice("requestWorkshop",WorkshopSchema()),
+            Choice("requestWorkshop",new(){["actionId"]=String(32),["projectView"]=String(512)}),
             Choice("useWorkshop",new(){["key"]=String(32),["example"]=String(512),["revision"]=new JsonObject{["type"]="integer"}}),
             Choice("requestMenu",MenuSchema()),Choice("requestChat",PanelRequestSchema()),Choice("setChat",ChatSchema(true)),Choice("removeChat",ChatSchema(false)),
             Choice("stageOutputs",new(){["actionId"]=String(32),["requestId"]=String(32),["id"]=String(512),
