@@ -8859,6 +8859,12 @@ function firstViewPins(host,form,notify){
     }};
 }
 
+function pinDestinationSearch(label,filter){
+  const search=document.createElement('input');
+  search.type='search';search.placeholder=label;search.setAttribute('aria-label',label);
+  search.oninput=()=>filter(finderFold(search.value.trim()));
+  return search;
+}
 function callStateOptions(select,spec,type){
   select.append(new Option('선택하세요',''));
   for(const s of spec.states.filter(s=>s.type===type))
@@ -8883,6 +8889,19 @@ function callArgumentEditor(spec,fn,arg,name,source,prior){
     return binding;
   }
   return {fixed,read};
+}
+// Use the same port order, aliases and destinations in the document and
+// the confirmed call index. A state can be read and written by one call.
+function actionPorts(fn,v){
+  const node={kind:'call',feature:fn.id,signature:{args:[...fn.inputs,...(fn.outputs||[]).map(a=>({...a,mode:'out'}))],return:fn.result}};
+  const labels=callPinPresentation(node);
+  function port(side,arg,value){
+    const label=side==='return'?labels?.returnName||'반환':labels?.names.get(arg.name)||arg.name;
+    return {side,arg,label,value,state:side==='input'?value.source:value};
+  }
+  return [...fn.inputs.map((arg,i)=>port('input',arg,v.arguments[i])),
+    ...blueprintOutputs(node).map(arg=>arg.name==='return'?port('return',arg,v.result):
+      port('out',arg,v.outputs.find(o=>o.name===arg.name).state))];
 }
 function validateCallWrites(result,outputs){
   if(!result)throw Error('결과를 쓸 상태를 선택하세요.');
@@ -9111,7 +9130,8 @@ function mountEventCall(f){
     dialog.setAttribute('aria-label',heading.textContent);source.setAttribute('aria-label',name+(input?' 원본':' 저장 위치'));
     const editor=input?callArgumentEditor(hit.spec,rendered.fn,arg,name,source,v.arguments.find(a=>a.name===arg.name)):null;
     if(!input){
-      callStateOptions(source,hit.spec,arg.type);
+      const occupied=new Set(actionPorts(rendered.fn,v).filter(p=>p.side!=='input'&&p.arg.name!==arg.name).map(p=>p.state));
+      callStateOptions(source,{states:hit.spec.states.filter(s=>!occupied.has(s.id))},arg.type);
       source.value=returned?v.result:v.outputs.find(o=>o.name===arg.name).state;
     }
     const alert=document.createElement('output');alert.setAttribute('role','alert');
@@ -9143,7 +9163,16 @@ function mountEventCall(f){
         if(!sameWidgetCall(v,value))widgetCallDraft(f,value,revision);
       }catch{alert.textContent='호출 또는 권한이 바뀌었습니다. 초안을 유지하고 다시 확인하세요.'}
     });
-    dialog.append(heading,source);
+    dialog.append(heading);
+    if(source.options.length>(input?3:2)){
+      const search=pinDestinationSearch(input?'입력 원본 검색':'저장 대상 검색',query=>{
+        for(const option of source.options)option.hidden=!!option.value&&option.value!=='literal'&&
+          !finderFold(option.text).includes(query);
+        if(source.selectedOptions[0]?.hidden){source.value='';source.onchange?.()}
+      });
+      dialog.append(search);
+    }
+    dialog.append(source);
     if(editor)dialog.append(editor.fixed);
     dialog.append(alert,button('취소',()=>dialog.close()),apply);
     dialog.onkeydown=e=>e.stopPropagation();dialog.onclose=()=>dialog.remove();
@@ -9197,13 +9226,11 @@ function mountEventCall(f){
     add(head,'small','',f.dirty?'호출 · 개인 초안':'호출 · 확정');
     add(box,'small','',fn.signature+(v.packVersion?' · '+v.packVersion:''));
     if(stale)add(box,'p','','확정 기준이 변경되었습니다. 초안을 유지했습니다. 현재 연결을 다시 확인하세요.');
-    const node={kind:'call',feature:fn.id,signature:{args:[...fn.inputs,...(fn.outputs||[]).map(a=>({...a,mode:'out'}))],return:fn.result}};
-    const labels=callPinPresentation(node),pins=add(box,'div','blueprint-pins','');
+    const pins=add(box,'div','blueprint-pins','');
     const state=id=>{const s=spec.states.find(x=>x.id===id);return s?s.name+' ['+shortName(id)+']':id};
     const inputs=add(pins,'div','blueprint-inputs','입력'),outputs=add(pins,'div','blueprint-outputs','출력');
-    function port(side,arg,value){
-      const input=side==='input',ret=side==='return';
-      const label=ret?labels?.returnName||'반환':labels?.names.get(arg.name)||arg.name;
+    for(const {side,arg,label,value} of actionPorts(fn,v)){
+      const input=side==='input';
       const name=label+' · '+arg.type;
       const line=add(input?inputs:outputs,'div','blueprint-input-row','');
       const text=input?(value.source?state(value.source):callValueCaption(value)):state(value);
@@ -9212,8 +9239,6 @@ function mountEventCall(f){
       pin.dataset[input?'inputPin':'outputPin']=arg.name;pin.title=fn.id+' · '+arg.name+' · '+(input?callValueCaption(value):value);
       pin.disabled=locked||!!value.resource;line.append(pin);
     }
-    fn.inputs.forEach((arg,i)=>port('input',arg,v.arguments[i]));
-    for(const arg of blueprintOutputs(node))port(arg.name==='return'?'return':'out',arg,arg.name==='return'?v.result:v.outputs.find(o=>o.name===arg.name).state);
     if(v.next)add(box,'small','',(v.nextWhen?v.nextWhen+' · 참 → ':'다음 → ')+v.next+(v.nextElse?' · 거짓 → '+v.nextElse:''));
     if(fn.frame){
       for(const [label,id] of [['정상 완료 · 결과 기록',v.next],['실패 · 결과 없음',v.onFault],['취소 확정 · 결과 없음',v.onCanceled]]){
@@ -11626,9 +11651,18 @@ function refreshOutputPopup(row){
   const {sourceCell,sourcePort}=state,popup=$('window-popup'),choices=[];
   for(const field of row.fields.values()){
     if((!field.bindingForm&&!propertyBindingField(field))||!field.canWrite||field.removed||field.reconnectBlocked)continue;
-    for(const key of outputChoices(field,sourceCell,sourcePort))choices.push({field,key,disabled:(field.bindingForm?.choice||field.input).disabled});
+    for(const key of outputChoices(field,sourceCell,sourcePort)){
+      // Use the actual cell and its displayed pin (including aliases).
+      // The field key remains the authority, even for identical titles.
+      const cell=row.blueprintUI.containers.get('node:'+field.bindingOwner);
+      const input=cell?.inputPins?.get(field.bindingName);
+      const caption=field.bindingLabel?.firstChild?.textContent||field.name;
+      const label=input?.dataset.bindingTarget===field.name?
+        cell.select.textContent+' · '+input.textContent:caption;
+      choices.push({field,key,label,disabled:(field.bindingForm?.choice||field.input).disabled});
+    }
   }
-  const signature=JSON.stringify(choices.map(({field,key,disabled})=>[field.name,key,disabled]));
+  const signature=JSON.stringify(choices.map(({field,key,label,disabled})=>[field.name,key,label,disabled]));
   if(state.signature===signature)return;state.signature=signature;
   const active=document.activeElement?.dataset.bindingField,anchor=popupAnchor;
   const uses=button('입력 사용처 보기 · 확정본',()=>{
@@ -11637,9 +11671,19 @@ function refreshOutputPopup(row){
     showLogicPreview(row,anchor,anchor,false,null,{sourceCell,sourcePort});
   });
   uses.dataset.inputUses='';uses.setAttribute('role','menuitem');uses.setAttribute('aria-haspopup','dialog');
-  const items=[uses];
-  for(const {field,key,disabled} of choices){
-    const label=field.section.querySelector('label')?.childNodes[0]?.textContent||field.name;
+  const items=[uses],searching=document.activeElement===state.search;
+  if(choices.length){
+    const counts=new Map();
+    for(const choice of choices)counts.set(choice.label,(counts.get(choice.label)||0)+1);
+    for(const choice of choices)if(counts.get(choice.label)>1&&choice.field.bindingOwner)
+      choice.label+=' · '+choice.field.bindingOwner;
+    state.search??=pinDestinationSearch('저장 대상 검색',query=>{
+      for(const item of popup.querySelectorAll('[data-binding-field]'))
+        item.hidden=!finderFold(item.textContent).includes(query);
+    });
+    items.unshift(state.search);
+  }
+  for(const {field,key,label,disabled} of choices){
     const item=button(label,()=>{
       closeWindowPopup();
       // Recheck exact current admitted option and existing field authority.
@@ -11654,7 +11698,9 @@ function refreshOutputPopup(row){
   if(!choices.length){const item=button('현재 연결 가능한 입력 없음',()=>{});item.disabled=true;items.push(item)}
   const cancel=button('닫기',()=>closeWindowPopup(true));cancel.setAttribute('role','menuitem');items.push(cancel);
   popup.replaceChildren(...items);
-  if(active)items.find(item=>item.dataset.bindingField===active&&!item.disabled)?.focus({preventScroll:true});
+  state.search?.oninput();
+  if(searching&&choices.length)state.search.focus({preventScroll:true});
+  else if(active)items.find(item=>item.dataset.bindingField===active&&!item.disabled&&!item.hidden)?.focus({preventScroll:true});
 }
 function showOutputBindingChoices(row,anchor,sourceCell,sourcePort){
   closeWindowPopup();focusPanel(row);selectBlueprintCell(row,sourceCell);
@@ -18980,17 +19026,23 @@ const callFinder=(()=>{
         for(const id of [doc.provider,doc.implementation,...(doc.variants||[]).map(v=>v.owner)])
           if(present(id)&&catalogEntries.get(id).document?.function===c.action)ids.add(id);
       }
-      const args=action.arguments??[],links=args.map(a=>a.name+(Object.hasOwn(a,'literal')?' = '+JSON.stringify(a.literal):
-        a.source?' ← '+[stateName.get(a.source),a.source].filter(Boolean).join(' · '):' · 자료'));
-      if(c.result)links.push('반환 → '+c.result);
-      for(const out of action.outputs||[])links.push(out.name+' → '+out.state);
+      const pins=action.signature?actionPorts(fn,action).map(({side,arg,label,value,state})=>{
+        const direction=side==='input'?'입력':side==='return'?'반환 결과':'출력';
+        const text=state?stateName.get(state)||shortName(state):callValueCaption(value);
+        const caption=label+(side==='input'?(state?' ← ':' = '):' → ')+text;
+        if(state&&present(state))ids.add(state);
+        return {side,name:arg.name,state,caption,direction,
+          tokens:[arg.name,label,state,stateName.get(state)].filter(Boolean).map(finderFold),
+          text:finderFold([direction,caption,arg.name,arg.type,state,side==='input'?'input':'output'].join(' '))};
+      }):[];
+      const links=pins.map(p=>p.direction+' · '+p.caption);
       const title=c.label+' · '+PressInput.summary(c.key)+' → '+shortName(c.action);
       const dispatch=dispatchTrace(fn);
       for(const row of dispatch)for(const id of row.ids)if(present(id))ids.add(id);
       const detail=[...links,...dispatch.map(r=>r.caption),screen.title,c.id,c.action,fn.signature].filter(Boolean).join(' · ');
-      const text=finderFold([title,detail,...(PressInput.read(c.key)?.bindings.map(x=>x.code)??[]),...ids].join(' '));
-      const hit={title,detail,text,c,spec:ports,revision:data.revision,
-        summary:[screen.title,...args.map(a=>a.name+(a.source?' ← '+(stateName.get(a.source)||shortName(a.source)):Object.hasOwn(a,'literal')?' = '+JSON.stringify(a.literal):' · 자료'))].join(' · ')};
+      const text=finderFold([title,detail,...pins.map(p=>p.text),...(PressInput.read(c.key)?.bindings.map(x=>x.code)??[]),...ids].join(' '));
+      const hit={title,detail,text,c,spec:ports,pins,revision:data.revision,
+        summary:[screen.title,...pins.map(p=>p.caption)].join(' · ')};
       calls.push(hit);
       for(const id of ids){
         if(!byId.has(id))byId.set(id,[]);
@@ -19111,7 +19163,20 @@ const callFinder=(()=>{
     const query=finderFold(term);
     return (id?(cache.byId.get(id)||[]):cache.calls).filter(h=>h.text.includes(query));
   }
-  async function visit(hit,term){
+  function matchingPorts(hit,term){
+    const query=finderFold(term.trim());
+    if(!query||!hit.pins)return [];
+    const exact=hit.pins.filter(p=>p.tokens.includes(query));
+    return exact.length?exact:hit.pins.filter(p=>p.text.includes(query));
+  }
+  // Keep the normal caller row for function searches. When the same
+  // state occurs on multiple ports, distinguish each location explicitly.
+  function locations(hit,term){
+    const pins=matchingPorts(hit,term);
+    return pins.length?pins.map(port=>({port,title:hit.title+' · '+port.direction+' · '+port.caption})):
+      [{title:hit.title}];
+  }
+  async function visit(hit,term,port=matchingPorts(hit,term)[0]){
     const active=session,token=epoch,serial=layoutState.serial,c=hit.c;
     const failed='호출 연결이나 권한이 변경되었습니다. 다시 검색하세요.';
     if(layoutState.open)return status('열린 배치를 닫은 뒤 호출 위치를 선택하세요.');
@@ -19164,28 +19229,37 @@ const callFinder=(()=>{
       field.eventCall?.refresh();
       if(row.source)field.eventCall?.present(row,unit);
       unit.section.scrollIntoView({block:'center',inline:'nearest'});
-      const query=finderFold(term),binding=draftCandidate(field);
-      const matches=(binding?.arguments??[]).filter(a=>finderFold(a.name)===query||
-        a.source&&hit.spec.states.some(s=>s.id===a.source&&(finderFold(s.name)===query||finderFold(s.id)===query)));
-      const pin=matches.length===1&&[...unit.section.querySelectorAll('[data-input-pin]')].find(el=>el.dataset.inputPin===matches[0].name);
-      (pin||unit.input).focus({preventScroll:true});
+      const binding=draftCandidate(field);
+      if(port&&hit.pins.includes(port)&&binding?.$ref===c.binding.$ref&&binding.signature===c.binding.signature&&binding.packVersion===c.binding.packVersion){
+        const key=port.side==='input'?'inputPin':'outputPin';
+        const pin=[...unit.section.querySelectorAll('[data-input-pin],[data-output-pin]')].find(el=>el.dataset[key]===port.name);
+        if(pin&&!pin.disabled){
+          pin.scrollIntoView({block:'center',inline:'nearest'});pin.focus({preventScroll:true});
+          if(field.dirty)status('호출 · 내 초안 유지');
+          return;
+        }
+      }
+      unit.input.focus({preventScroll:true});
     }catch{status(failed)}
   }
   function append(host,id,term,own,filtered=$('catalog-kind').value||$('catalog-group').value){
     const unfiltered=own!==undefined&&!filtered;
     for(const h of hits(term,id)){
-      if(h===own||unfiltered&&h.c.id!==id&&!h.pin)continue;
-      const b=button(h.title,()=>visit(h,term));b.dataset.finderCall=h.c.id;
-      if(h.pin)b.dataset.scriptPin=h.pin.field;
-      const detail=document.createElement('small');detail.textContent=h.graph?h.detail:h.summary||h.detail;detail.style.display='block';b.append(detail);
-      b.style.cssText='flex:1 1 100%;white-space:normal;text-align:left;overflow-wrap:anywhere;min-width:0';
-      host.append(b);
+      if(unfiltered&&h.c.id!==id&&!h.pin)continue;
+      const rows=locations(h,term);
+      for(const {title,port} of h===own?rows.slice(1):rows){
+        const b=button(title,()=>visit(h,term,port));b.dataset.finderCall=h.c.id;
+        if(h.pin)b.dataset.scriptPin=h.pin.field;
+        const detail=document.createElement('small');detail.textContent=h.graph?h.detail:h.summary||h.detail;detail.style.display='block';b.append(detail);
+        b.style.cssText='flex:1 1 100%;white-space:normal;text-align:left;overflow-wrap:anywhere;min-width:0';
+        host.append(b);
+      }
     }
   }
   const confirmed=id=>allowed()?cache?.byId.get(id)?.find(h=>!h.graph&&!h.pin&&h.c.id===id):null;
   const body=id=>allowed()?cache?.bodies?.get(id):null;
   const target=id=>allowed()?cache?.byFunction?.get(id):null;
-  return {read,invalidate,hits,append,visit,confirmed,body,target};
+  return {read,invalidate,hits,locations,append,visit,confirmed,body,target};
 })();
 function applyCatalogFilter(){
   const menu=$('finder-create-menu');
@@ -19603,7 +19677,7 @@ function renderCategoryFinder(row,updateTree=true,reveal=null){
       void openContextMenu(id,event,f.selection);
     };
     if(allowsPlacement(entry))bindObjectPlacement(open,id,{finder:row});
-    describeBrowserItem(entry,open,call);
+    describeBrowserItem(entry,open,call,term);
     item.append(mark,open);browserAssignment(item,entry);
     if(!f.root&&term)callFinder.append(item,id,term,call,!!area||!!f.kind.value);
     if(reveal===id||prior?.dataset.finderOpen===id)restore=open;
@@ -20282,7 +20356,7 @@ function bindObjectPlacement(open,id,{sheetOnly=false,finder=null}={}){
   });
 }
 function browserGlyph(icon,entry){showPresentationIcon(icon,entry.icon,({category:'▰',object:'◇',concept:'◇',schema:'▤',function:'ƒ',implementation:'{ }',blueprint:'▦',module:'▣',enum:'≡',view:'▧'})[entry.kind]||'◻');}
-function describeBrowserItem(entry,open,call){
+function describeBrowserItem(entry,open,call,term=$('catalog-search').value.trim()){
   const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');browserGlyph(icon,entry);browserReference.attach(open,entry);open.append(icon);
   const name=document.createElement('strong');
   const view=entry.kind==='view'&&projectViews.find(v=>v.id===entry.id);
@@ -20290,7 +20364,12 @@ function describeBrowserItem(entry,open,call){
   const localized=conceptSummary(entry);
   if(localized){const hint=document.createElement('small');hint.dataset.conceptDisplay='';conceptSummary(entry,hint);open.append(hint)}
   const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+(sourcePack(entry)||namespaceOf(entry.id))+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='managed-pack'?' · 관리 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');
-  if(call){sub.textContent=PressInput.summary(call.c.key)+' · '+(call.c.action?shortName(call.c.action)+' · ':'')+call.summary;open.title=entry.id}
+  if(call){
+    const {port}=callFinder.locations(call,term)[0];
+    const detail=port?port.direction+' · '+port.caption:call.summary;
+    sub.textContent=PressInput.summary(call.c.key)+' · '+(call.c.action?shortName(call.c.action)+' · ':'')+detail;
+    open.title=entry.id;
+  }
   if(entry.canWrite===false&&entry.ownership!=='registered-pack')sub.textContent+=' · 읽기 전용';
   open.append(sub);
   return sub;
@@ -35726,10 +35805,11 @@ const deskFind=(()=>{
   function first(text,term,skip=0){
     let found;occurrences(text,term,(at,len)=>{if(skip-- > 0)return true;found={at,len};return false});return found;
   }
-  function snippet(host,text,range){
+  function snippet(host,text,range,keepStart=false){
     if(!range){host.textContent=text;return}
     const {at,len}=range,mark=document.createElement('mark');mark.textContent=text.slice(at,at+len);
-    host.append((at>32?'…':'')+text.slice(Math.max(0,at-32),at),mark,text.slice(at+len,at+len+60)+(at+len+60<text.length?'…':''));
+    const start=keepStart?0:Math.max(0,at-32);
+    host.append((start?'…':'')+text.slice(start,at),mark,text.slice(at+len,at+len+60)+(at+len+60<text.length?'…':''));
   }
   function remember(){
     const surface=$('workspace-surface'),row=windows.get(activePanel),focus=document.activeElement;
@@ -36092,7 +36172,7 @@ const deskFind=(()=>{
     const gen=++serial;clear();dialog?.close();dialog=null;
     index=(index+results.length)%results.length;
     const item=results[index],active=session;
-    if(item.call){origin=null;void callFinder.visit(item.call,term);return}
+    if(item.call){origin=null;void callFinder.visit(item.call,term,item.port);return}
     if(item.layout&&origin)origin.visitingLayout=true;
     if(item.office){
       origin=null;
@@ -36211,7 +36291,8 @@ const deskFind=(()=>{
       return results;
     }
     if(mode==='name'&&query)for(const h of callFinder.hits(query))
-      if(permitted(h.c.id)&&!add({title:h.title,detail:h.detail,id:h.c.id,call:h}))return results;
+      if(permitted(h.c.id))for(const {title,port} of callFinder.locations(h,query))
+        if(!add({title,detail:h.detail,id:h.c.id,call:h,port}))return results;
     if(mode==='text'&&!query)return results;
     if(mode==='text')for(const item of layoutHits()){
       if(item.language){
@@ -36397,7 +36478,8 @@ const deskFind=(()=>{
         if(hit.call){result.dataset.finderCall=hit.id;result.title=hit.detail;if(hit.call.pin)result.dataset.scriptPin=hit.call.pin.field}
         if(hit.joint)result.dataset.findJoint=hit.joint;
         const name=document.createElement('strong'),detail=document.createElement('small');
-        snippet(name,hit.title,first(hit.title,query));
+        // Matching a destination near the end must not clip the caller's name.
+        snippet(name,hit.title,first(hit.title,query),!!hit.port);
         // A call's path and generated occurrence IDs can contain the search
         // word before its pin. Centre the excerpt on the public input.
         let match=first(hit.detail,query);

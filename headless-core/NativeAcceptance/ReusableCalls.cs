@@ -222,7 +222,15 @@ sealed partial class Scenarios
                     string argument="arg:"+invoked+":n";
                     await p.Wait(In(F(argument)+"?.saved.value.constant===1"));
                     await p.Eval(pin+".scrollIntoView({block:'center'})");
-                    await p.Click(pin);await p.Click(E("#window-popup [data-binding-field='"+argument+"']"));
+                    await FlowPointer(p,pin,"public function return");
+                    var filter=E("#window-popup input[type=search]");
+                    var destination=E("#window-popup [data-binding-field='"+argument+"']");
+                    await p.Fill(filter,"missing");
+                    await p.Wait(destination+".hidden");
+                    await p.Fill(filter,"measure");
+                    await p.Wait("!"+destination+".hidden&&"+destination+".textContent.includes('Measure')");
+                    await p.Capture(Path.Combine(tools.Evidence,"ports-cell.png"));
+                    await FlowPointer(p,destination,"Measure input");
                     That(Frames(store).Count==6,"Choosing the return pin must not publish");
                     await Save(p,argument,7);
                     await p.Wait(In(F(argument)+".saved.value.node==="+J(key)));

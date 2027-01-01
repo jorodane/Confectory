@@ -7,7 +7,20 @@ internal sealed partial class FunctionCreation
 {
     // Same visibility as the full Widget catalog, without enumerating the
     // project's other imports, implementations, creation options or states.
-    internal sealed record BoundButton(string Screen,string Id,string Label,JsonElement Binding,FunctionSignature Signature,bool External);
+    internal sealed record BoundButton(string Screen,string Id,string Label,JsonElement Binding,FunctionSignature Signature,bool External)
+    {
+        // One Action is one transaction. Never offer a destination already
+        // written by a different port in this invocation.
+        internal IEnumerable<(string Name,string Type,string State)> Writes()
+        {
+            yield return ("return",Signature.Return,Binding.GetProperty("result").GetString()!);
+            if(!Binding.TryGetProperty("outputs",out var outputs))yield break;
+            foreach(var pin in outputs.EnumerateArray()){
+                string name=pin.GetProperty("name").GetString()!;
+                yield return (name,Signature.Args.Single(a=>a.IsOut&&a.Name==name).Type,pin.GetProperty("state").GetString()!);
+            }
+        }
+    }
     internal IEnumerable<BoundButton> VisibleBindings(RevisionJournal journal,Func<RevisionTarget,bool> visible,string? screen=null,bool discover=false)
     {
         if(!HasWidgetScope(journal,visible))yield break;
@@ -26,9 +39,19 @@ internal sealed partial class FunctionCreation
         }
     }
 
-    internal object[] InputStates(string type,RevisionJournal journal)=>installed==null?[]:
-        StateIds(installed).Where(id=>StateName(id,type)!=null)
+    internal object[] PinStates(string type,RevisionJournal journal,IEnumerable<string>? occupied=null)=>installed==null?[]:
+        StateIds(installed).Where(id=>StateName(id,type)!=null&&occupied?.Contains(id)!=true)
             .Select(id=>(object)new{id,label=journal.Get(new(id,"State")).Value.GetString()}).ToArray();
+    internal JsonElement ConnectOutput(BoundButton button,string name,string state)
+    {
+        var pin=button.Writes().Single(w=>w.Name==name);
+        if(StateName(state,pin.Type)==null||button.Writes().Any(w=>w.State==state))
+            throw new InvalidDataException("Unknown, incompatible or occupied output state");
+        var updated=JsonNode.Parse(button.Binding.GetRawText())!;
+        if(name=="return")updated["result"]=state;
+        else updated["outputs"]!.AsArray().Single(row=>row!["name"]!.GetValue<string>()==name)!["state"]=state;
+        return JsonSerializer.SerializeToElement(updated);
+    }
     internal JsonElement ConnectState(BoundButton button,string name,string source)
     {
         var pin=button.Signature.Args.Single(a=>!a.IsOut&&a.Name==name);
@@ -87,7 +110,7 @@ internal sealed partial class TargetCollaborationProbe
         }
     }
 
-    internal object McpBinding(string id,long revision,bool readOnly,string? name,JsonElement literal,string? source=null)
+    internal object McpBinding(string id,long revision,bool readOnly,string? name,JsonElement literal,string? source=null,string? state=null)
     {
         lock(gate)
         {
@@ -101,15 +124,20 @@ internal sealed partial class TargetCollaborationProbe
             object? proposal=null;
             if(name!=null){
                 if(!canPropose)throw new InvalidOperationException("No proposal grant");
-                var value=source==null?FunctionCreation.ReplaceLiteral(row,name,literal):functions!.ConnectState(row,name,source);
+                var value=state!=null?functions!.ConnectOutput(row,name,state):
+                    source==null?FunctionCreation.ReplaceLiteral(row,name,literal):functions!.ConnectState(row,name,source);
                 var changes=new[]{new McpChange(id,"Action",version,value)};
                 if(NativeMcpPlan("widget-call",target,JsonSerializer.SerializeToElement(changes),role)==null)
                     throw new InvalidOperationException("Invalid or unchanged call");
                 proposal=new{revision,changes=new[]{new{id,field="Action",version,value}}};
             }
+            var writes=row.Writes().ToArray();
+            object[]? Destinations(string name,string type)=>canPropose?
+                functions!.PinStates(type,journal,writes.Where(w=>w.Name!=name).Select(w=>w.State)):null;
             return new{revision,id,screenId=row.Screen,label=row.Label,version,origin=row.External?"pack":"project",
-                binding=row.Binding,inputs=row.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{name=a.Name,type=a.Type,states=canPropose?functions!.InputStates(a.Type,journal):null}).ToArray(),
-                outputs=row.Signature.Args.Where(a=>a.IsOut).Select(a=>new{name=a.Name,type=a.Type}).ToArray(),resultType=row.Signature.Return,
+                binding=row.Binding,inputs=row.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{name=a.Name,type=a.Type,states=canPropose?functions!.PinStates(a.Type,journal):null}).ToArray(),
+                outputs=row.Signature.Args.Where(a=>a.IsOut).Select(a=>new{name=a.Name,type=a.Type,states=Destinations(a.Name,a.Type)}).ToArray(),
+                resultType=row.Signature.Return,resultStates=Destinations("return",row.Signature.Return),
                 canPropose,stage=canPropose?"workspace_stage":null,proposal};
         }
     }

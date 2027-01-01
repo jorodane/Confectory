@@ -12,7 +12,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false)
     {
-        int finalRevision=lists?21:live?19:objects?8:5;
+        int finalRevision=lists?21:live?19:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -66,6 +66,11 @@ sealed partial class Scenarios
                 await OpenFreshReview(p,"mcp-review-open",task,model+(native?".workerReview.native":".workerReview.mcp"));
                 That(Frames(store).Count==revision-1,"Proposal wrote before approval");
                 await p.Click(UI("worker-approve"));await p.Wait(model+".info.revision==="+revision);
+                // Home can observe the revision before the iframe sends its
+                // commit notice. Groups return a receipt to Home. A single
+                // value is committed in the original object document.
+                if(typed)await p.Wait("((r)=>r?.task==="+J(task)+"&&((r.native||r.group)?r.confirmedRevision==="+revision+
+                    ":document.querySelector('iframe[data-project=shared]').contentWindow.eval('documents').get(r.target)?.fields.get(r.field)?.saved.version===r.version+1))("+model+".workerReview)");
                 That(Frames(store).Last().Commit["WorkerOrigin"]!["Helper"].S()=="local-mcp","Lost origin");
                 Console.WriteLine("SCREEN reviewed r"+revision);
             }
@@ -86,15 +91,15 @@ sealed partial class Scenarios
                 var wait=new JsonObject{["$ref"]=delay["id"].S(),["signature"]=delay["signature"].S(),["packVersion"]=delay["packVersion"].S(),
                     ["frameContract"]=delay["frame"]!["contract"].S(),["cancelOnRepeat"]=true,
                     ["arguments"]=JsonNode.Parse(J(new object[]{new{name="amount",literal=21},new{name="milliseconds",literal=1400}})),
-                    ["result"]="Length"};
+                    ["result"]=axis};
                 var number=new JsonObject{["$ref"]=format["id"].S(),["signature"]=format["signature"].S(),["packVersion"]=format["packVersion"].S(),
                     ["arguments"]=JsonNode.Parse(J(new object[]{new{name="number",literal=123456},new{name="locale",literal="ko"}})),
-                    ["result"]="Text",["outputs"]=JsonNode.Parse(J(new[]{new{name="length",state="Length"}}))};
+                    ["result"]="Text",["outputs"]=JsonNode.Parse(J(new[]{new{name="length",state=axis}}))};
                 var inside=new JsonObject{["$ref"]=hit["id"].S(),["signature"]=hit["signature"].S(),["packVersion"]=hit["packVersion"].S(),
                     ["arguments"]=JsonNode.Parse(J(new object[]{new{name="bounds",source="Bounds"},new{name="radius",literal=2},
                         new{name="x",source="Length"},new{name="y",source=axis}})),["result"]="Inside"};
                 var draft=new{scopeId,projectId,revision=1,entry=spec["entry"].S(),screen="Meter",state="Length",type="int",initial=3,
-                    states=new object[]{new{id="Text",label="Text",type="string",initial="-"},new{id="Inside",label="Inside",type="bool",initial=false},
+                    states=new object[]{new{id="Spare",label="Spare",type="int",initial=1},new{id="Text",label="Text",type="string",initial="-"},new{id="Inside",label="Inside",type="bool",initial=false},
                         new{id="Bounds",label="Bounds",type="int[]",initial=new[]{0,0,30,30}}},
                     buttons=new[]{new{id="Format",label="Format",key="Enter",binding=number},new{id="Check",label="Check",key="Space",binding=inside},
                         new{id="Wait",label="Wait",key="KeyA",binding=wait}}};
@@ -127,9 +132,63 @@ sealed partial class Scenarios
             var widget=(await List())["widget"]!;
             string root=widget["root"].S();
             That(Frames(store).Count==2&&widget["controls"]!.AsArray().Count==(typed?3:1),"Wrong initial View");
+            if(typed){
+                string id=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="Enter")!["id"].S();
+                string waitId=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="KeyA")!["id"].S();
+                string Inside(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
+                var axis=widget["states"]!.AsArray().Single(x=>x!["name"].S()=="Axis")!["id"].S();
+                var action=Page.State(id,"Action");
+                const string dialog="dialog[data-call-port=length]";
+                var use=Inside("[...document.querySelectorAll('.find-placement [data-finder-call]')].find(b=>b.querySelector('strong').textContent.includes('length → Axis'))");
+                await ReviewPanel(p,false);
+                await FlowPointer(p,LayoutElement("#find-placement"),"state references");
+                await p.Fill(LayoutElement(".find-placement input"),"Axis");
+                await p.Wait(use+"?.dataset.finderCall==="+J(id));
+                await p.Wait(Inside("document.querySelectorAll('.find-placement [data-finder-call]').length>=3"));
+                await p.Capture(Path.Combine(tools.Evidence,"ports-search.png"));
+                await FlowPointer(p,use,"named writer");
+                await p.Wait(Inside("document.activeElement?.dataset.outputPin==='length'&&!layoutState.open"));
+                await FlowPointer(p,Inside("document.activeElement"),"named output");
+                var search=LayoutElement(dialog+" input[type=search]");
+                var select=LayoutElement(dialog+" select");
+                await p.Wait(select+"?.value==="+J(axis));
+                await p.Fill(search,"Length");
+                await p.Wait("[..."+select+".options].filter(o=>o.value&&!o.hidden).length===1");
+                await p.Capture(Path.Combine(tools.Evidence,"ports-destination.png"));
+                await p.Fill(select,root);
+                await FlowPointer(p,LayoutElement(dialog+" button:last-child"),"draft destination");
+                await p.Wait(Inside(action+"?.dirty"));
+                Task<JsonNode> Writers(int rev)=>client.Tool("workspace_list",new{scopeId,projectId,bindingRevision=rev,wiring="Axis output"});
+                var pending=(await Writers(2))["matches"]!.AsArray();
+                That(pending.Count==2&&pending.All(m=>m!["kind"].S()=="button-output")&&Frames(store).Count==2,"Private destination exposed");
+                await FlowPointer(p,Inside(action+".save"),"save output");
+                await p.Wait(model+".info.revision===3");
+                That(Frames(store).Last().Commit["WorkerOrigin"]==null,"Owner reviewed self");
+                var writer=(await Writers(3))["matches"]!.AsArray().Single()!;
+                That(writer["id"].S()==waitId&&writer["name"].S()=="return","Wrong writer after save");
+                Task<JsonNode> Preview(int bindingRevision,string name,string state,bool fail=false)=>
+                    client.Tool("workspace_inspect",new{scopeId,projectId,id=waitId,bindingRevision,preview=new{name,state}},fail);
+                await Preview(2,"return",root,true);
+                await Preview(3,"return",axis,true);
+                await Preview(3,"return","Length",true);
+                await Preview(3,"return",widget["states"]!.AsArray().Single(x=>x!["type"].S()=="bool")!["id"].S(),true);
+                await Preview(3,"amount",root,true);
+                var plan=await Preview(3,"return",root);
+                var proposal=plan["proposal"]!;
+                That(plan["resultStates"]!.AsArray().Any(x=>x!["id"].S()==root)&&proposal["changes"]![0]!["value"]!["cancelOnRepeat"]!.GetValue<bool>()
+                    &&Frames(store).Count==3,"Lost frame contract or preview wrote data");
+                await ReviewPanel(p,true);
+                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=3,changes=proposal["changes"]!.DeepClone()}),4);
+                That((await Writers(4))["matches"]!.AsArray().Count==0,"Stale writers");
+                Console.WriteLine("PORTS Axis readers and writers, owner named output r3, approved asynchronous return r4, draft isolated");
+            }
             var jobs=new HashSet<string>();
             async Task<string[]> Build(){
-                await p.Wait("!"+UI("build")+".disabled");await p.PointerClick(UI("build"));
+                await p.Wait("!"+UI("build")+".disabled");
+                int revision=Frames(store).Count;
+                await p.PointerClick(UI("build"));
+                await p.Wait(model+".requesting||"+model+".jobs.some(j=>j.revision==="+revision+"&&j.kind==='build')");
+                Console.WriteLine("SCREEN Build requested r"+revision);
                 await p.Wait(model+".jobs.some(j=>['awaiting-approval','failed'].includes(j.state))",90);
                 string id=(await p.Eval(model+".jobs.find(j=>['awaiting-approval','failed'].includes(j.state)).id")).S();
                 That(jobs.Add(id),"Reused job");
@@ -168,13 +227,13 @@ sealed partial class Scenarios
                     // the composed view and the pointer route after a restart.
                     await Review(await client.Tool("workspace_stage",new{scopeId,projectId,
                         changes=new[]{await Change(viewport,"Width",720),await Change(viewport,"Height",420),
-                            await Change(check,"X",168),await Change(check,"Y",80)}}),3,false);
+                            await Change(check,"X",168),await Change(check,"Y",80)}}),5,false);
                     That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Position rebuilt code");
                     Console.WriteLine("SCREEN 720x420, overlapping controls, same DLLs, compile/link 0");
                 }
                 var field=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
-                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=typed?3:2,
-                    changes=new[]{new{id=root,field="Initial",version=field["version"].I(),value=5}}}),typed?4:3,false);
+                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=typed?5:2,
+                    changes=new[]{new{id=root,field="Initial",version=field["version"].I(),value=5}}}),typed?6:3,false);
                 That(before.Length>0&&before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Data change rebuilt code");
                 Console.WriteLine("SCREEN Initial 3 → 5, same "+before.Length+" DLLs, compile/link 0");
                 if(typed){
@@ -183,7 +242,7 @@ sealed partial class Scenarios
                     That(a["collection"]!["items"]!.AsArray().Count==4,"Missing array state");
                     await client.Tool("workspace_stage",new{scopeId,projectId,changes=new[]{new{id=bounds,field="Initial",version=a["version"].I(),value=new object[]{0,"0",20,20}}}},true);
                     await Review(await client.Tool("workspace_stage",new{scopeId,projectId,
-                        changes=new[]{new{id=bounds,field="Initial",version=a["version"].I(),value=new[]{0,0,20,20}}}}),5,false);
+                        changes=new[]{new{id=bounds,field="Initial",version=a["version"].I(),value=new[]{0,0,20,20}}}}),7,false);
                     That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Array rebuilt code");
                     Console.WriteLine("SCREEN array whole-field replacement, same DLLs, compile/link 0");
                 }else{
@@ -208,6 +267,13 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,environment:env))
         await using(var p=await Open(host,false)){
             await p.Wait(model+".info.revision==="+finalRevision+"&&"+model+".playerAvailable");
+            // Home only streams running output while Logs is visible.
+            await p.Viewport(1560,980);
+            if(!(await p.Eval(model+".conversation.open"))!.GetValue<bool>())
+                await p.PointerClick(UI("logs-toggle"));
+            if((await p.Eval("$('logs').hidden"))!.GetValue<bool>())
+                await FlowPointer(p,LayoutElement("#tab-logs"),"observe Play in Logs");
+            await p.Wait("!$('logs').hidden&&"+model+".conversation.tab==='logs'");
             await p.PointerClick(UI("run"));
             await p.Wait(model+".jobs.some(j=>j.state==='awaiting-approval')",90);
             string job=(await p.Eval(model+".jobs.find(j=>j.state==='awaiting-approval').id")).S();

@@ -68,6 +68,15 @@ sealed partial class Scenarios
         bool Used(string id)=>spec["membership"]!["items"]!.AsArray().Single(x=>x!["id"].S()==id)!["uses"]!.AsArray()
             .Any(x=>x!["button"].S()==left&&x["slot"].S()=="out/active");
         That(Used(TwinId)&&!Used(FlagId),"Missing output dependency");
+        Task<JsonNode> Destination(string name,string state,bool fail=false)=>client.Tool("workspace_inspect",
+            new{scopeId,projectId,id=left,bindingRevision=19,preview=new{name,state}},fail);
+        await Destination("bonus",root,true);
+        await Destination("return",other,true);
+        await Destination("active",other,true);
+        var preview=await Destination("active",FlagId);
+        var routed=Route();routed["outputs"]![1]!["state"]=FlagId;
+        That(JsonNode.DeepEquals(preview["proposal"]!["changes"]![0]!["value"],routed)&&
+            !preview["outputs"]![0]!["states"]!.AsArray().Any(s=>s!["id"].S()==root)&&Frames(store).Count==19,"Output preview changed another port");
         b=Route();b["arguments"]![1]!["literal"]=7;
         string stale=(await Stage(19,b))["task"].S();
         await open(root);

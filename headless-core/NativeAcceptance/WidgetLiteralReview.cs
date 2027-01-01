@@ -16,8 +16,10 @@ sealed partial class Scenarios
         var tool=await client.Descriptor(spec["editableDocument"].S());
         var buttons=tool["inputSchema"]!["properties"]!["buttons"]!;
         var legacy=(await client.Descriptor("workspace_stage_panel"))["inputSchema"]!["properties"]!["buttons"]!;
-        That(buttons["minItems"].I()==1&&buttons["maxItems"].I()==2&&legacy["minItems"].I()==2&&
-            spec["widgetButtonCounts"]!.AsArray().Select(x=>x.I()).SequenceEqual(new[]{1,2}),
+        // The bridge also covers new UIOrder screens. This fixture uses
+        // the old 300px layout, with four slots for typed calls, two inline.
+        That(buttons["minItems"].I()==1&&buttons["maxItems"].I()==7&&legacy["minItems"].I()==2&&
+            spec["widgetButtonCounts"]!.AsArray().Select(x=>x.I()).SequenceEqual(new[]{1,2,3,4}),
             "Widget action cardinality or legacy contract differs");
         var schema=tool["inputSchema"]!["properties"]!["buttons"]!["items"]!["properties"]!["literals"]!;
         That(schema["maxItems"].I()==3&&schema["items"]!["properties"]!["literal"]!["type"].S()=="integer"&&
@@ -150,7 +152,9 @@ sealed partial class Scenarios
         await Preview(1,"step","3",true);await Preview(1,"amount",3,true);await Preview(1,"step",2,true);
         await Preview(1,"step",2147483648L,true);await Preview(1,"missing",3,true);
         var uses=await client.Tool("workspace_list",new{scopeId,projectId,wiring="Points"});
-        var reader=uses["matches"]!.AsArray().Single(row=>row!["id"].S()==gainId)!;
+        var routes=uses["matches"]!.AsArray().Where(row=>row!["id"].S()==gainId).ToArray();
+        var reader=routes.Single(row=>row!["kind"].S()=="button")!;
+        That(routes.Length==2&&routes.Single(row=>row!["kind"].S()=="button-output")!["name"].S()=="return","Missing state writer");
         That(reader["name"].S()=="amount"&&reader["related"]!.AsArray().Any(x=>x.S()==literalRoot),"Wrong state reader");
         var wiring=await client.Tool("workspace_list",new{scopeId,projectId,wiring="Step"});
         var wire=wiring["matches"]!.AsArray().Single(row=>row!["id"].S()==gainId&&row["name"].S()=="step")!;
@@ -192,6 +196,11 @@ sealed partial class Scenarios
             await p.Wait(caller+"?.dataset.finderCall==="+J(gainId));
             await FlowPointer(p,caller,"Points Finder");
             await p.Wait(Inside(noLayout+"&&document.activeElement?.dataset.inputPin==='amount'"));
+            await p.Click(Find("#find-placement"));
+            await p.Fill(Find(".find-placement input"),"Points");
+            var writer=Inside("[...document.querySelectorAll('.find-placement [data-finder-call]')].find(b=>b.textContent.includes('획득')&&b.querySelector('strong').textContent.includes('반환 결과'))");
+            await FlowPointer(p,writer,"Points writer");
+            await p.Wait(Inside(noLayout+"&&document.activeElement?.dataset.outputPin==='return'"));
             That(Frames(store).Count==1,"Inspecting a state use saved the call");
             Console.WriteLine("FINDER Points > matching caller > focused amount input, cancel unchanged");
         }

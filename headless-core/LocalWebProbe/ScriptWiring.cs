@@ -150,16 +150,23 @@ internal sealed partial class TargetCollaborationProbe
                     foreach(var arg in b.Binding.GetProperty("arguments").EnumerateArray()){
                         var name=arg.GetProperty("name").GetString()!;
                         var type=b.Signature.Args.Single(a=>a.Name==name).Type;
-                        var labels=functions!.WiringLabels(arg,journal);
+                        var labels=functions!.WiringLabels(arg.TryGetProperty("source",out var source)?source.GetString():null,journal);
                         if(Match(string.Join(" ",b.Id,b.Label,b.Screen,fn,name,type,arg.GetRawText(),string.Join(" ",labels))))
                             yield return new{b.Id,b.Screen,b.Label,field="Action",function=fn,name,type,kind="button",related=labels,
+                                version=Version(new(b.Id,"Action")),inspect=new{id=b.Id,bindingRevision=journal.Revision}};
+                    }
+                    foreach(var (name,type,state) in b.Writes()){
+                        var labels=functions!.WiringLabels(state,journal);
+                        string kind=name=="return"?"반환 결과":"출력";
+                        if(Match(string.Join(" ",b.Id,b.Label,b.Screen,fn,name,type,kind,"output",string.Join(" ",labels))))
+                            yield return new{b.Id,b.Screen,b.Label,field="Action",function=fn,name,type,kind="button-output",related=labels,
                                 version=Version(new(b.Id,"Action")),inspect=new{id=b.Id,bindingRevision=journal.Revision}};
                     }
                 }
             }
             var rows=Hits().Skip(offset).Take(17).ToArray();
             return new{revision=journal.Revision,readOnly,matches=rows.Take(16),next=rows.Length>16?(int?)(offset+16):null,
-                nextStep="For region hits use the exact proposal with workspace_stage. For other hits use workspace_inspect with inspect. For script pins choose an option and preview pinValue. Button inputs use preview {name,source} or {name,literal}. Send proposal to workspace_stage for owner review."};
+                nextStep="For region hits use the exact proposal with workspace_stage. For other hits use workspace_inspect with inspect. For script pins choose an option and preview pinValue. Button inputs use preview {name,source} or {name,literal}. For button-output use preview {name,state} with a different listed state ID from outputs[].states or resultStates for return. Send proposal to workspace_stage for owner review."};
         }
     }
 
@@ -276,9 +283,9 @@ internal sealed partial class BlueprintInsertion
 
 internal sealed partial class FunctionCreation
 {
-    internal string[] WiringLabels(JsonElement arg,RevisionJournal journal)
+    internal string[] WiringLabels(string? source,RevisionJournal journal)
     {
-        if(installed==null||StringAt(arg,"source") is not {} source||!StateIds(installed).Contains(source))return [];
+        if(installed==null||source==null||!StateIds(installed).Contains(source))return [];
         return [source,journal.Get(new(source,"State")).Value.GetString()!];
     }
 }
