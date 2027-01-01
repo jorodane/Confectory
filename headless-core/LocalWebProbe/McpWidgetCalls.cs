@@ -117,8 +117,9 @@ internal sealed partial class FunctionCreation
         }
     }
     Call? ResolveCall(JsonElement value,(string Name,FunctionSignature Signature)? candidate=null,
-        Func<string,string,JsonElement,string>? publish=null)
+        Func<string,string,JsonElement,string>? publish=null,Func<string?,string,string?>? variable=null)
     {
+        variable??=StateName;
         if(value.ValueKind!=JsonValueKind.Object||StringAt(value,"$ref") is not {} id)return null;
         List<string> fields=["$ref","signature","arguments","result"];
         if(value.TryGetProperty("waitMilliseconds",out var wait)){
@@ -160,7 +161,7 @@ internal sealed partial class FunctionCreation
         // draw a frame, check a hit or decide whether an action may run.
         string? enabled=null,after=null;
         if(value.TryGetProperty("enabledWhen",out _)){
-            if((enabled=StateName(StringAt(value,"enabledWhen"),"bool"))==null)return null;
+            if((enabled=variable(StringAt(value,"enabledWhen"),"bool"))==null)return null;
             fields.Add("enabledWhen");
         }
         if(value.TryGetProperty("nextWhen",out _)){
@@ -169,7 +170,7 @@ internal sealed partial class FunctionCreation
                 if(f.Signature.Return!="bool")return null;
                 condition=StringAt(value,"result")??"";
             }
-            if((after=StateName(condition,"bool"))==null)return null;
+            if((after=variable(condition,"bool"))==null)return null;
             fields.Add("nextWhen");
         }
         // A second destination requires the same call's bool result. Never
@@ -187,7 +188,7 @@ internal sealed partial class FunctionCreation
             fields.Add("outputs");
         }
         if(!Shape(value,fields.ToArray())||StringAt(value,"signature")!=f.Signature.Format()||
-            StateName(StringAt(value,"result"),f.Signature.Return) is not {} destination||
+            variable(StringAt(value,"result"),f.Signature.Return) is not {} destination||
             value.GetProperty("arguments") is not {ValueKind:JsonValueKind.Array} args||
             args.GetArrayLength()!=f.Signature.Args.Count-count)return null;
         var inputs=new List<string>();
@@ -198,7 +199,7 @@ internal sealed partial class FunctionCreation
             if(a.IsOut){
                 var pin=outputs[destinations.Count];
                 if(!Shape(pin,"name","state")||StringAt(pin,"name")!=a.Name||
-                   StateName(StringAt(pin,"state"),a.Type) is not {} state||!used.Add(state))return null;
+                   variable(StringAt(pin,"state"),a.Type) is not {} state||!used.Add(state))return null;
                 inputs.Add("out "+a.Type+" widgetOut"+destinations.Count);
                 destinations.Add(state);
                 continue;
@@ -215,13 +216,14 @@ internal sealed partial class FunctionCreation
             }
             else if(ValueArrayContract.Supports(a.Type)){
                 // A literal snapshot, never a path, reference or expression.
-                if(!composed.ContainsKey(id)||!Shape(row,"name","literal"))return null;
+                if(!composed.ContainsKey(id)&&!packCalls.ContainsKey(id)||!Shape(row,"name","literal"))return null;
                 try{
                     var values=ValueArrayContract.Decode(a.Type,row.GetProperty("literal"));
-                    inputs.Add("new "+a.Type+"{"+string.Join(",",values.Cast<object>().Select(v=>JsonSerializer.Serialize(v)))+"}");
+                    inputs.Add(publish?.Invoke(a.Name,a.Type,row.GetProperty("literal"))??
+                        "new "+a.Type+"{"+string.Join(",",values.Cast<object>().Select(v=>JsonSerializer.Serialize(v)))+"}");
                 }catch(InvalidDataException){return null;}
             }
-            else if(Shape(row,"name","source")&&StateName(StringAt(row,"source"),a.Type) is {} source)inputs.Add("state_"+source);
+            else if(Shape(row,"name","source")&&variable(StringAt(row,"source"),a.Type) is {} source)inputs.Add("state_"+source);
             else if(Shape(row,"name","literal")&&row.GetProperty("literal") is {} literal&&InitialValue(a.Type,literal)&&
                     !(asynchronous?.Frame?.IntervalInputs?.Contains(a.Name)==true&&literal.GetInt32()<0))
                 inputs.Add(publish!=null?publish(a.Name,a.Type,literal):a.Type=="int"?literal.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture):JsonSerializer.Serialize(literal));

@@ -124,7 +124,8 @@ internal sealed partial class FunctionCreation
                     }
                     if(f.Signature is not {} sig||!Primitive(sig.Return)||resource==null&&
                        (frame==null&&!BlueprintInsertion.EligibleCall(f)||
-                       sig.Args.Any(a=>a.Mode!=null&&!a.IsOut||!Primitive(a.Type)))||
+                       sig.Args.Any(a=>a.Mode!=null&&!a.IsOut||!Primitive(a.Type)&&
+                           (frame!=null||a.Mode!=null||!Confectory.Headless.Legacy.ValueArrayContract.Supports(a.Type))))||
                        sig.Args.Select(a=>a.Name).Distinct(StringComparer.Ordinal).Count()!=sig.Args.Count||
                        !f.Provides.TryGetValue(id,out var provider)||PackPaths.Namespace(provider.Id)!=ns)continue;
                     var impl=registry.Get(provider.Id,"implementation",id);

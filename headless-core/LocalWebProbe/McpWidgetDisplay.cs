@@ -50,7 +50,7 @@ internal sealed partial class FunctionCreation
 
     // The same value formatter feeds the terminal and the UIOrder text mask.
     // Each row is a read only overlay. Hit testing never includes text.
-    (string Render,string Extra) DisplayCode(Panel[] docs,Func<string,string,JsonElement> read)
+    (string Render,string Extra) DisplayCode(Panel[] docs,Func<string,string,JsonElement> read,Func<string,string,JsonElement,string>? publish)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         var render=new List<string>();var captions=new List<string>();
@@ -63,9 +63,10 @@ internal sealed partial class FunctionCreation
                 var symbol=StateName(d.State,d.Type)!;
                 string v="state_"+symbol;
                 var parts=d.Format.Split("{value}");
-                string word=Q(parts[0])+"+("+v+")+"+Q(parts[1]);
+                string Data(string field,object value)=>publish?.Invoke(Root(p)+"#label:"+draw.Count+":"+field,value is int?"int":"string",JsonSerializer.SerializeToElement(value))??JsonSerializer.Serialize(value);
+                string word=Data("prefix",parts[0])+"+("+v+")+"+Data("suffix",parts[1]);
                 words.Add(word);
-                draw.Add($"Status({word},{d.X},{d.Y},{d.Width});");
+                draw.Add($"Status({word},{Data("x",d.X)},{Data("y",d.Y)},{Data("width",d.Width)});");
             }
             render.Add($"case {n}: {string.Join(" ",draw)} break;");
             captions.Add(n+" => "+Q(" / ")+"+"+string.Join("+"+Q(" / ")+"+",words));

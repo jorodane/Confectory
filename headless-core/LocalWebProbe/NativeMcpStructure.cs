@@ -226,9 +226,8 @@ internal sealed partial class TargetCollaborationProbe
                 if(functions is null||BlankPanel(role)==null||(panel=value.Deserialize<FunctionCreation.Panel>())==null||
                     functions.PanelPlan(panel,journal.Contains,journal.Get(functions.EntryBody)) is not {} bundle||
                     panel.Widget&&Widgets!=null||bundle[0].Target!=target)return null;
-                if(panel.ExistingSignature is {} signature){
-                    var action=panel.Buttons.Single();
-                    if(!functions.FirstActions(t=>McpTargetVisible(role,t)).Contains((action.Function,action.Input,signature)))return null;
+                if(panel.ExistingSignature!=null){
+                    if(!functions.VisibleFirstPanel(panel,t=>McpTargetVisible(role,t)))return null;
                     changes=bundle;targets=[BasisOf(bundle[0])];basis=[];affected=[];subject=panel.Screen;break;
                 }
                 if(panel.Buttons.Select((_,i)=>bundle[4*i]).Any(c=>!MayWrite(author,c.Target)||
@@ -673,7 +672,7 @@ internal sealed partial class TargetCollaborationProbe
             }
             if(plan.Panel is {ExistingSignature:not null} existing){
                 label="입력 → 공개 함수 → 화면 상태";
-                after=new{existing.Screen,existing.State,existing.Initial,existing.ExistingSignature,
+                after=new{existing.Screen,existing.State,existing.Initial,existing.ExistingSignature,existing.Wiring,
                     buttons=existing.Buttons.Select(b=>new{b.Id,b.Label,b.Key,b.Function,b.Input})};
             }
             if(plan.Site is {} call)

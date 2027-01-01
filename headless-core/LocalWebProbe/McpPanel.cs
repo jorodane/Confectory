@@ -14,7 +14,8 @@ internal sealed partial class FunctionCreation
         returns="int",source="return "+button.Expression+";" });
     internal sealed record Panel(string Entry,string Screen,string State,string Type,int Initial,Button[] Buttons,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Widget=false,
-        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ExistingSignature=null);
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ExistingSignature=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FirstWiring? Wiring=null);
     const string Header="// button-panel-v1 ";
     static readonly string[] Keys=["Enter","Space",..Enumerable.Range(0,26).Select(i=>"Key"+(char)('A'+i)),
         "ArrowLeft","ArrowRight","ArrowUp","ArrowDown",..Enumerable.Range(0,10).Select(i=>"Digit"+i),
@@ -67,6 +68,8 @@ internal sealed partial class FunctionCreation
         }
     }
     internal object PanelSpec(Func<RevisionTarget,bool> visible)=>new{entry=Anchor,
+        functions=FirstContracts(visible),stateLimit=managed==null?StateLimit-instances.Count:0,
+        wiring="For one or two buttons use binding {$ref, signature, packVersion for packs, arguments, result, outputs if declared}. Use local state names in source/result/state. Optional states [{id,label,type,initial}].",
         actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?new[]{1,2}:null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
         names="[A-Z][a-z0-9]{0,31} distinct within screen",input="[a-z][A-Za-z0-9_]{0,31}",
         expression="Named int inputs -> int. Decimal integers, (), + - * comparisons, bool tests and ?: only.",
@@ -77,6 +80,7 @@ internal sealed partial class FunctionCreation
         if(!EmptyPanel(entry)||panel.Entry!=Anchor||panel.Type!="int"||panel.Buttons is not {Length:1 or 2}||
             (!panel.Widget&&panel.Buttons.Length!=2)||panel.Buttons.Any(b=>b==null||(panel.Widget&&b.Id=="Viewport"))||
             panel.Buttons.Select(b=>b.Key).Distinct().Count()!=panel.Buttons.Length)return null;
+        if(panel.Wiring!=null)return FirstPanelPlan(panel,panel.Wiring,contains,entry);
         var ids=new[]{panel.Screen,panel.State}.Concat(panel.Buttons.SelectMany(b=>new[]{b.Id,b.Function})).ToArray();
         if(ids.Any(s=>s is not {Length:>=1 and <=32}||!char.IsAsciiLetterUpper(s[0])||
             s.Skip(1).Any(c=>!char.IsAsciiLetterLower(c)&&!char.IsAsciiDigit(c)))||ids.Distinct().Count()!=ids.Length)return null;
@@ -183,8 +187,9 @@ internal sealed partial class FunctionCreation
         if(UsesExistingAction(commit)){
             var linked=commit.Changes[1].Value.Deserialize<Panel>()!;
             Install(linked);
-            typedScreenControls.Add(Control(linked,linked.Buttons[0]));
-            approvedPanel=(WidgetEntry(linked),[linked.Buttons[0].Key]);return;
+            foreach(var slot in linked.Wiring?.States??[])instances.Add(InstanceId(slot),slot);
+            foreach(var b in linked.Buttons)typedScreenControls.Add(Control(linked,b));
+            approvedPanel=(WidgetEntry(linked),linked.Buttons.Select(b=>b.Key).ToArray());return;
         }
         if(!InitialTemplate(commit)&&commit.WorkerOrigin?.Helper!="local-mcp"||commit.Changes.Length<9||commit.Changes[^1].Target!=EntryBody)return;
         string body=commit.Changes[^1].Value.GetString()!;
@@ -270,7 +275,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -540,7 +545,7 @@ internal sealed partial class FunctionCreation
                 {{(timed?"long updated=Stamp();":"")}}if({{dirty}}||w!=size[0]||h!=size[1]){
                     w=size[0];h=size[1];
                     layout=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-                        {{Q(WorkerSourceRecipe.Hash(spec))}}{{layoutKey}}{{mask}}+"|"+w+"|"+h))).ToLowerInvariant();
+                        {{layoutDigest??Q(WorkerSourceRecipe.Hash(spec))}}{{layoutKey}}{{mask}}+"|"+w+"|"+h))).ToLowerInvariant();
                     {{(packed?"Draw();basisRevision=0;":"pixels=Draw();")}}
                 }
                 {{(timed?"long drawn=Stamp();":"")}}{{(packed?"basisRevision=calls.PresentWords.Invoke(surface,w,h,basisRevision==0?scratch:Array.Empty<int>(),layout,basisRevision);":"calls.Present.Invoke(surface,w,h,pixels,layout);")}}

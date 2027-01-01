@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 // never replaced. Ordinary Save still belongs to the confirmed overlay.
 internal static class LocalProjectInitialization
 {
-    public static void Create(string directory,string name,bool example=false,bool emit=true,string? emptyPack=null,bool viewPacks=false)
+    public static void Create(string directory,string name,bool example=false,bool emit=true,string? emptyPack=null,bool viewPacks=false,bool includeFunctions=false)
     {
         if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))
             throw new ArgumentException("Project name must be a bounded identifier");
@@ -22,7 +22,7 @@ internal static class LocalProjectInitialization
             throw new IOException("Project directory name must be portable");
         string ns="Project."+name;
         var files=example?ReconstructionInputs.EditorExampleFiles(ns):ReconstructionInputs.InitialProjectFiles(ns);
-        if(viewPacks)ProjectViewPacks.Register(files);
+        if(viewPacks)ProjectViewPacks.Register(files,includeFunctions);
         if(emptyPack is not null)EmptyManagedPack.Add(files,ReconstructionInputs.ProjectFile,emptyPack);
         // Validate the fixed native declarations through the same approved
         // admission before creating anything. Never compile to initialize.

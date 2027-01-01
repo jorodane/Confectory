@@ -418,18 +418,22 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
             {
             var buttonFields=new JsonObject{["id"]=String(32),["label"]=String(32),["key"]=tool=="workspace_stage_widget"?String(64):Choice("Enter","Space","KeyA","KeyB"),
                 ["function"]=String(32),["input"]=String(32),["expression"]=String(512)};
-            if(tool=="workspace_stage_widget")buttonFields["signature"]=String(512);
+            if(tool=="workspace_stage_widget"){
+                buttonFields["signature"]=String(512);
+                buttonFields["binding"]=new JsonObject{["type"]="object",["required"]=new JsonArray("$ref","signature","arguments","result")};
+            }
             if(tool=="workspace_stage_widget")buttonFields["literals"]=new JsonObject{
                 ["type"]="array",["minItems"]=1,["maxItems"]=3,["items"]=new JsonObject{
                     ["type"]="object",["additionalProperties"]=false,["required"]=new JsonArray("name","literal"),
                     ["properties"]=new JsonObject{["name"]=String(32),["literal"]=new JsonObject{
                         ["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue}}}};
-            list.Add(Descriptor(tool,(tool=="workspace_stage_widget"?"Editable independent Widget document. To call an existing import, use one button with function, input and signature from blankPanel.actions instead of expression. input reads the state. For editable constants add literals with distinct input names and int32 values; refer to those names in expression, e.g. amount + step when input is amount. ":"Legacy generated entry. ")+"For workspace_list.blankPanel only. Propose a new int state, screen and "+(tool=="workspace_stage_widget"?"one or two":"two")+" button IDs, each with a distinct new public int function and key. Atomic owner review, no execution.",
+            list.Add(Descriptor(tool,(tool=="workspace_stage_widget"?"Editable independent Widget document. For typed buttons use {id,label,key,binding} from blankPanel.functions and blankPanel.wiring, without function, input or expression. To call an existing import, use one button with function, input and signature from blankPanel.actions instead of expression. input reads the state. For editable constants add literals with distinct input names and int32 values; refer to those names in expression, e.g. amount + step when input is amount. ":"Legacy generated entry. ")+"For workspace_list.blankPanel only. Propose a new int state, screen and "+(tool=="workspace_stage_widget"?"one or two":"two")+" button IDs, each with a distinct new public int function and key. Atomic owner review, no execution.",
                 new(){["revision"]=Revision(),["entry"]=String(512),["screen"]=String(32),["state"]=String(32),
+                    ["states"]=new JsonObject{["type"]="array",["maxItems"]=tool=="workspace_stage_widget"?16:0,["items"]=new JsonObject{["type"]="object"}},
                     ["type"]=Choice("int"),["initial"]=new JsonObject{["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue},
                     ["buttons"]=new JsonObject{["type"]="array",["minItems"]=tool=="workspace_stage_widget"?1:2,["maxItems"]=2,["items"]=new JsonObject{
                         ["type"]="object",["properties"]=buttonFields,
-                        ["required"]=tool=="workspace_stage_widget"?new JsonArray("id","label","key","function","input"):new JsonArray("id","label","key","function","input","expression"),["additionalProperties"]=false}}},
+                        ["required"]=tool=="workspace_stage_widget"?new JsonArray("id","label","key"):new JsonArray("id","label","key","function","input","expression"),["additionalProperties"]=false}}},
                 "revision","entry","screen","state","type","initial","buttons"));
             }
             JsonObject PortMoves()=>new(){["type"]="array",["maxItems"]=4,["items"]=new JsonObject{["type"]="object",
@@ -806,12 +810,19 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     }
                     else if(name is "workspace_stage_panel" or "workspace_stage_widget")
                     {
-                        Shape(args,"scopeId","projectId","revision","entry","screen","state","type","initial","buttons");
+                        Shape(args,"scopeId","projectId","revision","entry","screen","state","type","initial","buttons","states");
                         if(args["buttons"] is not JsonArray {Count:1 or 2} list||name=="workspace_stage_panel"&&list.Count!=2)throw new InvalidDataException();
                         string? signature=null;
+                        List<JsonElement> links=[];
                         FunctionCreation.Button ReadButton(JsonNode? node)
                         {
                             if(node is not JsonObject o)throw new InvalidDataException();
+                            if(name=="workspace_stage_widget"&&o["binding"] is JsonObject call){
+                                Shape(o,"id","label","key","binding");
+                                signature??=Text(call,"signature",512);
+                                links.Add(JsonSerializer.SerializeToElement(call));
+                                return new(Text(o,"id",32),Text(o,"label",32),Text(o,"key",64),Text(call,"$ref",512),"","");
+                            }
                             Shape(o,"id","label","key","function","input","expression","literals","signature");
                             if(o.ContainsKey("signature")){
                                 if(name!="workspace_stage_widget"||list.Count!=1||o.ContainsKey("expression")||o.ContainsKey("literals"))throw new InvalidDataException();
@@ -829,8 +840,19 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                             }
                             return new(Text(o,"id",32),Text(o,"label",32),Text(o,"key",64),Text(o,"function",32),Text(o,"input",32),signature==null?Text(o,"expression",512):"",constants);
                         }
-                        proposal=current.State.McpPanel(new(Text(args,"entry",512),Text(args,"screen",32),Text(args,"state",32),
-                            Text(args,"type",4),args["initial"]?.GetValue<int>()??throw new InvalidDataException(),list.Select(ReadButton).ToArray(),name=="workspace_stage_widget",signature),revision);
+                        var controls=list.Select(ReadButton).ToArray();
+                        var anchor=Text(args,"entry",512);
+                        if(args.ContainsKey("states")&&(links.Count==0||args["states"] is not JsonArray{Count:<=16})||
+                           links.Count!=0&&links.Count!=controls.Length)throw new InvalidDataException();
+                        var states=(args["states"] as JsonArray??new JsonArray()).Select(node=>{
+                            if(node is not JsonObject slot)throw new InvalidDataException();
+                            Shape(slot,"id","label","type","initial");
+                            return new FunctionCreation.StateDefinition(anchor,Text(slot,"id",32),Text(slot,"label",32),
+                                Text(slot,"type",8),JsonSerializer.SerializeToElement(slot["initial"]));
+                        }).ToArray();
+                        proposal=current.State.McpPanel(new(anchor,Text(args,"screen",32),Text(args,"state",32),
+                            Text(args,"type",4),args["initial"]?.GetValue<int>()??throw new InvalidDataException(),controls,name=="workspace_stage_widget",
+                            signature,links.Count==0?null:new(states,links.ToArray())),revision);
                     }
                     else if(name=="workspace_stage_function"&&args.ContainsKey("bodies"))
                     {

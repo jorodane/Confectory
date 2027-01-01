@@ -1141,6 +1141,10 @@ body:has(#office-host:not([hidden]) .is-map-open) :is(#shared-helpers,#shared-ch
 .kind-row>input,.kind-row>select{flex:1;min-width:0}
 .kind-row input[aria-invalid=true]{border-color:#df9270}
 .kind-row:focus-visible{outline:2px solid var(--accent)}
+.first-view-pins, .first-view-pins fieldset {min-width:0;max-width:100%;box-sizing:border-box;padding:6px;border:1px solid #7776}
+.first-view-pins label {display:block;margin:4px 0}
+.first-view-pins :is(select,input:not([type=checkbox])) {display:block;min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+.first-view-pins [hidden] {display:none!important}
 </style>
 
 <style>
@@ -8291,6 +8295,8 @@ function refreshCompositionPicker(field){
     const screen=form.mode.value==='screen';
     for(const control of [form.target,form.template,form.menu,form.main])control.closest('label').hidden=active||screen;
     if(form.action){
+      field.firstPins.box.hidden=!screen;
+      field.firstPins.box.disabled=readonly;
       for(const control of [form.action,form.state,form.initial,form.control,form.key])control.closest('label').hidden=!screen;
       form.name.placeholder=screen?'버튼에 표시할 글자':'비우면 상속';
     }
@@ -8492,10 +8498,130 @@ function callValueCaption(value){
 function refreshCallValue(field){
   if(field.pinValue)field.pinValue.textContent=(field.dirty?'초안 · ':'')+callValueCaption(bindingDraft(field));
 }
+// Author the first Action with the same typed value and destination controls
+// as later edits. Local names become stable IDs only in the confirmed plan.
+function firstViewPins(host,form,notify){
+  const box=document.createElement('fieldset'),slots=[],stateRows=document.createElement('div');
+  box.className='first-view-pins';host.append(box);box.hidden=true;
+  const row=(parent,title,node)=>{
+    const label=document.createElement('label');label.style.display='block';label.textContent=title;
+    label.append(node);parent.append(label);return node;
+  };
+  const addState=row(box,'상태 추가',document.createElement('select'));
+  addState.append(new Option('타입 선택',''),...['int','bool','string'].map(t=>new Option(t,t)));
+  box.append(stateRows);
+  const localStates=()=>[{id:form.state.value,type:'int'},...slots.map(s=>({id:s.name.value,type:s.type}))].filter(s=>validCreationName(s.id)).map(s=>({...s,name:s.id}));
+  let spec,actions=[];
+  function refresh(){
+    for(const action of actions)action.refresh();
+    addState.disabled=!spec||slots.length>=spec.stateLimit;
+  }
+  form.state.addEventListener('input',refresh);
+  addState.onchange=()=>{
+    const type=addState.value;if(!type||slots.length>=spec.stateLimit)return;
+    addState.value='';
+    const group=document.createElement('fieldset');stateRows.append(group);
+    const name=row(group,'상태 이름 · '+type,document.createElement('input'));
+    const editor=FunctionInputs.create({type,name:'초깃값'},{initial:type==='int'?0:type==='bool'?false:''});
+    row(group,'초깃값',editor.input);
+    const slot={name,type,editor};slots.push(slot);
+    name.oninput=refresh;
+    group.append(button('−',()=>{slots.splice(slots.indexOf(slot),1);group.remove();refresh();notify()}));
+    refresh();notify();name.focus();
+  };
+  const fixed=(parent,input,title)=>{
+    const label=input.closest('label');parent.append(label);
+    if(title)label.firstChild.textContent=title;
+  };
+  function event(parent,control,key,caption,select){
+    const pins=document.createElement('div');parent.append(pins);
+    let fn,inputs=[],outputs=[],result,options=[];
+    function refresh(){
+      for(const [el,type] of options){
+        const old=el.value,keep=el.querySelector('option[value=literal]');
+        el.replaceChildren();callStateOptions(el,{states:localStates(),local:true},type);
+        if(keep)el.append(keep);
+        if([...el.options].some(o=>o.value===old))el.value=old;
+        el.onchange?.();
+      }
+    }
+    function choose(){
+      pins.replaceChildren();inputs=[];outputs=[];result=null;options=[];
+      fn=spec?.functions.find(f=>f.id===select.value);
+      if(!fn)return;
+      const states={states:localStates(),local:true};
+      const port=(label,type)=>{
+        const el=row(pins,label+' · '+type,document.createElement('select'));
+        options.push([el,type]);return el;
+      };
+      inputs=fn.inputs.map(a=>{
+        const el=port(a.name,a.type);el.dataset.callInput=a.name;
+        const arg=callArgumentEditor(states,fn,a,a.name,el,null);
+        arg.fixed.dataset.callLiteral=a.name;pins.append(arg.fixed);
+        return arg.read;
+      });
+      const destination=(name,type)=>{
+        const el=port(name,type);callStateOptions(el,states,type);
+        if(states.states.filter(s=>s.type===type).length===1)el.selectedIndex=1;
+        return el;
+      };
+      result=destination('반환값',fn.result);result.dataset.callResult='return';
+      outputs=fn.outputs.map(pin=>{
+        const el=destination(pin.name,pin.type);el.dataset.callOutput=pin.name;
+        return ()=>({name:pin.name,state:el.value});
+      });
+      if(fn.targets){
+        const note=document.createElement('small');
+        note.textContent=Object.entries(fn.targets).map(([target,body])=>target+' → '+body).join(' · ');pins.append(note);
+      }
+    }
+    select.oninput=choose;
+    return {refresh,update(){
+      const previous=select.value,contract=fn?.signature;
+      select.replaceChildren(new Option(spec?.functions.length?'기능 선택':'사용할 수 있는 공개 기능이 없습니다',''),
+        ...(spec?.functions||[]).map(f=>new Option((f.packVersion?f.id.replace(/^Confectory\./,'')+' v'+f.packVersion:shortName(f.id))+' '+f.signature,f.id)));
+      if(spec?.functions.some(f=>f.id===previous&&f.signature===contract&&f.packVersion===fn?.packVersion)){select.value=previous;return}
+      choose();
+    },read(){
+      if(!fn||!spec.functions.some(f=>f.id===fn.id&&f.signature===fn.signature&&f.packVersion===fn.packVersion))throw Error('사용할 기능을 선택하세요.');
+      if(!validCreationName(control.value)||!caption.value.trim()||caption.value.length>32)throw Error('입력 이름과 표시 이름을 확인하세요.');
+      const writes=outputs.map(read=>read());validateCallWrites(result.value,writes);
+      const call={$ref:fn.id,signature:fn.signature,arguments:inputs.map(read=>read()),result:result.value};
+      if(fn.packVersion)call.packVersion=fn.packVersion;
+      if(writes.length)call.outputs=writes;
+      return {button:{Id:control.value,Key:key.value,Label:caption.value,Function:fn.id,Input:'',Expression:''},call};
+    }};
+  }
+  for(const el of [form.control,form.key,form.name,form.action])fixed(box,el,el===form.action?'기능':'');
+  actions.push(event(box,form.control,form.key,form.name,form.action));
+  const another=document.createElement('input');another.type='checkbox';row(box,'두 번째 입력',another);
+  const second=document.createElement('fieldset');second.hidden=true;box.append(second);
+  const id=row(second,'입력 이름',document.createElement('input')),key=row(second,'입력',form.key.cloneNode(true)),
+    name=row(second,'표시 이름',document.createElement('input')),fn=row(second,'기능',document.createElement('select'));
+  key.removeAttribute('data-part');key.value='Space';
+  actions.push(event(second,id,key,name,fn));another.onchange=()=>{second.hidden=!another.checked};
+  return {box,update(next){spec=next;actions.forEach(a=>a.update());refresh()},
+    reset(){slots.splice(0);stateRows.replaceChildren();id.value=name.value=fn.value='';key.value='Space';another.checked=false;second.hidden=true;
+      spec=null;actions.forEach(a=>a.update())},
+    draft(){return [...box.querySelectorAll('input,select,textarea')].map(c=>c.type==='checkbox'?c.checked:c.value)},
+    read(){
+      const Screen=form.identifier.value,State=form.state.value;
+      const ids=[Screen,State,...slots.map(s=>s.name.value)];
+      const selected=actions.slice(0,another.checked?2:1).map(a=>a.read());
+      ids.push(...selected.map(a=>a.button.Id));
+      if(!ids.every(validCreationName)||new Set(ids).size!==ids.length)throw Error('서로 다른 이름을 사용하세요. 첫 글자는 영문 대문자, 이후에는 소문자와 숫자를 사용합니다.');
+      if(!form.initial.value||!form.initial.checkValidity())throw Error('정수 초깃값을 확인하세요.');
+      if(another.checked&&key.value===form.key.value)throw Error('서로 다른 입력을 선택하세요.');
+      const States=slots.map(s=>({Root:spec.entry,Id:s.name.value,Label:s.name.value,Type:s.type,Initial:s.editor.read()}));
+      return {Entry:spec.entry,Screen,State,Initial:Number(form.initial.value),Type:'int',Widget:true,
+        Buttons:selected.map(a=>a.button),ExistingSignature:selected[0].call.signature,Wiring:{States,Calls:selected.map(a=>a.call)}};
+    }};
+}
+
 function callStateOptions(select,spec,type){
   select.append(new Option('선택하세요',''));
   for(const s of spec.states.filter(s=>s.type===type))
-    select.append(new Option(s.name+' · 확정 초기값 '+JSON.stringify(s.initial)+' · '+s.id,s.id));
+    select.append(new Option(spec.local?s.name:s.name+' · 확정 초기값 '+JSON.stringify(s.initial)+' · '+s.id,s.id));
 }
 // The individual pin and the complete binding dialog edit the same typed
 // argument. In particular, interval constraints apply at both entry points.
@@ -9152,7 +9278,7 @@ function clean(field){
     const value=field.saved.value,encode=value=>value===null?'@inherit':value===''?'@none':value;
     if(field.type==='view-composition'){fillComposition(field.viewForm,JSON.parse(value));}
     else if(field.type==='view-create'){field.viewForm.identifier.value='';field.viewForm.name.value='';field.viewForm.template.value='';field.viewForm.menu.value='element-view-card';field.viewForm.main.value='@inherit';
-      if(field.viewForm.action){for(const key of ['state','control','action'])field.viewForm[key].value='';field.viewForm.initial.value='0';field.viewForm.key.selectedIndex=0}
+      if(field.viewForm.action){field.firstPins.reset();for(const key of ['state','control','action'])field.viewForm[key].value='';field.viewForm.initial.value='0';field.viewForm.key.selectedIndex=0}
       if(field.viewForm.mode){field.viewForm.mode.value='leaf';field.viewForm.layout.value='base-ui-stack';field.viewForm.children.value='';field.viewForm.module.value='';field.viewForm.compositionMain.value=''}}
     else{field.viewForm.name.value=value.name??'';field.viewForm.menu.value=encode(value.menu);field.viewForm.main.value=encode(value.main)}
   }else if(field.typedForm){
@@ -9310,7 +9436,7 @@ function addField(row,name,saved){
   const input=document.createElement(modPolicy?'input':group?'fieldset':rigDocumentType(saved.type)?'textarea':['source','local-create','insert-code','target-body','target-graph','provider-create','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder','execution-enum-edit','node-contract-edit','async-node-edit','information-return-contract','captured-wrapper-edit','root-async-edit','root-branches-edit','private-owner-structure'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
     (name==='$view-composition-module'||['bool','compound','cell-presence','local-presence','route','enum','reference','module-provider','module-attachment','module-override','module-parent','module-member'].includes(saved.type))||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   if(name==='$view-composition-module')input.append(new Option('기본 배치',''),...(saved.compositionModules||[]).map(id=>new Option(shortName(id),id)));
-  let bindingForm=null,typedForm=null,viewForm=null;
+  let bindingForm=null,typedForm=null,viewForm=null,firstPins=null;
   if(saved.type==='typed-data'){
     label.textContent=(saved.isDefault?'기본값 · ':saved.isPath?'독립 멤버 · ':saved.isGroup?'전체 구조 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
     if(saved.referenceList)label.textContent=saved.dataField;
@@ -9548,18 +9674,13 @@ function addField(row,name,saved){
           const wrap=document.createElement('label');wrap.textContent=caption;
           const el=viewForm[part];el.dataset.part='view-'+part;wrap.append(el);controls.append(wrap);
         }
+        firstPins=firstViewPins(controls,viewForm,()=>input.oninput());
         let epoch=0;
-        const update=data=>{
-          const selected=action.value,options=data?.firstView?.actions||[];
-          action.replaceChildren(new Option(options.length?'기능 선택':'진입점으로 가져온 int → int 기능 필요',''),
-            ...options.map(a=>new Option(a.function+' ('+a.input+' · int) → int',a.function)));
-          if(options.some(a=>a.function===selected))action.value=selected;
-          field.screenSpec=data;
-        };
+        const update=data=>{firstPins.update(data?.firstView);field.screenSpec=data};
         mode.addEventListener('input',async()=>{
           const serial=++epoch,owner=session;
           if(mode.value!=='screen')return;
-          update(null);
+          field.screenSpec=null;
           try{
             const snapshot=await readSnapshot(row.id);
             if(owner===session&&serial===epoch&&documents.get(row.id)===row)update(snapshot.fields[nameKey]);
@@ -9621,6 +9742,7 @@ function addField(row,name,saved){
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
   const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,kindCreateForm,contractForm,compoundForm,bindingForm,bindingOwner:saved.bindingOwner,bindingName:saved.bindingName,bindingLabel:label,typedForm,viewForm,isTypedGroup:!!saved.isGroup,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,bodyGroupOwner:saved.bodyGroupOwner??null,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  if(firstPins)field.firstPins=firstPins;
   if(kindCreateForm||saved.type==='kind-members')mountKindRows(field,label);
   if(contractForm||saved.type==='module-requirements'||saved.type==='information-fields'){
     field.contractRows=document.createElement('div');
@@ -9824,6 +9946,7 @@ function draftControls(field){
     ...(f.mode.value==='set'?{setSource:f.setBinding.value,setText:f.setValue?.value??'',setType:f.setType}:{}),
     arguments:f.bindings.map(b=>({name:b.arg.name,choice:b.binding.value,value:b.value.value}))};}
   if(field.schema)raw.schema={name:field.schema.name.value,type:field.schema.type.value,value:field.schema.value.value};
+  if(field.firstPins)raw.firstPins=field.firstPins.draft();
   if(field.viewForm)raw.view=Object.fromEntries(Object.entries(field.viewForm).map(([name,c])=>[name,c.value]));
   if(field.semanticForm)raw.semantic=Object.fromEntries(Object.entries(field.semanticForm).map(([name,c])=>[name,c.value]));
   if(field.kindCreateForm)raw.kind=Object.fromEntries(Object.entries(field.kindCreateForm).map(([name,c])=>[name,c.value]));
@@ -17688,17 +17811,11 @@ async function propose(field,negotiation=null,afterSave=null,replacePicture=unde
   if(!connected||checkpointStarting||restoringDrafts||field.row.reloading||field.pending||field.incoming||field.workerGroupLock||!field.dirty||!available(field)||checkpointStale(field))return;
   if(field.type==='view-create'&&field.viewForm.mode.value==='screen'){
     const form=field.viewForm,spec=field.screenSpec,definition=spec?.firstView;
-    const action=definition?.actions?.find(a=>a.function===form.action.value);
-    if(!action||workerGroup||tableGroup){field.state.textContent='확정된 기능과 편집 상태를 확인하세요.';return}
-    const Screen=form.identifier.value,State=form.state.value,Id=form.control.value,Label=form.name.value,Key=form.key.value;
-    const names=[Screen,State,Id,action.function];
-    if(!names.every(validCreationName)||new Set(names).size!==names.length||!Label.trim()||Label.length>32||
-        !form.initial.value||!form.initial.checkValidity()){
-      field.state.textContent='화면·변수·입력·기능 이름은 서로 달라야 합니다. 표시 글자와 정수 초깃값을 확인하세요.';return;
-    }
-    const command={screenView:{Entry:definition.entry,Screen,State,Initial:Number(form.initial.value),Type:'int',Widget:true,
-      Buttons:[{Id,Label,Key,Function:action.function,Input:action.input,Expression:''}],ExistingSignature:action.signature}};
-    const stamp=()=>Object.values(form).map(c=>c.value).join('\0'),before=stamp();
+    if(!definition||workerGroup||tableGroup){field.state.textContent='확정된 기능과 편집 상태를 확인하세요.';return}
+    let command;
+    try{command={screenView:field.firstPins.read()}}
+    catch(error){field.state.textContent=error.message;return}
+    const stamp=()=>JSON.stringify([Object.values(form).map(c=>c.value),field.firstPins.draft()]),before=stamp();
     const current=()=>field.screenSpec===spec&&before===stamp()&&documents.get(field.row.id)===field.row;
     return saveOwnerFunction('game-panel',{id:definition.entry,field:'body:common',version:spec.entryVersion},command,spec.revision,field.state,current,()=>{
       if(!current())return;

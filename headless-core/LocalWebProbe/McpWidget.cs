@@ -148,9 +148,12 @@ internal sealed partial class FunctionCreation
         // snapshot verification do we emit a typed lookup in the verified data.
         string Published(string id,string type,JsonElement value)
         {
-            if(!InitialValue(type,value))throw new InvalidDataException("Invalid widget value");
-            publication!.Add(id,System.Text.Json.Nodes.JsonValue.Create(value));
-            var getter=type switch{"int"=>"GetInt32()","bool"=>"GetBoolean()","string"=>"GetString()!",_=>throw new InvalidDataException()};
+            bool array=Confectory.Headless.Legacy.ValueArrayContract.Supports(type);
+            if(array)Confectory.Headless.Legacy.ValueArrayContract.Decode(type,value);
+            else if(type=="title"?value.ValueKind!=JsonValueKind.String||!WidgetLayouts.ValidDocumentTitle(value.GetString()):type=="digest"?value.ValueKind!=JsonValueKind.String||value.GetString()!.Length!=64:!InitialValue(type,value))throw new InvalidDataException("Invalid widget value");
+            publication!.Add(id,array?System.Text.Json.Nodes.JsonNode.Parse(value.GetRawText()):System.Text.Json.Nodes.JsonValue.Create(value));
+            if(array)return "global::System.Text.Json.JsonSerializer.Deserialize<"+type+">(((global::System.Text.Json.JsonElement)global::System.AppContext.GetData(\"Confectory.Publication.Values.v1\")!).GetProperty("+JsonSerializer.Serialize(id)+"))!";
+            var getter=type switch{"int"=>"GetInt32()","bool"=>"GetBoolean()","string" or "digest" or "title"=>"GetString()!",_=>throw new InvalidDataException()};
             return "((global::System.Text.Json.JsonElement)global::System.AppContext.GetData(\"Confectory.Publication.Values.v1\")!).GetProperty("+JsonSerializer.Serialize(id)+")."+getter;
         }
         string Initialize(string id)
@@ -160,8 +163,8 @@ internal sealed partial class FunctionCreation
         }
         Call? Route(string id,JsonElement value)=>publication==null?ResolveCall(value):
             ResolveCall(value,publish:(pin,type,literal)=>Published(id+"#argument:"+pin,type,literal));
-        if(Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
-            Buttons(p).Any(b=>Read(Control(p,b),"Action").TryGetProperty("waitMilliseconds",out _)||Read(Control(p,b),"Action").TryGetProperty("frameContract",out _))||Displays(Read(Root(p),DisplayField)) is {Length:>0})return EmitPages(Read,Initialize,Route);
+        if(p.ExistingSignature!=null||Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
+            Buttons(p).Any(b=>Read(Control(p,b),"Action").TryGetProperty("waitMilliseconds",out _)||Read(Control(p,b),"Action").TryGetProperty("frameContract",out _))||Displays(Read(Root(p),DisplayField)) is {Length:>0})return EmitPages(Read,Initialize,Route,publication==null?null:Published);
         var calls=new List<string?>();
         var enabled=new List<string?>();
         var destinations=new List<StateDefinition?>();

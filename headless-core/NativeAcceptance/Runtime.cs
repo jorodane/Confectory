@@ -234,6 +234,7 @@ sealed class Browser: IAsyncDisposable
         }
         catch{await b.DisposeAsync();throw;}
     }
+    public sealed class TargetDetached(string method):IOException("Target detached during "+method);
     public async Task<JsonNode> Send(string method,object? parameters=null,string? session=null,Action<JsonNode>? observe=null)
     {
         int id=++sequence;
@@ -249,6 +250,10 @@ sealed class Browser: IAsyncDisposable
             do{part=await socket.ReceiveAsync(new ArraySegment<byte>(buffer),timeout.Token);if(part.MessageType==WebSocketMessageType.Close)throw new IOException("Chromium connection closed");data.Write(buffer,0,part.Count);}while(!part.EndOfMessage);
             var response=Check.Parse(Encoding.UTF8.GetString(data.ToArray()));
             if(response["id"]?.GetValue<int>()!=id){
+                // A window can close from its own mouseup handler before CDP
+                // replies. Never wait on that session until the shared socket aborts.
+                if(session!=null&&response["method"]?.GetValue<string>()=="Target.detachedFromTarget"&&
+                   response["params"]?["sessionId"]?.GetValue<string>()==session)throw new TargetDetached(method);
                 if(observe!=null&&response["sessionId"]?.GetValue<string>()==session)observe(response);
                 continue;
             }

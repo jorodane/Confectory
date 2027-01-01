@@ -1042,11 +1042,20 @@ function card(project){
     toggle.type='checkbox';toggle.dataset.projectPacks=project.id;
     toggle.checked=!!project.includePacks;toggle.disabled=opening.has(project.id);
     const show=()=>summary.textContent='프로젝트에 사용할 팩 · '+(toggle.checked?'포함됨':'로컬');
-    toggle.onchange=()=>{project.includePacks=toggle.checked;show()};show();
+    const functions=document.createElement('input'),extra=document.createElement('label');
+    functions.type='checkbox';functions.dataset.functionPacks=project.id;
+    functions.checked=!!project.includeFunctions;functions.disabled=toggle.disabled||!toggle.checked;
+    functions.onchange=()=>{project.includeFunctions=functions.checked};
+    extra.append(functions,' 계산과 언어 · '+project.functionPacks.join(' · '));
+    toggle.onchange=()=>{
+      project.includePacks=toggle.checked;functions.disabled=!toggle.checked;
+      if(!toggle.checked)project.includeFunctions=functions.checked=false;
+      show();
+    };show();
     choice.append(toggle,' UIOrder + RunSurface · 입력과 화면');
     list.textContent=project.viewPacks.map(id=>id.replace('Confectory.','')).join(' · ');
     list.style.cssText='display:block;overflow-wrap:anywhere';
-    packs.append(summary,choice,list);card.insertBefore(packs,open);
+    packs.append(summary,choice,list,extra);card.insertBefore(packs,open);
   }
   if(project.template&&!project.available&&!project.creatorLocked&&!editors.has(project.id)){
     const create=button('참고 그림과 만들기…',()=>projectPictures.create(project));
@@ -1904,7 +1913,7 @@ async function openProject(id,fromPacks=false){
   opening.add(id);renderCatalog();status('프로젝트 확인 중…');
   try{
     const creating=project.template&&!project.available&&project.viewPacks?.length;
-    const result=await request(creating?'/home/open-new':'/home/open',{id,...(creating&&project.includePacks?{packs:project.viewPacks}:{})});
+    const result=await request(creating?'/home/open-new':'/home/open',{id,...(creating&&project.includePacks?{packs:project.includeFunctions?project.viewPacks.concat(project.functionPacks):project.viewPacks}:{})});
     const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
     const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,size:165,restore:165,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
     frame.onload=()=>{frame.removeAttribute('data-flow-dialog');frame.contentWindow.postMessage({kind:'home-connect',id,token:result.token},location.origin)};
@@ -2336,7 +2345,7 @@ const projectPictures=(()=>{
     try{
       if(mode==='create'){
         const project=homeCatalog.projects.find(item=>item.id===id);
-        await request('/home/open-new',{id,...(project?.includePacks?{packs:project.viewPacks}:{})});project.available=true;created=true;
+        await request('/home/open-new',{id,...(project?.includePacks?{packs:project.includeFunctions?project.viewPacks.concat(project.functionPacks):project.viewPacks}:{})});project.available=true;created=true;
       }
       const command=resourceId();
       if(item)await request(path+'/import',{id,revision,command,item});

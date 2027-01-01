@@ -18,7 +18,7 @@ internal sealed partial class FunctionCreation
         "bool"=>value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         "string"=>value.ValueKind==JsonValueKind.String&&SafeLabel(value.GetString()),_=>false};
     internal string[] WidgetActions(string id)=>installed is {} p&&!RequiresBinding(id)?
-        Buttons(p).Where(b=>b.Literals==null&&ValueType(Control(p,b))==ValueType(id)).Select(b=>ContractTarget(b.Function).ObjectId).ToArray():[];
+        Buttons(p).Where(b=>!RequiresBinding(Control(p,b))&&b.Literals==null&&ValueType(Control(p,b))==ValueType(id)).Select(b=>ContractTarget(b.Function).ObjectId).ToArray():[];
     static int Height(Panel page,int index)=>index<page.Buttons.Length?54:36;
     static bool Separate(Panel page,int[] tops)=>tops.Select((top,i)=>tops.Take(i).Select((y,j)=>top>=y+Height(page,j)||y>=top+Height(page,i)).All(x=>x)).All(x=>x);
     internal bool VisibleScreenFunction(string id,Func<RevisionTarget,bool> visible)=>

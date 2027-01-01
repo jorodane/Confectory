@@ -68,6 +68,18 @@
     <EmbeddedResource Include="../../packs/element-view/*.cpack;../../packs/element-view/*.celem;../../packs/element-view/*.csbody">
       <LogicalName>NativeElementView.packs/element-view/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/integer-range/*.cpack;../../packs/integer-range/*.celem;../../packs/integer-range/*.csbody">
+      <LogicalName>ProjectPacks.integer-range/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/integer-offset/*.cpack;../../packs/integer-offset/*.celem;../../packs/integer-offset/*.csbody">
+      <LogicalName>ProjectPacks.integer-offset/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/integer-scale/*.cpack;../../packs/integer-scale/*.celem;../../packs/integer-scale/*.csbody">
+      <LogicalName>ProjectPacks.integer-scale/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/language/*.cpack;../../packs/language/*.celem;../../packs/language/*.csbody">
+      <LogicalName>ProjectPacks.language/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/window-placement/*.cpack;../../packs/window-placement/*.celem;../../packs/window-placement/*.csbody">
       <LogicalName>ProjectPacks.window-placement/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

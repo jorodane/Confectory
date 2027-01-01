@@ -297,7 +297,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null,WorkerSubmission? Document=null,string? ReplacePicture=null,BindVersions? Binding=null,long? VariantRigVersion=null,string? PoseJoint=null,RigAssetCatalog.NewMotion? CreateMotion=null,long? LinearRevision=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string? viewApproval=null)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string[]? viewApprovals=null)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -322,10 +322,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     if(baseline.Reconstruction?.Selection is not { } selection||
                         (closedDataOnly?selection.Authored||selection.ObjectSchema!=ObjectCreationSpec.DataScope:
                             !selection.Authored||!ObjectCreationSpec.Integrated(selection.ObjectSchema))||
-                        (baseline.Reconstruction.Approval!=expectedHomeApproval&&(viewApproval is null||baseline.Reconstruction.Approval!=viewApproval))||
+                        (baseline.Reconstruction.Approval!=expectedHomeApproval&&viewApprovals?.Contains(baseline.Reconstruction.Approval)!=true)||
                         (!restoringResources&&(selection.ManagedPacks!=expectedManagedPacks||selection.ManagedAuthoring!=expectedManagedAuthoring)))
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
-                    homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=baseline.Reconstruction.Approval;ViewPacksSelected=viewApproval!=null&&homeApproval==viewApproval;
+                    homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=baseline.Reconstruction.Approval;ViewPacksSelected=viewApprovals?.Contains(homeApproval)==true;
                     homeProjection=baseline;homeIdentity=scope;
                     if(admission?.Inputs!=null&&ReferenceEquals(admission.Inputs,baseline.Reconstruction))
                         homeAuthored=admission.Authored;
@@ -6152,15 +6152,15 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         internal string[]? InputKeys=>InputRoutes?.Keys.Order(StringComparer.Ordinal).ToArray();
     }
     internal bool ViewPacksSelected {get;}
-    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string? viewApproval=null)
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string[]? viewApprovals=null)
     {
-        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources,closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,viewApproval:viewApproval);}
+        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources,closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,viewApprovals:viewApprovals);}
         catch(RevisionCheckpointRestoreException) when(!create)
         {
             // A partially applied semantic index is never reused. Fresh
             // admission acquires the original writer lease and validates
             // every authoritative frame with the original replay path.
-            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback",closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,viewApproval:viewApproval);
+            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback",closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,viewApprovals:viewApprovals);
         }
     }
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;

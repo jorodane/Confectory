@@ -105,10 +105,12 @@ internal sealed partial class FunctionCreation
 {
     // Lower the confirmed documents to the same player loop. A transition
     // changes only the active document after the current call returns.
-    string EmitPages(Func<string,string,JsonElement> read,Func<string,string> initialize,Func<string,JsonElement,Call?> route)
+    string EmitPages(Func<string,string,JsonElement> read,Func<string,string> initialize,Func<string,JsonElement,Call?> route,Func<string,string,JsonElement,string>? publish)
     {
         static string Q(string text)=>JsonSerializer.Serialize(text);
         static string Strings(IEnumerable<string> values)=>string.Join(",",values.Select(Q));
+        string Data(string id,string field,string type)=>publish?.Invoke(id+"#layout:"+field,type,read(id,field))??QRaw(read(id,field));
+        static string QRaw(JsonElement value)=>JsonSerializer.Serialize(value);
         var docs=AllPages().ToArray();
         var inputMap=MapInputs(t=>read(t.ObjectId,t.FieldId))??throw new InvalidDataException("Invalid input actions");
         var aliases=inputMap.Physical.Routes.Where(pair=>pair.Key!=pair.Value).Select(pair=>Q(pair.Key)+"=>"+Q(pair.Value)).ToArray();
@@ -122,7 +124,7 @@ internal sealed partial class FunctionCreation
             if(label!=null)caption.Append("+"+Q(" / "+label+" = ")+"+state_"+name);
         }
         foreach(var page in docs)Variable(Root(page),DefaultSymbol(page),"int",null);
-        foreach(var (id,d) in instances)if(!Archived(id))Variable(id,Symbol(d),d.Type,d.Label+" ["+d.Id+"]");
+        foreach(var (id,d) in instances)if(!Archived(id))Variable(id,Symbol(d),d.Type,d.Label==d.Id?d.Id:d.Label+" ["+d.Id+"]");
         foreach(var link in bindings.Where(b=>b.Source==null))
             Variable(Control(installed!,link.Button),link.State,link.Type,link.State);
         var enabledStates=new List<string?>();
@@ -141,7 +143,7 @@ internal sealed partial class FunctionCreation
                 if(location<0||location==buttons[index].n)throw new InvalidDataException("Unknown navigation");
                 enabledStates.Add(null);
                 actions.AppendLine($"case {index}: page={location};break;");
-                labels.Add(Q(b.Key+"  "+read(id,"Text").GetString()));
+                labels.Add(Q(b.Key+"  ")+"+"+Data(id,"Text","string"));
                 continue;
             }
             var action=route(id,value);
@@ -168,13 +170,13 @@ internal sealed partial class FunctionCreation
                 starts.AppendLine(action.BeginFrame(index,transition,Route("onFault"),Route("onCanceled")));
             }
             else actions.AppendLine("case "+index+": "+code+transition+"break;");
-            labels.Add(Q(b.Key+"  "+read(id,"Text").GetString()+" / "+read(result,"State").GetString()+
-                (instances.TryGetValue(result,out var state)?" ["+state.Id+"]":"")+" = ")+"+"+symbol);
+            labels.Add(Q(b.Key+"  ")+"+"+Data(id,"Text","string")+"+"+Q(" / "+read(result,"State").GetString()+
+                (instances.TryGetValue(result,out var state)&&state.Label!=state.Id?" ["+state.Id+"]":"")+" = ")+"+"+symbol);
         }
         string Each(Func<Panel,string> value)=>string.Join(",",docs.Select((p,i)=>i+" => "+value(p)));
         var guard=ButtonGuard(enabledStates.ToArray());
         string spec=JsonSerializer.Serialize(buttons.Select(b=>new{b.id,b.n,key=read(b.id,"KeyCode"),y=read(b.id,"Y"),call=read(b.id,"Action")}));
-        var display=DisplayCode(docs,read);
+        var display=DisplayCode(docs,read,publish);
         int[]? waits=buttons.Select(b=>read(b.id,"Action").TryGetProperty("waitMilliseconds",out var ms)?ms.GetInt32():0).ToArray();
         if(starts.Length==0&&!waits.Any(ms=>ms>0))waits=null;
         var interruptible=buttons.Select((b,i)=>(b.id,i)).Where(b=>read(b.id,"Action").TryGetProperty("cancelOnRepeat",out var flag)&&flag.ValueKind==JsonValueKind.True)
@@ -185,10 +187,10 @@ internal sealed partial class FunctionCreation
         var keys=new[]{ {{Strings(buttons.Select(x=>inputMap.Logical[x.id]))}} };
         var enabled=new[]{ {{Strings(inputMap.Logical.Values.Distinct())}} };
         int[] owners={ {{string.Join(",",buttons.Select(x=>x.n))}} };
-        int[] positions={ {{string.Join(",",buttons.Select(x=>read(x.id,"Y").GetInt32()))}} };
+        int[] positions={ {{string.Join(",",buttons.Select(x=>Data(x.id,"Y","int")))}} };
         int[] heights={ {{string.Join(",",buttons.Select(x=>x.height))}} };
         int Current()=>page switch { {{Each(p=>"state_"+DefaultSymbol(p))}}, _=>throw new InvalidOperationException() };
-        string Caption()=>(page switch { {{Each(p=>Q(read(Root(p),"DocumentTitle").GetString()+(docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = ")))}}, _=>"" })+Current(){{caption}}{{display.Extra}};
+        string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = ")))}}, _=>"" })+Current(){{caption}}{{display.Extra}};
         string Label(int i)=>i switch { {{string.Join(",",labels.Select((s,i)=>i+" => "+s))}}, _=>"" };
         string Legend(){
             string line="";
@@ -207,6 +209,7 @@ internal sealed partial class FunctionCreation
         string top="(owners[i]==page?positions[i]*(h-54)/246:-500)";
         string buttonLabel=interruptible.Length==0?"Label(i)":"FrameLabel(i)";
         return codeText.ReplaceLineEndings("\n")+"\n"+EmitPlayer(spec,"keys.Length",top,"heights[i]",
-            "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible);
+            "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible,
+            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))));
     }
 }
