@@ -187,6 +187,28 @@ internal sealed partial class TargetCollaborationProbe
         s.RootRequest=new(token,journal.Revision,rigAssets.RootOwner,rigAssets.Primary?.Rig?.ObjectId,ids[0],ids[1],ids.ElementAtOrDefault(2));
         return Results.Json(s.RootRequest);
     }
+    IResult ModelBones(Session s,Guid token,string? id,string? hash)
+    {
+        if(!MayStartRig(s))return Results.StatusCode(403);
+        if(s.RootRequest is not {} plan||plan.Token!=token||plan.Revision!=journal.Revision)
+            return Results.Conflict(new{error="뼈대 생성 위치가 변경되었습니다."});
+        try{
+            var ledger=Resources(false);
+            if(id==null&&hash==null)return Results.Json(ledger?.Models(".fbx")??[]);
+            if(id!=null&&hash!=null&&ledger!=null)return Results.Json(ledger.FbxJoints(id,hash));
+        }catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){}
+        return Results.Conflict(new{error="현재 모델 자료와 읽기 권한을 확인하세요."});
+    }
+    // Assistants may inspect bytes they supply. An MCP grant alone never
+    // gives access to the owner's file catalog, root plans or private poses.
+    internal object InspectFbx(string encoded)
+    {
+        lock(gate){
+            if(!FullRole(McpRole())||rigAssets is not {CanStart:true})throw new InvalidOperationException();
+            return FbxSkeleton.Extract(Convert.FromBase64String(encoded));
+        }
+    }
     IResult SaveRig(Session s,RootSave request)
     {
         if(!MayStartRig(s))return Results.StatusCode(403);

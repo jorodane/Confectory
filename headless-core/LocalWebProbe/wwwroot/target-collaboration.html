@@ -868,6 +868,7 @@ dialog[data-root-rig] p{overflow-wrap:anywhere}
 .glb-preview details{max-height:10em;overflow:auto}
 .glb-preview canvas{width:100%;height:auto;border-radius:5px}
 .glb-preview small{color:#bdd9e9}
+.glb-preview .rig-planes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .glb-preview select{width:100%}
 dialog[data-root-rig] input:not([type=checkbox]){min-width:0;width:100%;box-sizing:border-box}
 dialog[data-root-rig] [role=status]{display:block;min-height:2em;margin:.5em 0}
@@ -2832,9 +2833,9 @@ function pictureThumbnails(list,path,current,denied){
   }};
 }
 async function managedSourcePicker({anchor,title,eligible,original,choices,commit,canClear=!!original,
-  path='/api/rig/picture-read',verify,restore,waveId}){
-  const label=waveId?'소리':'그림',format=waveId?'WAV':'PNG';
-  const describe=waveId?item=>assetLocation(item)+' · '+(item.samples/16000)+'초 · '+item.id.slice(0,8):
+  path='/api/rig/picture-read',verify,restore,waveId,model}){
+  const label=model?'모델':waveId?'소리':'그림',format=model?'FBX':waveId?'WAV':'PNG';
+  const describe=model?item=>assetLocation(item)+' · '+item.size+' B':waveId?item=>assetLocation(item)+' · '+(item.samples/16000)+'초 · '+item.id.slice(0,8):
     item=>item.sprite?'그림 · '+item.name+' · '+item.w+'×'+item.h+' · '+assetLocation(item.item):pictureName(item);
   const present=item=>item.sprite?spriteSource(item.sprite)?.hash===item.hash:!waveId||layoutState.waves.some(row=>row.id===item.id&&row.hash===item.hash&&
     row.samples===item.samples&&row.name===item.name&&row.folder===item.folder);
@@ -2850,17 +2851,17 @@ async function managedSourcePicker({anchor,title,eligible,original,choices,commi
   let selected=null,serial=0;
   const current=()=>dialog.open&&eligible();
   const audio=waveId?waveAudition(()=>current()&&selected&&present(selected)?selected:null,failed):null;
-  const thumbnails=!audio&&typeof IntersectionObserver==='function'?pictureThumbnails(list,path,current,denyPictures):null;
+  const thumbnails=!model&&!audio&&typeof IntersectionObserver==='function'?pictureThumbnails(list,path,current,denyPictures):null;
   function denyPictures(){
     ++serial;thumbnails?.stop();list.replaceChildren();search.disabled=clear.disabled=true;
-    failed('그림 열람 권한을 다시 확인하세요');
+    failed(label+' 열람 권한을 다시 확인하세요');
   }
   function readFailure(item,error,message){
     if(!audio&&(error.status===401||error.status===403)){denyPictures();return}
     thumbnails?.invalidate(item);failed(message);
   }
   function reset(){
-    selected=null;choose.disabled=true;clearRigPicture(preview);crop.hidden=true;
+    selected=null;choose.disabled=true;clearRigPicture(preview);crop.hidden=true;model?.preview.replaceChildren();
     if(audio){audio.stop();audio.control.disabled=true}
   }
   function close(){
@@ -2879,15 +2880,16 @@ async function managedSourcePicker({anchor,title,eligible,original,choices,commi
     if(item&&!present(item)){failed('선택한 원본이 바뀌었습니다');return}
     const ticket=++serial;
     if(audio){audio.stop();audio.control.disabled=true}
+    let verified;
     if(verify){
       choose.disabled=clear.disabled=true;
       note.textContent='현재 연결과 원본 확인 중…';
-      try{await verify(item)}
+      try{verified=await verify(item)}
       catch(error){if(ticket===serial)readFailure(item,error,'대상 또는 원본을 다시 확인하세요');return}
       finally{if(ticket===serial)clear.disabled=!canClear}
     }
     if(ticket!==serial)return;
-    if(!current()||item&&!present(item)||!commit(waveId||item?.sprite?item:pictureRef(item))){failed('대상 또는 배치 조건을 확인하세요');return}
+    if(!current()||item&&!present(item)||!commit(model||waveId||item?.sprite?item:pictureRef(item),verified)){failed('대상 또는 배치 조건을 확인하세요');return}
     close();
   }
   const cancel=button('취소',close),clear=button('연결 해제',()=>apply(null)),choose=button('초안에 연결',()=>{if(selected)void apply(selected)});
@@ -2898,7 +2900,7 @@ async function managedSourcePicker({anchor,title,eligible,original,choices,commi
     const hint=document.createElement('small');hint.textContent='16 kHz 모노 PCM16 · 원본 미리듣기에는 구간·음량·속도·피치·반복을 적용하지 않습니다.';
     tools.prepend(audio.control);dialog.append(hint);
   }
-  dialog.append(heading,search,note,list,...(audio?[]:[preview.image,crop]),tools);document.body.append(dialog);
+  dialog.append(heading,search,note,list,...(model?[model.preview]:audio?[]:[preview.image,crop]),tools);document.body.append(dialog);
   sourceDialog={anchor,close,layout:!!restore,checkWave:audio?()=>{
     if(!eligible()){close();return}
     if(selected&&!present(selected)){++serial;failed('선택한 음원이 바뀌었습니다');return}
@@ -2941,6 +2943,12 @@ async function managedSourcePicker({anchor,title,eligible,original,choices,commi
           for(const node of list.children)node.setAttribute('aria-pressed',String(node===option));
           note.textContent=label+' 확인 중…';
           try{
+            if(model){
+              const result=await model.read(item);
+              if(!valid())return;
+              note.textContent=model.draw(item,result);
+              selected=item;choose.disabled=false;return;
+            }
             if(audio){
               await verifiedWave(item);
               if(ticket!==serial)return;
@@ -2962,7 +2970,7 @@ async function managedSourcePicker({anchor,title,eligible,original,choices,commi
               crop.hidden=false;
             }
             selected=item;choose.disabled=false;note.textContent=describe(item);
-          }catch(error){if(ticket===serial)readFailure(item,error,'원본 '+label+' 자료를 확인할 수 없습니다')}
+          }catch(error){if(ticket===serial)readFailure(item,error,model?error.message:'원본 '+label+' 자료를 확인할 수 없습니다')}
         });
         option.dataset.sourceId=item.id;option.title=item.id;option.setAttribute('aria-pressed',String(same));
         if(!item.sprite)thumbnails?.observe(option,item);return option;
@@ -3418,11 +3426,14 @@ async function createRootRig(launch){
   if(parts)parts.type='checkbox';
   const importer=node('fieldset'),info=node('small'),candidate=node('div');
   candidate.className='glb-preview';
-  importer.append(node('legend','GLB 뼈대 가져오기 · 선택 사항'),
+  importer.append(node('legend','모델에서 뼈대 생성 · 선택 사항'),
     node('small','스킨을 끈 정지 형상과 기본 자세를 비교합니다. 웨이트를 쓰려면 관절을 가져오기 전에 GLB 사본을 보관하고 뼈대 저장 후 빈 Part에서 스킨을 연결하세요.'));
   const file=control(importer,'로컬 GLB · 단일 skin, 관절 최대 32개','glb');
   file.type='file';file.accept='.glb';info.setAttribute('role','status');info.dataset.part='root-glb-info';
-  importer.append(info,candidate);form.append(importer);
+  const modelSource=button('자료에서 FBX 선택',pickModel);
+  modelSource.dataset.part='root-model';modelSource.setAttribute('aria-haspopup','dialog');
+  importer.append(modelSource,node('small','FBX Binary 7.4 · 7.5 / 관절 최대 32개 · 모델 안의 관절 로컬 자세만 복사합니다.'),info,candidate);
+  form.append(importer);
   const structure=node('fieldset');form.append(structure);structure.append(node('legend','관절과 기준 자세'));
   const joints=[{id:'Root',name:'Root',parent:null}],poses=new Map();
   const neutral=()=>({translation:[0,0,0],rotation:[0,0,0],scale:[1,1,1]});
@@ -3530,8 +3541,40 @@ async function createRootRig(launch){
   let importTicket=0;
   function lockImport(){
     if(file.disabled)return;
-    importTicket++;file.disabled=true;candidate.replaceChildren();
+    importTicket++;modelSource.disabled=file.disabled=true;candidate.replaceChildren();
     info.textContent='관절 편집을 시작했습니다. 다른 파일은 새 원본에서 선택하세요.';
+  }
+  function importJoints(list){
+    const entries=list.map(({bind,...j})=>[j,{translation:bind.translation,scale:bind.scale,
+      rotation:rigLocalDegrees(bind.rotation),sourceRotation:bind.rotation}]);
+    lockImport();joints.length=0;binds.clear();
+    for(const [joint,t] of entries){joints.push(joint);binds.set(joint.id,t)}
+  }
+  function pickModel(){
+    if(!current()||file.disabled||poses.size!==1)return;
+    const ticket=++importTicket,eligible=()=>ticket===importTicket&&current()&&!file.disabled&&poses.size===1;
+    candidate.replaceChildren();info.textContent='';
+    const path='/api/rig/model-bones?token='+encodeURIComponent(plan.token);
+    const read=item=>call(path+'&resource='+encodeURIComponent(item.id)+'&hash='+encodeURIComponent(item.hash));
+    const box=node('div');box.className='glb-preview';
+    function draw(item,{joints:list,version}){
+      const views=canvases.map(canvas=>canvas.cloneNode(false));
+      drawDraft(list,views,'Root');
+      const tree=node('details');tree.append(node('summary','관절과 부모 확인'));
+      for(const j of list)tree.append(node('div',rigJointLabel(j)+' ← '+(j.parent??'루트')));
+      const planes=node('div');planes.className='rig-planes';
+      planes.append(node('small','정면'),node('small','측면'),...views);
+      box.replaceChildren(tree,planes);
+      return item.name+' · FBX '+version+' · 관절 '+list.length+'개 · 메시, 스킨, 동작은 원본에 남습니다.';
+    }
+    void managedSourcePicker({anchor:modelSource,title:'원본 모델 · 내장 뼈대',eligible,canClear:false,
+      choices:()=>call(path),model:{preview:box,read,draw},
+      verify:read,
+      commit:(item,checked)=>{
+        importJoints(checked.joints);
+        info.textContent=item.name+' · 관절 '+joints.length+'개를 개인 초안에 복사했습니다.';
+        selectJoint('Root');return true;
+      },restore:()=>{if(current())(file.disabled?joint:modelSource).focus()}});
   }
   file.onchange=async()=>{
     const source=file.files[0],ticket=++importTicket;
@@ -3595,10 +3638,7 @@ async function createRootRig(launch){
       for(const r of mesh?.ranges??[])summary.append(node('div','노드 '+r.node+' · 메시 '+r.mesh+' / '+r.primitive+' · 삼각형 '+r.faces+(r.skin?' · 스킨 끔':'')));
       const apply=button('관절만 새 뼈대 초안에 가져오기',()=>{
         if(!live())return;
-        const entries=list.map(({bind,...j})=>[j,{translation:bind.translation,scale:bind.scale,
-          rotation:rigLocalDegrees(bind.rotation),sourceRotation:bind.rotation}]);
-        lockImport();joints.length=0;binds.clear();
-        for(const [joint,t] of entries){joints.push(joint);binds.set(joint.id,t)}
+        importJoints(list);
         info.textContent=description+' · 관절만 개인 초안에 반영됨';
         if(geometry){
           const toggle=control(candidate,'정지 형상 겹쳐 보기 · 자세에 따라 변형되지 않음','glb-overlay');

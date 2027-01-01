@@ -605,11 +605,19 @@ internal sealed class ManagedResourceLedger : IDisposable
     }
     bool Obj(Stored row)=>nodes[row.Item.Id].Present&&row.Item.Size is >0 and <=131072&&
         row.Item.Name.EndsWith(".obj",StringComparison.OrdinalIgnoreCase)&&LegacyResourceSnapshot.Kind(row.Item.Name,row.Item.Type)=="mesh";
-    bool Glb(Stored row)=>nodes[row.Item.Id].Present&&row.Item.Size is >0 and <=FileLimit&&
-        row.Item.Name.EndsWith(".glb",StringComparison.OrdinalIgnoreCase)&&LegacyResourceSnapshot.Kind(row.Item.Name,row.Item.Type)=="mesh";
-    internal object[] Skins(){
+    bool BinaryModel(Stored row,string extension)=>nodes[row.Item.Id].Present&&row.Item.Size is >0 and <=FileLimit&&
+        row.Item.Name.EndsWith(extension,StringComparison.OrdinalIgnoreCase)&&LegacyResourceSnapshot.Kind(row.Item.Name,row.Item.Type)=="mesh";
+    bool Glb(Stored row)=>BinaryModel(row,".glb");
+    internal object[] Skins()=>Models(".glb");
+    internal object[] Models(string extension){
         Verify();
-        return items.Values.Where(Glb).Select(row=>(object)new{row.Item.Id,row.Item.Hash,row.Item.Size,name=nodes[row.Item.Id].Name,folder=FolderOf(row.Item.Id)}).ToArray();
+        return items.Values.Where(row=>BinaryModel(row,extension)).Select(row=>(object)new{row.Item.Id,row.Item.Hash,row.Item.Size,name=nodes[row.Item.Id].Name,folder=FolderOf(row.Item.Id)}).ToArray();
+    }
+    internal object FbxJoints(string id,string hash){
+        Verify();
+        if(!Id(id)||!Hash(hash)||!items.TryGetValue(id,out var row)||!BinaryModel(row,".fbx")||row.Item.Hash!=hash||Bytes(row.Item) is not {} bytes)
+            throw new InvalidOperationException();
+        return FbxSkeleton.Extract(bytes);
     }
     internal string ReadGlb(string id,string hash){
         Verify();

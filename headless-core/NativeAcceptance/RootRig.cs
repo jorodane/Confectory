@@ -106,10 +106,10 @@ sealed partial class Scenarios
     public Task RootRig()=>RootRig(false);
     public Task FirstRig()=>RootRig(true);
     public Task LatePart()=>RootRig(true,true);
-    async Task RootRig(bool first,bool late=false,bool glb=false,bool skin=false)
+    async Task RootRig(bool first,bool late=false,bool glb=false,bool skin=false,bool fbx=false)
     {
         const string id="Example.RigAsset::Parts",rig="Example.RigAsset::Rig",editor="editors.get('assembly')";
-        string source=Path.Combine(tools.Root,glb?"glb-rig":late?"late-part":first?"first-rig":"root-rig"),store=source+"-store",config=source+"-home.json";
+        string source=Path.Combine(tools.Root,glb?"glb-rig":fbx?"fbx-rig":late?"late-part":first?"first-rig":"root-rig"),store=source+"-store",config=source+"-home.json";
         string modelFile=Path.Combine(tools.Root,"twins.glb");
         string? reference=skin?Environment.GetEnvironmentVariable("CONFECTORY_RIGGED_SIMPLE"):null;
         bool real=reference!=null;
@@ -206,7 +206,8 @@ sealed partial class Scenarios
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         string secret=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         string collaborationOwnerHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(secret))).ToLowerInvariant();
-        File.WriteAllText(config,J(new{projects=new[]{new{id="assembly",label="Bind",root=source,store=store+"-viewer",projectFile=Path.Combine(source,"project.cproj"),approval=digest,collaborationOwnerHash}}}));
+        string instances=source+"-instances";
+        File.WriteAllText(config,J(new{mcpInstances=fbx?instances:null,projects=new[]{new{id="assembly",label="Bind",root=source,store=store+"-viewer",projectFile=Path.Combine(source,"project.cproj"),approval=digest,collaborationOwnerHash}}}));
         string fileName=Path.Combine(tools.Root,"shared.obj");
         byte[] originalBytes=System.Text.Encoding.UTF8.GetBytes("\uFEFFv 0 0 0\nv .5 0 0\nv 0 .5 0\nv 0 0 .5\nf 1 2 3\nf 1 3 4\nf 2 3 4\nf 1 4 2\n");
         File.WriteAllBytes(fileName,originalBytes);
@@ -222,13 +223,15 @@ sealed partial class Scenarios
         string local=source+"-local.json";
         File.WriteAllText(local,J(new{projects=new[]{new{id="assembly",label="Bind",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval=digest}}}));
         string V(string key)=>F("dialog[data-rig-variant][open] [data-part="+key+"]");
-        await using(var host=await StartHome(config)){
+        await using(var host=await StartHome(config,environment:fbx?McpEnvironment():null)){
             await host.ParticipantReply("owner assembly "+secret,true);
+            if(fbx)await CheckFbxMcp(host,instances);
             var invite=await host.ParticipantReply("invite assembly Reader viewer",true);
             await using(var peer=await browser.NewPage(host.Url+"project/assembly/")){
                 await peer.Fill(Q("#token"),invite["invitation"].S());await peer.Click(Q("#join"));await peer.Wait("connected");
                 That((await peer.Eval("call('/api/rig/root-plan',{}).then(()=>0,e=>e.status)"))!.GetValue<int>()==403,"Viewer could create");
                 That((await peer.Eval("call('/api/rig/root-save',{}).then(()=>0,e=>e.status)"))!.GetValue<int>()==403,"Viewer could register");
+                if(fbx)That(await Api(peer,"/project/assembly/api/rig/model-bones?token="+Guid.NewGuid())==403,"Viewer inspected models");
                 if(late)That((await peer.Eval("call('/api/rig/part-plan?source=Example.RigAsset::Rig',{}).then(()=>0,e=>e.status)"))!.GetValue<int>()==403,"Viewer could request Part");
                 if(skin)That(await Api(peer,"/project/assembly/api/rig/skin-check",new{part=id,rig,partVersion=1,rigVersion=1,id="none",hash="none"})==403,"Viewer inspected skin");
                 That(await Api(peer,"/project/assembly/api/rig/mesh-choices?source=Example.RigAsset::Rig")==403,"Viewer inspected assets");
@@ -259,6 +262,7 @@ sealed partial class Scenarios
         string second="",draft="";
         var broken=new List<string>();
         int resources=glb?4:3;
+        string fbxFile=Path.Combine(tools.Root,"basis.fbx"),model="",invalidModel="";
         string Plan(string key)=>"call('/api/rig/part-plan?source='+encodeURIComponent("+J(key)+"),{})";
         for(int step=0;step<(late?3:2);step++){
             await using var host=await StartHome(local);
@@ -290,6 +294,12 @@ sealed partial class Scenarios
                 if(!glb)obj=await Import(fileName,1);
                 png=await Import(image,glb?1:2);
                 string end=Path.Combine(tools.Root,"end.png");File.WriteAllBytes(end,PicturePng(0,0,255));blue=await Import(end,glb?2:3);
+                if(fbx){
+                    File.WriteAllBytes(fbxFile,FbxBytes());
+                    model=await Import(fbxFile,++resources);
+                    string cycle=Path.Combine(tools.Root,"cycle.fbx");File.WriteAllBytes(cycle,FbxBytes(issue:"cycle"));
+                    invalidModel=await Import(cycle,++resources);
+                }
                 await page.Click(Q("#resource-close"));
                 if(first){
                     That((await page.Eval(Inside("call('/api/rig/picture-choices').then(()=>0,e=>e.status)")))!.GetValue<int>()==403,"Pictures exposed before plan");
@@ -356,6 +366,7 @@ sealed partial class Scenarios
                     await page.Click(Q("#resource-close"));await page.Click(R("glb-apply"));
                     await page.Wait(R("joint")+".options.length==="+(real?2:3));await page.Fill(R("joint"),tip);
                 }
+                else if(fbx)await SelectFbx(page,R,F,model,invalidModel);
                 else if(glb)obj=await SelectGlb(page,R,modelFile,store);
                 else{
                     await page.Click(R("add"));await page.Fill(R("label"),"Twin");await page.Fill(R("translation-1"),"2");
@@ -378,6 +389,12 @@ sealed partial class Scenarios
                 await page.Wait(Inside(root+"?.rigEditor"));
                 saved=await Value(root);
                 if(glb&&!skin)CheckGlb(saved);
+                if(fbx){
+                    CheckFbxJoints(Parse(saved)["joints"]!);
+                    string asset=editor+".resources.items.find(x=>x.id==="+J(model)+")";
+                    That((await page.Eval("fetchResourceCopy("+editor+","+asset+").then(r=>r.item.hash)")).S()==
+                        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(fbxFile))),"Archived FBX bytes changed");
+                }
                 That(Frames(store).Count==1&&Parse(saved)["joints"]![real?1:2]!["parent"].S()==(real?"Root":"Joint1")&&
                     (await page.Eval(Inside(bone+".input.value"))).S()==draft,"Creation or draft scope");
                 if(late){
@@ -789,6 +806,10 @@ sealed partial class Scenarios
             That(real?Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(modelFile)))=="3a79dabb67bb0cd598a18d08b954d9d357c27c30672f82ef5d3f4e7fe6ca3401":File.ReadAllBytes(modelFile).SequenceEqual(GlbBytes(glbKind)),"Original GLB modified");
             Console.WriteLine(skin?"Skin original GLB bytes unchanged":"GLB unchanged, rigid OBJ world positions [1/3/5,1,5] match approved Run");
         }
-        pass(skin?"GLB linear blend skin Save Undo restart independent Run":glb?"GLB skin to Rig, Motion, late Part, rigid OBJ, restart and approved Run":late?"Late Part from two-document registration, Mesh Save Undo restart Play":first?"First Rig Home without an existing asset, approved Run and Undo":"Root Rig Home creation, explicit motion and images, native edit Undo, variant and Part, restart, approved Run");
+        if(fbx){
+            That(File.ReadAllBytes(fbxFile).SequenceEqual(FbxBytes()),"Source changed");
+            Console.WriteLine("FBX original file preserved after restart, paired Undo and independent Run");
+        }
+        pass(fbx?"FBX managed skeleton, stdio, Motion, Part and Run":skin?"GLB linear blend skin Save Undo restart independent Run":glb?"GLB skin to Rig, Motion, late Part, rigid OBJ, restart and approved Run":late?"Late Part from two-document registration, Mesh Save Undo restart Play":first?"First Rig Home without an existing asset, approved Run and Undo":"Root Rig Home creation, explicit motion and images, native edit Undo, variant and Part, restart, approved Run");
     }
 }
