@@ -2465,7 +2465,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         return Results.Json(new{id,version,creation.Anchor,members,
             reverse=request.Rename?creation.ManagedRenameBack(id,journal):null});
     }
-    internal sealed record LayoutHierarchyRequest(string[] Panels,bool DefinitionsOnly=false,string? CheckDefinition=null,bool SpritesOnly=false);
+    internal sealed record LayoutHierarchyRequest(string[] Panels,bool DefinitionsOnly=false,string? CheckDefinition=null,bool SpritesOnly=false,string? Sound=null);
     string DefinitionProtection(string id)=>presentation.WordUses(id).Any()?
                 "문장의 단어로 사용 중입니다. 문장 연결을 먼저 변경하세요.":presentation.DisplaysOf(id).Any()?"화면 문장으로 사용 중입니다.":presentation.ConsumersOf(id).Any(owner=>semantic?.Retired(owner)!=true)?
                 "개념의 표시 이름 또는 설명에 사용 중인 정의입니다. 연결을 먼저 변경하세요.":Widgets!.Referenced(id,journal)?
@@ -2551,6 +2551,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             textAuthoring=choose&&creation?.FixedView(WidgetLayouts.Text,journal)!=null,
             sprites=choose?SpriteChoices():[],
             language=choose?LanguageChoices():[],
+            spoken=choose&&Widgets!.Spoken?new{sources=NativePresentation.SpokenSources,
+                button=WidgetLayouts.Button,panel=WidgetLayouts.Panel,
+                examples=functions?.CaptionExamples(journal,
+                    id=>id==request.Sound&&Widgets.IOType(id)==WidgetLayouts.SoundType&&Visible(id)&&CanReadField(session.Role,new(id,"Name")),t=>Visible(t.ObjectId)&&CanReadField(session.Role,t)).ToArray()}:null,
             screens=profile?Widgets!.Screens.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             bindings=profile?Widgets!.Bindings.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             io=profile?Widgets!.IOChoices(journal,k=>Visible(k.ObjectId)&&CanReadField(session.Role,k)):[],
@@ -3231,7 +3235,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             return new{revision=journal.Revision,
                 io=!readOnly&&Widgets?.IOEnabled==true?new{input=WidgetLayouts.InputAction,sound=WidgetLayouts.SoundType,
                     operation="workspace_stage_object",
-                    captions=Widgets.CaptionView?new{fields=new[]{"StandardCaptions","ClosedCaptions"},edit="workspace_stage language=true, exact field versions from workspace_read. Empty string clears. Object {mode:single|segments|none,single:cue,cues:[cue + id,start,end]}. cue={source:text|sentence,text,sentenceId? (only sentence),speaker:{mode:none|text|word,text,wordId? (only word)}}. Use confirmed Sentence/Noun identities. Up to 4 segments in source seconds, end exclusive, minimum .01 s."}:null,
+                    captions=Widgets.CaptionView?new{fields=new[]{"StandardCaptions","ClosedCaptions"},spoken=Widgets.Spoken?new{button=WidgetLayouts.Button,panel=WidgetLayouts.Panel,sources=NativePresentation.SpokenSources,
+                        rule="For a variable speaker use {mode:variable,text:'',variableName,typeId} with the current Button or owning Panel type. Optional sentence sources map every confirmed slot id to one compatible source id. input is the first explicit integer argument or empty. state is the current screen integer before execution, empty for a non-integer screen. Use workspace_list language=true languageId for slots."}:null,
+                    edit="workspace_stage language=true, exact field versions from workspace_read. Empty string clears. Object {mode:single|segments|none,single:cue,cues:[cue + id,start,end]}. cue={source:text|sentence,text,sentenceId? (only sentence),speaker:{mode:none|text|word,text,wordId? (only word)}}. Use confirmed Sentence/Noun identities. Source seconds, end exclusive, minimum .01 s.",maxChars=Widgets.Spoken?8192:1024}:null,
                     definitions=Widgets.IOChoices(journal,t=>McpTargetVisible(role,t)),
                     rule="Use schema and a new local name. InputAction values {Name,KeyCode}, Sound values {Name,Sound:'',Volume:100,TrimStartSample:0,TrimEndSample:0,Loop:false}. Set Sound via approved workspace_stage_media. Connect widget control fields InputAction / SoundCue by exact definition id or clear with empty string via workspace_stage."}:null,
                 methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t),writable:t=>MayWrite(new Session("",role),t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{

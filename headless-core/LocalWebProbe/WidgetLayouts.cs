@@ -56,7 +56,10 @@ internal sealed partial class TypedDataCatalog
                     throw new InvalidDataException("Linked sprites require complete direct project data");
                 ids[obj.Id]=WidgetLayouts.Sprite;
             }
-        bool captionView=pictureView&&definitions&&registry.Project.Dependencies.GetValueOrDefault("Confectory.InputOutput")?.Version=="0.2.0"&&
+        bool spoken=pictureView&&definitions&&registry.Project.Dependencies.GetValueOrDefault("Confectory.InputOutput")?.Version=="0.2.0"&&
+            registry.Project.Dependencies.GetValueOrDefault("Confectory.RunAudio")?.Version=="0.2.0"&&
+            FunctionCreation.SpokenImports(registry.Get(registry.Get(registry.Project.Entry!).Provides[registry.Project.Entry!].Id).Imports);
+        bool captionView=spoken||pictureView&&definitions&&registry.Project.Dependencies.GetValueOrDefault("Confectory.InputOutput")?.Version=="0.2.0"&&
             registry.Project.Dependencies.GetValueOrDefault("Confectory.RunAudio")?.Version=="0.1.0"&&
             FunctionCreation.CaptionImports(registry.Get(registry.Get(registry.Project.Entry!).Provides[registry.Project.Entry!].Id).Imports);
         var extended=new HashSet<string>(StringComparer.Ordinal);
@@ -153,7 +156,7 @@ internal sealed partial class TypedDataCatalog
         if(ids.Count==0&&!renderTrack&&content.Count==0)return;
         Widgets=new(ids,extended,flow,scroll,regions,captions,content,named&&content.Count>0){
             // Only the validated, linked canvas profile can supply UI documents.
-            IOEnabled=captionView,FirstDecorationId=captionView?1024:1,
+            Spoken=spoken,IOEnabled=captionView,FirstDecorationId=captionView?1024:1,
             LiveLanguage=named&&registry.Project.Entry is {} run&&registry.Get(run).Provides.TryGetValue(run,out var runImpl)&&
                 registry.Get(runImpl.Id).Imports.Values.Any(i=>i.Id=="Confectory.Language::Format"&&i.Scope==null&&
                    i.Signature.Return=="string"&&i.Signature.Args.Count==3&&i.Signature.Args.All(p=>p.Type=="string"&&p.Mode==null))&&
@@ -427,6 +430,8 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
         (name=="Name"?NameValid(value.GetString()):name is "DefaultLocale" or "DefaultContentLanguage"?Locales.Contains(value.GetString()):value.GetString()!.Length<=128);
 
     // Validate inactive cues too, including the exact role of each reference.
+    internal bool Spoken {get;init;}
+    internal bool CaptionBudget(JsonElement value)=>value.ValueKind==JsonValueKind.String&&value.GetString()!.Length<=(Spoken?8192:1024);
     internal bool ReadableTrack(JsonElement value,Func<string,bool> visible)
     {
         try{return ValidTrack(value,visible);}
@@ -436,7 +441,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     {
         string? raw=value.GetString();
         if(raw=="")return true;
-        if(raw is not {Length:<=1024})return false;
+        if(raw==null||!CaptionBudget(value))return false;
         using var doc=JsonDocument.Parse(raw,new JsonDocumentOptions{MaxDepth=5});
         var track=doc.RootElement;
         static bool Keys(JsonElement e,params string[] names)=>
@@ -446,12 +451,19 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
             bool linked=row.GetProperty("source").GetString() switch{
                 "text"=>false,"sentence"=>true,_=>throw new JsonException()};
             if(!Keys(row,["source","text","speaker",..segment?new[]{"id","start","end"}:Array.Empty<string>(),
-                ..linked?new[]{"sentenceId"}:Array.Empty<string>()])||row.GetProperty("text").ValueKind!=JsonValueKind.String)return false;
+                ..linked?new[]{"sentenceId"}:Array.Empty<string>(),
+                ..linked&&Spoken&&row.TryGetProperty("sources",out _)?new[]{"sources"}:Array.Empty<string>()])||row.GetProperty("text").ValueKind!=JsonValueKind.String)return false;
             if(linked&&(row.GetProperty("sentenceId").GetString() is not {} sentence||content.GetValueOrDefault(sentence)!="Sentence"||visible?.Invoke(sentence)==false))return false;
+            if(row.TryGetProperty("sources",out var sources)&&
+                (sources.ValueKind!=JsonValueKind.Object||sources.EnumerateObject().Any(p=>!Guid.TryParseExact(p.Name,"N",out _)||
+                    p.Value.GetString() is not ("state" or "input" or "Text" or "DocumentTitle" or "Width" or "Height" or "empty"))))return false;
             var speaker=row.GetProperty("speaker");
             if(speaker.GetProperty("text").ValueKind!=JsonValueKind.String)return false;
             return speaker.GetProperty("mode").GetString() switch{
                 "none" or "text"=>Keys(speaker,"mode","text"),
+                "variable"=>Spoken&&Keys(speaker,"mode","text","variableName","typeId")&&
+                    speaker.GetProperty("typeId").GetString() is Button or Panel&&
+                    speaker.GetProperty("variableName").GetString() is {Length:>0 and <=60} variable&&variable.Trim()==variable&&!variable.Any(char.IsControl),
                 "word"=>Keys(speaker,"mode","text","wordId")&&speaker.GetProperty("wordId").GetString() is {} noun&&content.GetValueOrDefault(noun)=="Noun"&&visible?.Invoke(noun)!=false,
                 _=>false};
         }
@@ -460,7 +472,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
         var cueIds=new HashSet<string>(StringComparer.Ordinal){"single"};
         foreach(var cue in track.GetProperty("cues").EnumerateArray()){
             if(!Caption(cue,true)||cue.GetProperty("id").GetString() is not {Length:>0 and <=64} key||
-                !cueIds.Add(key)||cueIds.Count>5)return false;
+                !cueIds.Add(key)||!Spoken&&cueIds.Count>5)return false;
             double start=cue.GetProperty("start").GetDouble(),end=cue.GetProperty("end").GetDouble();
             if(!double.IsFinite(start)||!double.IsFinite(end)||start<0||end>864000||end-start<.01-1e-10)return false;
         }

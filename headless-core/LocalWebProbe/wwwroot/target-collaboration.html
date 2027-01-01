@@ -29671,7 +29671,28 @@ function translationFor(id,requested,samples=false,loadedWord=null,ranges=null,r
   }
   return null;
 }
+// Examples are local to this document. Never persist an example as a caller.
+const spokenSamples=new Map();
+function speakerSampleKey(id,{speaker}){
+  return JSON.stringify([id,speaker.mode==='variable'?speaker.variableName:null]);
+}
+function spokenContext(id){return ioKind(id)==='Sound'?layoutState.spoken:null}
+function captionBudget(id){return spokenContext(id)?8192:1024}
+function fullTrack(id,track){return !spokenContext(id)&&track.cues.length>=4}
+function sampleValue(example,key){
+  return example?.[key[0].toLowerCase()+key.slice(1)]??'';
+}
 function captionContent(row,id=null,track=null){
+  const ctx=spokenContext(id);
+  if(ctx&&(row.speaker.mode==='variable'||row.sources)){
+    const example=ctx.examples?.find(e=>e.id===spokenSamples.get(speakerSampleKey(id,row))&&e.sound===id);
+    const values=new Map(Object.entries(row.sources||{}).map(([slot,key])=>[slot,String(sampleValue(example,key))]));
+    const message=row.source==='sentence'?translationFor(row.sentenceId,contentLanguage(),values):{text:row.text};
+    const who=row.speaker;
+    const speaker=who.mode==='variable'?{text:sampleValue(example,who.typeId===ctx.button?'Text':'DocumentTitle')||'{'+who.variableName+'}'}:
+      who.mode==='word'?resolveContent(who.wordId,'Noun'):{text:who.mode==='text'?who.text:''};
+    return message&&speaker?{text:message.text,who:speaker.text.trim(),message,speaker}:null;
+  }
   if(id&&track){
     const raw=layoutValue(id,'$caption-values');
     if(raw)try{
@@ -30293,9 +30314,9 @@ function captionTrack(id,name,raw=layoutValue(id,name)){
   if(raw==='')return {mode:'none',single:blankCaption(),cues:[]};
   try{
     const track=JSON.parse(raw);
-    if(['none','segments','single'].includes(track.mode)&&Array.isArray(track.cues)&&track.cues.length<=4&&
+    if(['none','segments','single'].includes(track.mode)&&Array.isArray(track.cues)&&!(!spokenContext(id)&&track.cues.length>4)&&
        [track.single,...track.cues].every(c=>['text','sentence'].includes(c.source)&&typeof c.text==='string'&&
-         ['none','text','word'].includes(c.speaker.mode)&&typeof c.speaker.text==='string'))return track;
+         (['none','text','word'].includes(c.speaker.mode)||spokenContext(id)&&c.speaker.mode==='variable')&&typeof c.speaker.text==='string'))return track;
   }catch{}
   return null;
 }
@@ -30315,19 +30336,25 @@ function captionContents(id,name,entry,row,update,live=false){
     const noun=kind==='Noun',active=noun?row.speaker.mode==='word':row.source==='sentence';
     const current=active?(noun?row.speaker.wordId:row.sentenceId):'';
     const choices=(layoutState.language||[]).filter(item=>item.kind===kind);
-    if(!choices.length&&!active)return false;
+    if(!choices.length&&!active&&!(noun&&spokenContext(id)))return false;
     const option=document.createElement('select');
     option.dataset.captionReference=kind;option.ariaLabel=noun?'화자 지정':'문구 지정';
     option.append(new Option(noun?'직접 화자':'직접 문구',''));
+    if(noun&&spokenContext(id))option.add(new Option('객체 변수','variable'));
     for(const {id} of choices)option.append(new Option(languageName[kind]+' · '+widgetTitle(id)+' ('+id+')',id));
-    option.value=current;
+    option.value=noun&&row.speaker.mode==='variable'?'variable':current;
     option.onchange=()=>{
       const id=option.value;
+      if(noun&&id==='variable'){
+        row.speaker={mode:'variable',text:'',variableName:'speaker',typeId:layoutState.spoken.button};
+        update(kind);return;
+      }
       if(noun){
+        delete row.speaker.variableName;delete row.speaker.typeId;
         row.speaker.mode=id?'word':row.speaker.text.trim()?'text':'none';
         if(id)row.speaker.wordId=id;else delete row.speaker.wordId;
       }else{
-        row.source=id?'sentence':'text';
+        delete row.sources;row.source=id?'sentence':'text';
         if(id)row.sentenceId=id;else delete row.sentenceId;
       }
       update(kind);
@@ -30349,8 +30376,49 @@ function captionContents(id,name,entry,row,update,live=false){
     }
     return active;
   }
-  if(!reference('Noun'))edit('speaker','고정 화자',row.speaker.text);
+  const ctx=spokenContext(id);
+  function labelled(tag,title){
+    const label=document.createElement('label'),input=document.createElement(tag);
+    label.append(title+' ',input);entry.append(label);return input;
+  }
+  if(!reference('Noun')){
+    if(ctx&&row.speaker.mode==='variable'){
+      const variable=labelled('input','변수 이름');
+      variable.maxLength=60;variable.required=true;variable.value=row.speaker.variableName;
+      variable.dataset.captionPart='variableName';
+      variable.onchange=()=>{
+        if(!variable.value.trim()){variable.value=row.speaker.variableName;return}
+        row.speaker.variableName=variable.value.trim();update();
+      };
+      const type=labelled('select','객체 자료형');type.dataset.captionPart='typeId';
+      type.add(new Option('호출 버튼',ctx.button));type.add(new Option('호출 화면',ctx.panel));
+      type.value=row.speaker.typeId;
+      type.onchange=()=>{row.speaker.typeId=type.value;update('Noun')};
+    }else edit('speaker','고정 화자',row.speaker.text);
+  }
   if(!reference('Sentence'))edit('text','문구',row.text);
+  else if(ctx){
+    const slots=new Map();
+    for(const code of contentLocales)for(const part of languageParts(row.sentenceId,translationKey(code)).parts||[])
+      if(part.kind==='slot')slots.set(part.slotId,part);
+    for(const [slot,part] of slots){
+      const pick=labelled('select',part.name);pick.dataset.cueSlot=slot;
+      for(const source of ctx.sources)if(source.type==='empty'||source.type===(part.type||'text'))
+        pick.add(new Option(source.label,source.id));
+      pick.value=row.sources?.[slot]||'empty';
+      pick.onchange=()=>{
+        row.sources=Object.fromEntries([...slots.keys()].map(k=>[k,k===slot?pick.value:row.sources?.[k]||'empty']));
+        update();
+      };
+    }
+  }
+  if(ctx&&(row.speaker.mode==='variable'||row.sources)){
+    const pick=labelled('select','미리보기 객체');pick.dataset.soundSpeakerSample='';
+    pick.add(new Option('선택 안 함',''));
+    for(const e of ctx.examples||[])if(e.sound===id)pick.add(new Option(e.documentTitle+' · '+e.text,e.id));
+    pick.value=spokenSamples.get(speakerSampleKey(id,row))||'';
+    pick.onchange=()=>{spokenSamples.set(speakerSampleKey(id,row),pick.value);scheduleLayoutPreview()};
+  }
 }
 // Source seconds belong to the WAV, not to the trimmed or rate-adjusted output.
 // Keep an existing outlying end after a shorter source replacement (v923).
@@ -30446,7 +30514,7 @@ function editCaptionRow(id,name,key,anchor){
       last>first?'원본 샘플 ['+first+', '+last+')':'재생 구간 밖');
     const candidate=key==='single'?{...track,single:row}:{...track,cues:track.cues.map(c=>c.id===key?row:c)};
     const raw=JSON.stringify(candidate);
-    if(raw.length>1024)return fail('자막 트랙의 저장 길이가 1024자를 넘습니다.');
+    if(raw.length>captionBudget(id))return fail('자막 트랙의 저장 길이가 '+captionBudget(id)+'자를 넘습니다.');
     if(raw===JSON.stringify(track))return fail('현재 초안과 같습니다.');
     issue.textContent='이 자막만 초안에 적용합니다. 저장은 별도입니다.';
     apply.disabled=false;return raw;
@@ -30485,8 +30553,8 @@ function trackControls(id,name,line,goTo){
   mode.value=track.mode;box.append(mode);
   const update=()=>{
     const raw=JSON.stringify(track);
-    if(!box.isConnected||!current()||raw.length>1024||!layoutSet(id,name,raw)){
-      $('layout-status').textContent=raw.length>1024?'자막 트랙이 1024자를 넘습니다. 직전 초안을 유지합니다.':'자막 편집 상태가 바뀌었습니다. 직전 초안을 유지합니다.';
+    if(!box.isConnected||!current()||raw.length>captionBudget(id)||!layoutSet(id,name,raw)){
+      $('layout-status').textContent=raw.length>captionBudget(id)?'자막 트랙이 '+captionBudget(id)+'자를 넘습니다. 직전 초안을 유지합니다.':'자막 편집 상태가 바뀌었습니다. 직전 초안을 유지합니다.';
       scheduleLayoutPreview();return;
     }
     // A blur and the next click can both arrive before the pane redraws.
@@ -30500,14 +30568,14 @@ function trackControls(id,name,line,goTo){
     const limit=cueLimit(clip.item),nextStart=()=>track.cues.at(-1)?.end??clip.first/16000;
     const add=button('구간 추가',()=>{
       const start=nextStart();
-      if(track.cues.length>=4||!cueRange(start,limit))return;
+      if(fullTrack(id,track)||!cueRange(start,limit))return;
       track.cues.push({...blankCaption(),id:crypto.randomUUID(),start,end:Math.min(start+2,limit)});update();
     });
-    add.dataset.addCue='';add.disabled=track.cues.length>=4||!valid||!cueRange(nextStart(),limit);
+    add.dataset.addCue='';add.disabled=fullTrack(id,track)||!valid||!cueRange(nextStart(),limit);
     if(!cueRange(nextStart(),limit))add.title='남은 길이가 0.01초 미만입니다. 파형에서 빈 위치를 선택하세요.';
-    box.append(add,' 원본 WAV 초 · 종료 제외 · 최대 4개');
+    box.append(add,' 원본 WAV 초 · 종료 제외'+(spokenContext(id)?'':' · 최대 4개'));
   }
-  if(!valid||length>1024)box.append(' 시작·종료 간격 0.01초 이상, 트랙당 저장 길이 '+length+'/1024 확인 (비활성 구간 포함)');
+  if(!valid||length>captionBudget(id))box.append(' 시작·종료 간격 0.01초 이상, 트랙당 저장 길이 '+length+'/'+captionBudget(id)+' 확인 (비활성 구간 포함)');
   for(const row of track.mode==='segments'?track.cues:track.mode==='single'?[track.single]:[]){
     const entry=document.createElement('div');entry.dataset.cue=row.id||'single';box.append(entry);
     if(clip.item){
@@ -30549,7 +30617,7 @@ function trackControls(id,name,line,goTo){
     }
     if(row.id)entry.append(button('구간 삭제',()=>{track.cues=track.cues.filter(c=>c.id!==row.id);update()}));
   }
-  return valid&&length<=1024;
+  return valid&&length<=captionBudget(id);
 }
 function captionLine(name,resolved){
   let {text,who}=resolved,open='',close='';
@@ -30705,7 +30773,7 @@ function openWaveCue(id,name,key){
   function write(track){
     if(!current()||!waveCueWritable(field))return false;
     const raw=JSON.stringify(track);
-    if(raw.length>1024){status.textContent='자막 저장 길이가 1024자를 넘습니다.';return false}
+    if(raw.length>captionBudget(id)){status.textContent='자막 저장 길이가 '+captionBudget(id)+'자를 넘습니다.';return false}
     if(raw===basis)return true;
     if(!layoutSet(id,name,raw))return false;
     basis=raw;status.textContent='초안에 반영됨';scheduleLayoutPreview();return true;
@@ -30786,7 +30854,7 @@ function waveCueChoice(id,name,clip,sample){
   if(!track||track.cues.some(c=>!Number.isFinite(c.start)||!Number.isFinite(c.end)||c.start<0||c.end>864000||c.end-c.start<.01-1e-10))return '기존 구간 확인 필요';
   if(track.mode==='single')return '단일 자막 사용 중';
   if(track.mode==='none'&&track.cues.length)return '보관된 구간이 있습니다. 구간별 자막을 먼저 선택하세요.';
-  if(track.cues.length>=4)return '최대 4개';
+  if(fullTrack(id,track))return '최대 4개';
   if(sample<clip.first-1e-6*16000||sample>=clip.last)return '재생 구간 밖';
   const start=Math.max(clip.first/16000,Number((sample/16000).toFixed(6)));
   let end=clip.last/16000;
@@ -30798,7 +30866,7 @@ function waveCueChoice(id,name,clip,sample){
   const cue={...blankCaption(),id:crypto.randomUUID(),start,end};
   track.mode='segments';track.cues.push(cue);
   const value=JSON.stringify(track);
-  return value.length<=1024?{value,cue}:'자막 저장 길이 초과';
+  return value.length<=captionBudget(id)?{value,cue}:'자막 저장 길이 초과';
 }
 function chooseWaveCue(id,clip,sample){
   const dialog=document.createElement('dialog'),serial=layoutState.serial,owner=session;
@@ -31060,7 +31128,7 @@ function closeLayoutPreview(){
   // while another layout is loading. Canonical documents keep their drafts.
   for(const id of ['layout-tree','layout-properties','layout-canvas'])$(id).replaceChildren();
   layoutPreviews.main.slots?.clear();releaseWidgetImages();layoutState.sprites=[];layoutState.language=[];layoutState.contentIds.clear();layoutState.buttonActions=[];layoutState.buttonParents=[];layoutState.documentAuthoring=false;layoutState.embedAuthoring=false;layoutState.imageAuthoring=false;layoutState.textAuthoring=false;layoutState.screens=[];layoutState.screen=null;layoutState.pictures=[];layoutState.pictureOwner=false;
-  slotSamples.clear();sentencePreviewLocales.clear();$('sentence-words')?.close();widgetOffsets.clear();definitionQueries.clear();layoutState.definitionsOnly=false;layoutState.serial++;resetWidgetCopy();layoutState.open=false;layoutState.ids.clear();layoutState.selected.clear();layoutState.lastGroup=null;layoutState.gesture=null;layoutState.loading=false;layoutState.panels=[];layoutState.actions=[];layoutState.createdPending.clear();$('layout-editor').hidden=true;
+  spokenSamples.clear();layoutState.spoken=null;slotSamples.clear();sentencePreviewLocales.clear();$('sentence-words')?.close();widgetOffsets.clear();definitionQueries.clear();layoutState.definitionsOnly=false;layoutState.serial++;resetWidgetCopy();layoutState.open=false;layoutState.ids.clear();layoutState.selected.clear();layoutState.lastGroup=null;layoutState.gesture=null;layoutState.loading=false;layoutState.panels=[];layoutState.actions=[];layoutState.createdPending.clear();$('layout-editor').hidden=true;
 }
 function layoutFields(id){
   const row=documents.get(id),kind=layoutKind(id);if(!row||row.deleted)return [];
@@ -32318,7 +32386,8 @@ async function refreshLayoutHierarchy(){
   const serial=layoutState.serial,active=session;layoutState.loading=true;
   try{
     const panels=[...layoutState.ids].filter(id=>layoutKind(id)==='panel');
-    const result=await call('/api/layout-hierarchy',{panels,definitionsOnly:!!layoutState.definitionsOnly,spritesOnly:!!layoutState.spritesOnly});
+    const result=await call('/api/layout-hierarchy',{panels,definitionsOnly:!!layoutState.definitionsOnly,spritesOnly:!!layoutState.spritesOnly,
+      sound:layoutState.ioOnly?[...layoutState.ids][0]:undefined});
     if(serial!==layoutState.serial||active!==session)return;
     $('layout-linear').hidden=true;
     $('layout-membership').hidden=!result.gameCalls?.membership;
@@ -32335,7 +32404,7 @@ async function refreshLayoutHierarchy(){
         if(serial!==layoutState.serial||active!==session)return;
       }
     }
-    layoutState.language=result.language||[];
+    layoutState.spoken=result.spoken;layoutState.language=result.language||[];
     const settings=layoutState.language.find(item=>item.kind==='Settings');
     if(settings)await readContent(settings.id);
     if(serial!==layoutState.serial||active!==session)return;

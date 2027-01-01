@@ -45,6 +45,12 @@ internal sealed partial class TargetCollaborationProbe
                 "text"=>who.GetProperty("text").GetString()!,_=>""};
             string line=cue.GetProperty("source").GetString()=="sentence"?
                 "문장 "+name(cue.GetProperty("sentenceId").GetString()!):cue.GetProperty("text").GetString()!;
+            if(who.GetProperty("mode").GetString()=="variable")
+                speaker=who.GetProperty("variableName").GetString()+(who.GetProperty("typeId").GetString()==WidgetLayouts.Button?" (호출 버튼)":" (호출 화면)");
+            if(cue.TryGetProperty("sources",out var sources)){
+                line+=" · "+string.Join(", ",sources.EnumerateObject().Select(s=>
+                    NativePresentation.SpokenSources.Single(x=>x.Id==s.Value.GetString()).Label));
+            }
             return (speaker==""?"":speaker+": ")+line;
         }
         var track=doc.RootElement;

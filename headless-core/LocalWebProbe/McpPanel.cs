@@ -71,25 +71,33 @@ internal sealed partial class FunctionCreation
         ["CaptionLines"]="Confectory.RunAudio::CaptionLines (string, string, int, int) -> string",
         ["PlayCaptioned"]="Confectory.RunAudio::PlayCaptioned (string, string, bool, string) -> void"
     };
+    static readonly Dictionary<string,string> SpokenFramework=new(CaptionFramework)
+    {
+        ["FormatCaption"]="Confectory.Language::Format (string, string, string) -> string",
+        ["RetimeLines"]="Confectory.RunAudio::RetimeLines (string, int, double) -> string"
+    };
+    internal static bool SpokenImports(Dictionary<string,Import> imports)=>imports.Count==SpokenFramework.Count&&
+        SpokenFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     internal static bool CaptionImports(Dictionary<string,Import> imports)=>imports.Count==CaptionFramework.Count&&
         CaptionFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
-    bool CaptionSurface=>PictureSurface&&entryImports.Count==CaptionFramework.Count;
+    bool SpokenSurface=>PictureSurface&&entryImports.Count==SpokenFramework.Count;
+    bool CaptionSurface=>SpokenSurface||PictureSurface&&entryImports.Count==CaptionFramework.Count;
     bool IOSurface=>PictureSurface&&(CaptionSurface||entryImports.Count==IOFramework.Count);
     internal static bool PictureEntry(Element entry,Element body)=>entry.Provides.Count==2&&
         entry.Provides.GetValueOrDefault(entry.Id)?.Id==body.Id&&
         entry.Provides.GetValueOrDefault("Confectory.RenderAuthoring::Command")?.Id=="Confectory.RenderAuthoring::CommandBody"&&
-        (PictureImports(body.Imports)||IOImports(body.Imports)||CaptionImports(body.Imports));
+        (PictureImports(body.Imports)||IOImports(body.Imports)||CaptionImports(body.Imports)||SpokenImports(body.Imports));
     static bool PictureImports(Dictionary<string,Import> imports)=>imports.Count==PictureFramework.Count&&
         PictureFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     bool PictureSurface {get;set;}
     bool LayoutSurface=>entryImports.ContainsKey("Arrange")&&entryImports.ContainsKey("Hit")&&WordSurface;
-    internal static string ViewImports(bool layout,bool pictures,bool io,bool captions)=>string.Concat((captions?CaptionFramework:io?IOFramework:pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
+    internal static string ViewImports(bool layout,bool pictures,bool io,bool captions,bool spoken)=>string.Concat((spoken?SpokenFramework:captions?CaptionFramework:io?IOFramework:pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
         int split=pair.Value.IndexOf(' ');
         return $" import {pair.Value[..split]} as {pair.Key}{pair.Value[split..]};";
     }));
     bool WordSurface=>entryImports.TryGetValue("PresentWords",out var words)&&words.Scope is null&&
         words.Id+" "+words.Signature.Format(false)==WordFramework["PresentWords"];
-    Dictionary<string,string> PanelImports=>CaptionSurface?CaptionFramework:IOSurface?IOFramework:PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
+    Dictionary<string,string> PanelImports=>SpokenSurface?SpokenFramework:CaptionSurface?CaptionFramework:IOSurface?IOFramework:PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
     bool ValidPanelImports()=>entryImports.Count==PanelImports.Count&&
         PanelImports.All(p=>entryImports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     internal bool EmptyPanel(RevisionValue current)=>current.Value.ValueKind==JsonValueKind.String&&
@@ -316,7 +324,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -423,6 +431,7 @@ internal sealed partial class FunctionCreation
                     "canceled" or "provider-canceled"=>cancelPage,
                     _=>-1
                 };
+                {{(spoken?"""if(outcome!="applied"&&audioButton==activeButton&&audioHandle.Length>0){calls.PlayClip.Invoke(audioHandle,"",false);calls.PumpClip.Invoke(audioHandle,1);audioDue=0;audioButton=-1;}""":"")}}
                 if(current&&destination>=0){page=destination;changed=true;Console.WriteLine(Caption());}
                 Console.WriteLine("FrameCall "+activeCall+" "+outcome);
             }finally{

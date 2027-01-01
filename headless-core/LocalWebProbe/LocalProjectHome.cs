@@ -191,6 +191,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 var alternate=OffersViewPacks&&(viewPacks||!create)?ProjectViewPacks.Approval(project.TemplateName!,includeFunctions):null;
                 var extended=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true):null;
                 // Reconstruct the previous signed pack set exactly, without upgrading an existing project.
+                var firstTracks=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,liveCaptions:false):null;
+                var firstTrackFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,liveCaptions:false):null;
                 var originalIO=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,captions:false):null;
                 var originalFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,captions:false):null;
                 var picturesOnly=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,io:false):null;
@@ -209,7 +211,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                         objectSchema:project.ClosedDataOnly?ObjectCreationSpec.DataScope:ObjectCreationSpec.MultiScope,managedPacks:project.ManagedPacks,managedAuthoring:project.ManagedAuthoring);
                     if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator,project.ClosedDataOnly);
                 }
-                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,viewApprovals:new[]{alternate,extended,previous,fixedView,fixedFunctions,layoutOnly,layoutFunctions,picturesOnly,pictureFunctions,originalIO,originalFunctions}.OfType<string>().ToArray());
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,viewApprovals:new[]{alternate,extended,previous,fixedView,fixedFunctions,layoutOnly,layoutFunctions,picturesOnly,pictureFunctions,originalIO,originalFunctions,firstTracks,firstTrackFunctions}.OfType<string>().ToArray());
                 state.SetPackPolicy(project.AllowWidgetPackApproval?(project.WidgetPackCandidates??[project.ConfigurationPack!]):[],project.LocalPacks?.Length>0?project.ConfigurationPack:null);
                 if(project.ProjectionMaintenance)state.EnableLocalProjectionMaintenance();
                 return state;

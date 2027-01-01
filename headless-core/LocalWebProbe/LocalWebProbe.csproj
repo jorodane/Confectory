@@ -95,6 +95,10 @@
     <EmbeddedResource Include="../../packs/input-output/*.cpack;../../packs/input-output/*.celem">
       <LogicalName>ProjectPacks.input-output/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <!-- Same ABI and PCM providers. v2 admits caption timelines by serialized budget. -->
+    <EmbeddedResource Include="../../packs/run-audio/v2/*">
+      <LogicalName>ProjectPacks.run-audio-v2/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/run-audio/*.cpack;../../packs/run-audio/*.celem;../../packs/run-audio/*.csbody">
       <LogicalName>ProjectPacks.run-audio/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

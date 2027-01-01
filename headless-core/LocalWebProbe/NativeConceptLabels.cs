@@ -16,6 +16,7 @@ internal sealed partial class NativePresentation
         if(widgets?.Named!=true)return;
         language=widgets;
         if(widgets.CaptionView)widgets.ResolveCaption=CaptionText;
+        if(widgets.Spoken)widgets.CaptionProgram=CaptionProgram;
         foreach(var slot in capturedStyles)
             if(widgets.LanguageKind(slot.Target.ObjectId) is "Noun" or "Sentence"){
                 Add(slot);

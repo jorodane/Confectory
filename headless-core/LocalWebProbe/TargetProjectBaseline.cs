@@ -299,6 +299,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
     public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields(FunctionReferenceProjection):null;
     public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references,WidgetLayouts? widgets=null)=>
+        field.Type=="string"&&widgets?.IOTrack(target)==true?widgets.CaptionBudget(value):
         field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value,widgets)==true:
         field.EnumId is { } id?field.Type=="enum"&&nominal?.Valid(id,value)==true:AdmissibleEdit(field.Type,value);
 

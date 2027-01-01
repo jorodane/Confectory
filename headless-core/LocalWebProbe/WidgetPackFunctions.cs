@@ -109,7 +109,10 @@ internal sealed partial class FunctionCreation
             if(preview!=null&&preview!=ns)continue;
             if(!registry.Packs.TryGetValue(ns,out var pack)||pack.Version!=dependency.Version||
                 string.IsNullOrWhiteSpace(pack.Version)||pack.Version.Length>80||pack.Version.Any(char.IsControl)||
-                entryImports.Values.Any(i=>PackPaths.Namespace(i.Id)==ns))continue;
+                // The surface borrows the public language formatter for captions.
+                // That import does not reserve the language pack as a device driver.
+                entryImports.Any(i=>PackPaths.Namespace(i.Value.Id)==ns&&
+                    !(i.Key=="FormatCaption"&&ns=="Confectory.Language"&&SpokenImports(entryImports))))continue;
             foreach(var (name,_) in pack.Elements.Where(x=>x.Value.Kind=="function").OrderBy(x=>x.Key,StringComparer.Ordinal)){
                 var id=ns+"::"+name;
                 try{

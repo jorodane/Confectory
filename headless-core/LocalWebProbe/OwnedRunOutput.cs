@@ -204,7 +204,7 @@ internal sealed partial class OwnedFrameControl
         if(packet["captions"] is {} meta){
             long origin=Number(meta["origin"]);
             int frames=meta["frames"]?.GetValue<int>()??0;
-            if(frames is <1 or >262122||meta["lines"] is not JsonArray lines||lines.Count is <1 or >8||
+            if(frames is <1 or >262122||meta["lines"] is not JsonArray lines||lines.Count<1||lines.ToJsonString().Length>32768||
                 safeChunks.Count==0||origin>=samples)throw new InvalidDataException("Caption timeline");
             var replacement=safeChunks.LastOrDefault(c=>c!["replace"]!=null);
             if(replacement==null?origin>=from:origin!=Number(replacement["start"]))throw new InvalidDataException("Caption origin");

@@ -14,7 +14,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false)
     {
-        int finalRevision=io?16:pictures?7:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=io?17:pictures?7:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -35,7 +35,7 @@ sealed partial class Scenarios
                 That(!Directory.Exists(source)&&!Directory.Exists(store),"Opening Home created a project");
                 await p.PointerClick(card+".querySelector('summary')");
                 await p.PointerClick(card+".querySelector('[data-project-packs]')");
-                if(typed||objects)await p.PointerClick(card+".querySelector('[data-function-packs]')");
+                if(typed||objects||io)await p.PointerClick(card+".querySelector('[data-function-packs]')");
             }
             await p.PointerClick(card+".querySelector('[data-open-project]')");
             await p.Wait(model+"?.ready===true",60);

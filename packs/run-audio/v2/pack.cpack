@@ -1,0 +1,14 @@
+pack Confectory.RunAudio version "0.2.0" {standalone false;dependency Confectory.FrameControl version "0.1.0";
+element Open function "Open.celem";element OpenBody implementation "OpenBody.celem";
+element Append function "Append.celem";element AppendBody implementation "AppendBody.celem";
+element Close function "Close.celem";element CloseBody implementation "CloseBody.celem";
+element DecodeWave function "DecodeWave.celem";element DecodeWaveBody implementation "DecodeWaveBody.celem";
+element DecodeRegion function "DecodeRegion.celem";element DecodeRegionBody implementation "DecodeRegionBody.celem";
+element TransformClip function "TransformClip.celem";element TransformClipBody implementation "TransformClipBody.celem";
+element PlayClip function "PlayClip.celem";element PlayClipBody implementation "PlayClipBody.celem";
+element PrimeClip function "PrimeClip.celem";element PrimeClipBody implementation "PrimeClipBody.celem";
+element PumpClip function "PumpClip.celem";element PumpClipBody implementation "PumpClipBody.celem";
+element CaptionLines function "CaptionLines.celem";element CaptionLinesBody implementation "CaptionLinesBody.celem";
+element PlayCaptioned function "PlayCaptioned.celem";element PlayCaptionedBody implementation "PlayCaptionedBody.celem";
+element RetimeLines function "RetimeLines.celem";element RetimeLinesBody implementation "RetimeLinesBody.celem";
+}

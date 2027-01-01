@@ -109,6 +109,7 @@ internal sealed partial class NativePresentation
     readonly HashSet<string> activeCaptionOwners=new(StringComparer.Ordinal);
     internal string? CueBlocker(IReadOnlyList<RevisionChange> changes,Func<RevisionTarget,RevisionValue?> get)
     {
+        if(SpokenBlocker(changes,get) is {} issue)return issue;
         if(language?.CueValues!=true||!changes.Any(c=>LanguageTarget(c.Target)||c.Target.FieldId is "Button" or "StandardCaptions" or "ClosedCaptions"))return null;
         RevisionValue? Read(RevisionTarget t)=>changes.FirstOrDefault(c=>c.Target==t) is {} c?new(c.BaseVersion+1,c.Value):get(t);
         foreach(var id in activeCaptionOwners.Concat(changes.Where(c=>CaptionTarget(c.Target)).Select(c=>c.Target.ObjectId)).Distinct()){

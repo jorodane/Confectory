@@ -137,7 +137,9 @@ internal sealed partial class ObjectCreationSpec
             fixedSchemas.Add(schema.Id,schema);
         }
     }
-    bool ValidValue(string type,string owner,JsonElement value,string? schema=null,string? field=null)=>TypedDataCatalog.IsFixedType(type)?
+    bool ValidValue(string type,string owner,JsonElement value,string? schema=null,string? field=null)=>
+        type=="string"&&schema==WidgetLayouts.SoundType&&field is "StandardCaptions" or "ClosedCaptions"&&typed?.Widgets?.CaptionView==true?
+        typed.Widgets.CaptionBudget(value):TypedDataCatalog.IsFixedType(type)?
         typed?.ValidFixed(type,owner,value)==true:CreatedValue.IsNominal(type)?
         schema is not null&&field is not null&&typed?.ValidAuthored(schema,field,type,owner,value)==true:TargetProjectBaseline.AdmissibleEdit(type,value);
     public bool ValidCreatedField(string type,RevisionTarget target,JsonElement value,RevisionJournal journal)
@@ -814,6 +816,7 @@ internal sealed partial class ObjectCreationSpec
             properties.All(property => Fields.TryGetValue(property.Name, out var type) && TargetProjectBaseline.AdmissibleEdit(type, property.Value));
     }
     public bool ValidField(RevisionTarget target, JsonElement value) =>
+        typed?.Widgets?.IOTrack(target)==true&&typed.Widgets.CaptionBudget(value)||
         ((CopyTarget(target)||RemovalTarget(target))&&value.ValueKind is JsonValueKind.True or JsonValueKind.False)||
         (DynamicPaths&&ObjectName(target.ObjectId) is not null&&target.FieldId.StartsWith(TypedDataCatalog.PathPrefix,StringComparison.Ordinal)&&TypedDataCatalog.Shape(value))||
         ((importedSchemas.ContainsKey(target.ObjectId)||fixedSchemas.ContainsKey(target.ObjectId))&&target.FieldId==Evolution&&value.ValueKind==JsonValueKind.Object)||

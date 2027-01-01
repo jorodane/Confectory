@@ -16,6 +16,7 @@ internal sealed partial class NativePresentation
 internal sealed partial class WidgetLayouts
 {
     internal Func<string,string,RevisionJournal,string>? ResolveCaption {get;set;}
+    internal Func<string,RevisionJournal,string>? CaptionProgram {get;set;}
     internal bool IOTrack(RevisionTarget target)=>CaptionView&&IOType(target.ObjectId)==SoundType&&
         target.FieldId is "StandardCaptions" or "ClosedCaptions";
     internal string PublishTrack(RevisionTarget t,RevisionJournal journal)
@@ -29,7 +30,11 @@ internal sealed partial class WidgetLayouts
         var track=JsonNode.Parse(raw)!;
         void Resolve(JsonNode cue){
             if(cue["source"]!.GetValue<string>()=="sentence"){
-                cue["text"]=ResolveCaption(cue["sentenceId"]!.GetValue<string>(),locale,journal);
+                string sentence=cue["sentenceId"]!.GetValue<string>();
+                if(Spoken&&cue["sources"]!=null){
+                    cue["program"]=CaptionProgram!(sentence,journal);
+                    cue["locale"]=locale;
+                }else cue["text"]=ResolveCaption(sentence,locale,journal);
                 cue["source"]="text";
             }
             var who=cue["speaker"]!;
@@ -59,10 +64,15 @@ internal sealed partial class FunctionCreation
             return new{source=read(id,"Sound"),volume=read(id,"Volume"),start=read(id,"TrimStartSample"),
                 end=read(id,"TrimEndSample"),loop=read(id,"Loop")};
         });
-        string data=JsonSerializer.Serialize(new{keys=buttons.Select(id=>map.Logical[id]),aliases=map.Physical.Routes,sources,clips});
+        object[] receivers=[];
+        string context=SpokenSurface?SpokenContext(buttons,read,out receivers):"";
+        var keys=buttons.Select(id=>map.Logical[id]);
+        var aliases=map.Physical.Routes;
+        string data=SpokenSurface?JsonSerializer.Serialize(new{keys,aliases,sources,clips,receivers}):
+            JsonSerializer.Serialize(new{keys,aliases,sources,clips});
         spec+=WorkerSourceRecipe.Hash(data);
         string expression=publish?.Invoke("#input-output","layout",JsonSerializer.SerializeToElement(data))??JsonSerializer.Serialize(data);
-        string lines=CaptionSurface?
+        string lines=CaptionSurface&&!SpokenSurface?
             """calls.CaptionLines.Invoke(clip.GetProperty("standard").GetString()!,clip.GetProperty("closed").GetString()!,clip.GetProperty("start").GetInt32(),Convert.FromBase64String(pcm).Length/2)""":"\"[]\"";
         return $$"""
         using var ioDocument=System.Text.Json.JsonDocument.Parse({{expression}});
@@ -70,8 +80,9 @@ internal sealed partial class FunctionCreation
         string[] keys=System.Text.Json.JsonSerializer.Deserialize<string[]>(ioData.GetProperty("keys"))!;
         var enabled=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Distinct(keys));
         string LogicalKey(string physical)=>ioData.GetProperty("aliases").TryGetProperty(physical,out var mapped)?mapped.GetString()!:physical;
+        {{context}}
         string audioHandle="";
-        var sounds=new System.Collections.Generic.Dictionary<string,(string Pcm,bool Loop{{(CaptionSurface?",string Lines":"")}})>(StringComparer.Ordinal);
+        var sounds=new System.Collections.Generic.Dictionary<string,(string Pcm,bool Loop{{(SpokenSurface?",int Samples,double Rate":CaptionSurface?",string Lines":"")}})>(StringComparer.Ordinal);
         void LoadSounds(){
             System.Text.Json.JsonDocument? files=null;
             try{
@@ -90,15 +101,18 @@ internal sealed partial class FunctionCreation
                         new System.IO.FileInfo(path).Length>524288)throw new InvalidOperationException("Sound attachment changed");
                     string wave=Convert.ToBase64String(System.IO.File.ReadAllBytes(path));
                     string pcm=calls.DecodeRegion.Invoke(wave,hash,clip.GetProperty("volume").GetInt32(),clip.GetProperty("start").GetInt32(),clip.GetProperty("end").GetInt32());
+                    {{(SpokenSurface?"""int samples=Convert.FromBase64String(pcm).Length/2;double rate=descriptor.RootElement.TryGetProperty("playbackRate",out var speed)?speed.GetDouble():1;""":"")}}
                     using var transformed=System.Text.Json.JsonDocument.Parse(calls.TransformClip.Invoke(pcm,{{lines}},raw));
-                    sounds.Add(pair.Name,(transformed.RootElement.GetProperty("pcm").GetString()!,clip.GetProperty("loop").GetBoolean(){{(CaptionSurface?",transformed.RootElement.GetProperty(\"lines\").GetRawText()":"")}}));
+                    sounds.Add(pair.Name,(transformed.RootElement.GetProperty("pcm").GetString()!,clip.GetProperty("loop").GetBoolean(){{(SpokenSurface?",samples,rate":CaptionSurface?",transformed.RootElement.GetProperty(\"lines\").GetRawText()":"")}}));
                 }
             }finally{files?.Dispose();}
         }
+        {{(SpokenSurface?"int audioButton=-1;":"")}}
         long audioDue=0;
         void SoundFor(int button){
+            {{(SpokenSurface?"audioButton=-1;":"")}}
             if(!sounds.TryGetValue(ioData.GetProperty("sources")[button].GetString()!,out var clip))return;
-            {{(CaptionSurface?"calls.PlayCaptioned.Invoke(audioHandle,clip.Pcm,clip.Loop,clip.Lines);":"calls.PlayClip.Invoke(audioHandle,clip.Pcm,clip.Loop);")}}
+            {{(SpokenSurface?"""audioButton=button;var key=ioData.GetProperty("sources")[button].GetString()!;calls.PlayCaptioned.Invoke(audioHandle,clip.Pcm,clip.Loop,SpokenLines(button,ioData.GetProperty("clips").GetProperty(key),clip.Samples,clip.Rate));""":CaptionSurface?"calls.PlayCaptioned.Invoke(audioHandle,clip.Pcm,clip.Loop,clip.Lines);":"calls.PlayClip.Invoke(audioHandle,clip.Pcm,clip.Loop);")}}
             calls.PrimeClip.Invoke(audioHandle,1200,clip.Loop?6:3);
             audioDue=Environment.TickCount64+75;
         }
