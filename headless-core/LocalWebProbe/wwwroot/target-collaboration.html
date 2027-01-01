@@ -5918,6 +5918,10 @@ function render(field){
     field.input.disabled=field.input.disabled||field.typedForm.mode.value!=='local';
     if(!field.references)renderTypedTree(field);
   }
+  if(field.referencePicker){
+    field.referencePicker.disabled=field.input.disabled;
+    field.referencePicker.textContent=field.input.value?referenceName(field.input.value):'대상 선택';
+  }
   if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.reloading;field.referenceOpen.textContent='확정 참조 열기 · '+shortName(field.saved.value['$ref']);field.referenceOpen.title=field.saved.value['$ref']}
   if(field.callPicker){
     field.callPicker.disabled=field.input.disabled||field.dirty||(!field.row.callCatalog.length&&!documentFunctions(field.row).length);
@@ -7910,9 +7914,13 @@ function listReferences(text){
   }catch{}
   return null;
 }
+function referenceAvailable(id){
+  const entry=catalogEntries.get(id),doc=documents.get(id);
+  return entry?.kind==='object'&&entry.ownership!=='approved-candidate'&&!doc?.deleted&&!doc?.semanticRetired&&!doc?.reconnectBlocked;
+}
 function referenceName(id){
+  if(!referenceAvailable(id))return '사용 불가';
   const entry=catalogEntries.get(id);
-  if(!entry||entry.kind!=='object'||documents.get(id)?.deleted||documents.get(id)?.semanticRetired)return '사용 불가';
   const name=entry.displayName||shortName(id);
   return name===shortName(id)?name:name+' · '+shortName(id);
 }
@@ -7983,30 +7991,37 @@ function renderReferenceList(field){
 }
 function pickMemberReference(anchor,field,member,batch=null,slot=null){
   const panel=windows.get(anchor.closest('.window')?.dataset.id);
-  const owner=session,project=homeProjectId,stamp=cleanCompoundBasis(field)?.stamp;
-  const key=tableKey(field),path=nativeTablePath(field);
+  const schema=slot?.schema,owner=session,project=homeProjectId,stamp=slot?null:cleanCompoundBasis(field)?.stamp;
+  const key=slot?null:tableKey(field),path=slot?null:nativeTablePath(field);
   const ready=()=>homeActive&&connected&&session===owner&&project===homeProjectId&&panel&&windows.get(panel.id)===panel&&(!batch||batch.current())&&
     anchor.isConnected&&panel.card.contains(anchor)&&!anchor.disabled&&!tableGroup&&!tableState.undoLoading&&
-    (slot?slot.valid()&&field.row.fields.get(field.name)===field:
+    (slot?slot.valid()&&(schema||field.row.fields.get(field.name)===field):
       tableGroupAllowed&&tableDirectField(field.row.id,key)===field&&stamp&&cleanCompoundBasis(field)?.stamp===stamp);
   const reason='직접 지정한 구조의 미저장 변경과 참조 권한을 확인하세요. 기존 초안은 유지했습니다.';
   if(!ready()||!slot&&path?.length!==1){status(reason);return}
   memberPicker?.close();
-  const body={target:target(field,field.saved.version),basis:currentBasis(field),member};
+  const body=schema?null:{target:target(field,field.saved.version),basis:currentBasis(field),member};
   const dialog=document.createElement('dialog'),title=document.createElement('h3'),search=document.createElement('input');
   const list=document.createElement('select'),description=document.createElement('p'),info=document.createElement('p');
-  dialog.dataset.memberPicker='';title.textContent=(path?.[0]||field.name)+' / '+(slot?slot.index+1:member)+' · 참조 대상'+(batch?' · '+batch.size+'개 행 비교':'');
+  dialog.dataset.memberPicker='';title.textContent=schema?(member||shortName(schema))+' · 참조 대상':(path?.[0]||field.name)+' / '+(slot?slot.index+1:member)+' · 참조 대상'+(batch?' · '+batch.size+'개 행 비교':'');
   dialog.setAttribute('aria-label',title.textContent);info.setAttribute('role','status');
   search.type='search';search.placeholder='이름 또는 팩 검색';search.setAttribute('aria-label','참조 대상 검색');
   list.size=7;list.setAttribute('aria-label','호환 객체');list.style.cssText='display:block;width:100%;height:auto';
   let options=[],original=slot?.original||'',selected=original,source=null,back=null,busy=false;
+  const scope=document.createElement('select');
+  scope.setAttribute('aria-label','참조 범위');scope.hidden=true;
+  scope.onchange=()=>{selected='';void load()};
+  scope.style.cssText=search.style.cssText='display:block;width:100%;max-width:100%;box-sizing:border-box;margin-bottom:.35rem';
+  const lookup=arg=>schema?call('/api/reference-choices',{schema,within:scope.value||null,...arg}):
+    call('/api/member-references',{...body,within:scope.value||null,...arg});
   let request=0,more=false;
   search.maxLength=128;
-  const visible=id=>catalogEntries.get(id)?.kind==='object'&&!documents.get(id)?.deleted&&!documents.get(id)?.semanticRetired;
+  const visible=referenceAvailable;
   const caption=o=>slot?referenceName(o.id)+' · '+namespaceOf(o.id):(o.name||shortName(o.id))+' · '+namespaceOf(o.id)+' / '+shortName(o.id);
   const find=id=>options.find(o=>o.id===id&&visible(id));
   const picker={close,leaving(row){if(row===panel)close(false);else if(row===source)restore()},refresh(){
-    if((original&&!visible(original))||(selected&&!visible(selected)))fail();
+    if((original&&!visible(original))||(selected&&!visible(selected))||options.some(o=>!visible(o.id))||
+       [...scope.options].some(o=>o.value&&!catalogEntries.has(o.value)))fail();
   }};
   function detach(){back?.remove();back=null;source=null}
   function close(focus=true){
@@ -8027,7 +8042,7 @@ function pickMemberReference(anchor,field,member,batch=null,slot=null){
   function render(){
     const q=search.value.trim().toLocaleLowerCase();
     if(!slot&&!find(original))return fail();
-    const shown=options.filter(o=>visible(o.id)&&(slot||caption(o).toLocaleLowerCase().includes(q)));
+    const shown=options.filter(o=>visible(o.id)&&(slot||(!scope.value||o.within)&&caption(o).toLocaleLowerCase().includes(q)));
     list.replaceChildren(...shown.map(o=>new Option(caption(o)+(o.id===original?' · 현재':''),o.id)));
     list.value=selected;
     if(list.selectedIndex<0)selected='';
@@ -8040,11 +8055,20 @@ function pickMemberReference(anchor,field,member,batch=null,slot=null){
     busy=true;controls();if(slot)search.disabled=false;
     info.textContent='참조 권한과 스키마 확인 중…';
     try{
-      const data=await call('/api/member-references',slot?{...body,query:search.value}:body);
+      const data=await lookup(slot?{query:search.value}:{});
       if(memberPicker!==picker||ticket!==request)return;
+      if(!scope.value&&(!slot||!search.value)){
+        scope.replaceChildren(new Option(schema?'전체 · '+shortName(schema):'전체',''));
+        for(const id of data.scopes){
+          const e=catalogEntries.get(id);
+          if(e&&e.ownership!=='approved-candidate')scope.append(new Option((e.displayName||shortName(id))+' · '+namespaceOf(id),id));
+        }
+        scope.hidden=scope.options.length<2;
+        if(!scope.hidden)dialog.insertBefore(scope,search);else scope.remove();
+      }
       if(slot){
         if(!ready()||!livePanel(panel))return fail();
-        options=data.options;more=data.more;busy=false;render();
+        options=data.options.filter(o=>visible(o.id)&&(!slot.accept||slot.accept(o.id)));more=data.more;busy=false;render();
         if(ticket===1)search.focus();return;
       }
       if(!ready()||!livePanel(panel)||!visible(data.current)||original&&
@@ -8058,16 +8082,16 @@ function pickMemberReference(anchor,field,member,batch=null,slot=null){
     detach();
     if(!ready())return fail();
     focusPanel(panel,true);anchor.scrollIntoView({block:'nearest',inline:'nearest'});
-    dialog.showModal();void load();
+    scope.disabled=false;dialog.showModal();void load();
   }
   async function act(open){
     const id=selected;
     if(busy||!id||!find(id)||!ready()||!livePanel(panel))return fail();
-    busy=true;controls();
+    busy=true;scope.disabled=true;controls();
     try{
-      const data=await call('/api/member-references',{...body,candidate:id});
+      const data=await lookup({candidate:id});
       if(memberPicker!==picker)return;
-      if(!ready()||!livePanel(panel)||data.id!==id||!slot&&data.current!==original||!find(id))return fail();
+      if(!ready()||!livePanel(panel)||data.id!==id||slot?.accept&&!slot.accept(id)||!slot&&data.current!==original||!find(id))return fail();
       if(!open){
         if(slot){close(false);return slot.apply(id)}
         if(batch){close(false);return batch.preview(id)}
@@ -8088,6 +8112,7 @@ function pickMemberReference(anchor,field,member,batch=null,slot=null){
   }
   const inspect=button('원본 열기',()=>act(true)),apply=button(batch?'선택 행 검증':'초안에 연결',()=>act(false)),cancel=button('취소',()=>close());
   inspect.dataset.memberInspect='';apply.dataset.memberConnect='';cancel.dataset.memberDismiss='';
+  list.ondblclick=()=>{if(!apply.disabled)void act(false)};
   search.oninput=slot?load:render;list.onchange=()=>{selected=list.value;controls()};
   dialog.oncancel=e=>{e.preventDefault();close()};
   dialog.onkeydown=e=>{
@@ -8100,7 +8125,7 @@ function pickMemberReference(anchor,field,member,batch=null,slot=null){
     }
   };
   dialog.append(title,search,list,description,info,inspect,apply,cancel);
-  memberPicker=picker;document.body.append(dialog);dialog.showModal();void load();
+  memberPicker=picker;document.body.append(dialog);scope.disabled=false;dialog.showModal();void load();
 }
 function renderTypedTree(field){
   const form=field.typedForm,root=form.visual;
@@ -8176,23 +8201,25 @@ function renderTypedTree(field){
     if(contract.kind==='reference'){
       let selected='';
       try{selected=JSON.parse(raw)?.$ref||''}catch{}
-      control=document.createElement('select');control.dataset.objectReference=path.join('.')||contract.type;
-      const refresh=()=>{
-        const ids=helperSubjects(contract.type).filter(id=>{
-          const entry=catalogEntries.get(id);
-          return entry?.kind==='object'&&entry.ownership!=='approved-candidate'&&!documents.get(id)?.deleted&&!documents.get(id)?.semanticRetired;
-        });
-        const placeholder=new Option(selected&&!ids.includes(selected)?'현재 참조 확인 필요':'같은 스키마에서 선택','');
-        placeholder.disabled=true;control.replaceChildren(placeholder);
-        for(const id of ids)control.append(new Option(referenceName(id)+' · '+namespaceOf(id),id));
-        control.value=ids.includes(selected)?selected:'';
-      };
-      refresh();control.onfocus=refresh;
-      write=()=>{
-        const id=control.value;
-        if(!id||!control.isConnected||locked||form.visualText!==field.input.value||!helperSubjects(contract.type).includes(id)){refresh();return null}
-        selected=id;return typedTree(JSON.stringify({$ref:id}));
-      };
+      const owner=field.memberOwner||field;
+      const direct=path.length===1&&form.contract.kind==='compound'&&form.contract.cardinality==='single'&&
+        owner.isTypedGroup&&owner.name.startsWith('$data:');
+      const caption=()=>selected?referenceName(selected):'대상 선택';
+      control=button(caption(),()=>{
+        if(direct)return pickMemberReference(control,owner,path[0]);
+        const text=field.input.value,version=owner.saved?.version;
+        const valid=()=>control.isConnected&&!control.disabled&&!field.input.disabled&&!field.input.readOnly&&
+          !form.locked&&!owner.pending&&!owner.incoming&&version===owner.saved?.version&&form.visualText===text&&field.input.value===text;
+        pickMemberReference(control,owner,path.join('.'),null,{schema:contract.type,original:selected,valid,apply(id){
+          if(!valid())return;
+          selected=control.value=id;control.textContent=caption();
+          Object.assign(node,typedTree(JSON.stringify({$ref:id})));changed(ancestors);
+        }});
+      });
+      control.type='button';control.value=selected;control.dataset.objectReference=path.join('.')||contract.type;
+      control.dataset.typedPath=JSON.stringify(path);control.setAttribute('aria-haspopup','dialog');
+      if(direct)control.dataset.memberSearch=path[0];
+      group.append(control);return;
     }else if(ref){
       control=document.createElement('input');control.type='text';
       try{control.value=JSON.parse(raw)['$ref']??''}catch{control.value=''}
@@ -8225,13 +8252,6 @@ function renderTypedTree(field){
       Object.assign(node,next);changed(ancestors);
     };
     group.append(control);
-    const owner=field.memberOwner||field;
-    if(path.length===1&&contract.kind==='reference'&&contract.cardinality==='single'&&
-       form.contract.kind==='compound'&&form.contract.cardinality==='single'&&owner.isTypedGroup&&owner.name.startsWith('$data:')){
-      const pick=button('참조 찾기',()=>pickMemberReference(pick,owner,path[0]));
-      pick.dataset.memberSearch=path[0];pick.title='이 구조의 저장된 직접 값에서 대상 검색 및 원본 확인';
-      group.append(pick);
-    }
   }
   visit(tree,form.contract,[],[],root);
   if(!form.native&&['compound','reference'].includes(form.contract.kind))field.input.hidden=!!root.querySelector('[data-object-reference],[data-enum-choice]');
@@ -9710,6 +9730,20 @@ function addField(row,name,saved){
     });
     section.append(field.parentUndo);
   }
+  if(saved.type==='reference'&&!saved.referenceKind&&saved.referenceSchema&&catalogEntries.get(saved.referenceSchema)?.kind==='schema'&&
+     !saved.value?.signature&&!widgetKind(row.id)&&!isLayoutEmbed(row.id)){
+    const pick=field.referencePicker=button('',()=>{
+      const original=input.value,version=field.saved.version;
+      const valid=()=>!input.disabled&&original===input.value&&!field.pending&&!field.incoming&&version===field.saved.version;
+      const accept=id=>[...input.options].some(o=>o.value===id&&!o.disabled);
+      pickMemberReference(pick,field,name,null,{schema:saved.referenceSchema,original,valid,accept,apply(id){
+        if(!valid()||!accept(id))return;
+        input.value=id;input.dispatchEvent(new Event('input',{bubbles:true}));
+      }});
+    });
+    pick.type='button';pick.dataset.objectReference=name;pick.setAttribute('aria-haspopup','dialog');
+    input.hidden=true;input.after(pick);
+  }
   if(saved.type==='reference'){field.referenceOpen=button('확정 참조 열기',()=>visitCatalogItem(field.saved.value['$ref']));field.referenceOpen.dataset.part='reference-open';section.append(field.referenceOpen)}
   if(saved.type==='compound'&&name!=='$serial-group'&&!name.startsWith('cell:presence:')){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
@@ -10588,7 +10622,7 @@ async function showBuildBody(row){
           if(!valid())return;
           const action=response.functions.find(a=>a.supported&&!a.hasReferences&&a.owner===id&&a.function===doc.function&&a.provider===info.provider&&a.signature===info.signature);
           if(!action||response.revision!==info.revision)return blocked('확정 호출 계약을 다시 확인하세요.');
-          openContextInputs(id,{...action,revision:response.revision,callTarget:target},[id]);
+          openContextInputs(id,{...action,bindings:response.bindings,revision:response.revision,callTarget:target},[id]);
         }catch(e){blocked(e.message)}
       });
       invoke.dataset.functionInputs='';
@@ -20163,11 +20197,10 @@ function mountPanelFrame(row){
 }
 // Owner-only renderer for a validated session declaration. No control values
 // or window IDs are posted to the helper. Its Action works without a window.
+// Home uses these exact matches only for the already approved View write
+// contract. Discovering a derived reference never grants a new editor target.
 function helperSubjects(schema){
-  const ids=new Set();
-  for(const source of documents.values())if(source.entry?.kind==='object'&&source.entry.schema===schema&&!source.deleted&&!source.reconnectBlocked)ids.add(source.id);
-  for(const entry of catalogEntries.values())if(entry.kind==='object'&&entry.schema===schema)ids.add(entry.id);
-  return [...ids].sort();
+  return [...catalogEntries.values()].filter(e=>e.schema===schema&&referenceAvailable(e.id)).map(e=>e.id).sort();
 }
 async function openHelperEditor(id,config,query,menu=null){
   const owner=session,{fields,view,presentation}=config;
@@ -20978,7 +21011,7 @@ async function openContextMenu(selected,event,selectionSet=finderSelection){
     try{
       const response=await call('/api/context-functions',{id:selected,selectedObjects:selection});
       if(request!==contextRequest||box.hidden||!connected)return;
-      actions=response.functions.map(action=>({...action,revision:response.revision}));box.replaceChildren();
+      actions=response.functions.map(action=>({...action,bindings:response.bindings,revision:response.revision}));box.replaceChildren();
     }catch(error){if(request===contextRequest)box.textContent=error.message;return}
   }
   appendViewCommands(box,selected,()=>box.hidden=true);
@@ -21037,18 +21070,13 @@ function openContextInputs(selected,action,selection){
   const active=session,box=$('context-arguments');box.replaceChildren();box.hidden=false;box.scrollTop=0;
   const title=document.createElement('h4');title.textContent=action.label+' · '+shortName(action.function);box.append(title);
   const origin=document.createElement('small');origin.textContent=action.owner+' · '+action.signature+' · 선택 '+selection.map(shortName).join(', ');box.append(origin);
-  function applies(id,information){
-    const seen=new Set(),entry=catalogEntries.get(id);let schema=entry?.schema||entry?.presentationSchema;
-    while(schema&&!seen.has(schema)){if(schema===information)return true;seen.add(schema);schema=catalogEntries.get(schema)?.parent}
-    return false;
-  }
   function field(parent,name,contract,top){
     const label=document.createElement('label');label.textContent=name+' · '+shortName(contract.information||contract.type);parent.append(label);
     if(contract.isReference){
       const choices=action.sources.filter(s=>s.returnType===contract.referenceType);
       const mode=document.createElement('select');mode.dataset.contextReference=name;
       mode.append(new Option('객체와 참조 제공 함수 선택…',''));
-      for(const [i,s] of choices.entries())mode.append(new Option(s.owner+' · '+s.function,String(i)));
+      for(const [i,s] of choices.entries())mode.append(new Option(referenceName(s.owner)+' · '+s.function,String(i)));
       label.append(mode);
       function read(){
         if(!mode.value)throw Error('각 참조 입력에 객체와 제공 함수를 지정하세요.');
@@ -21074,7 +21102,7 @@ function openContextInputs(selected,action,selection){
       };
     }
     if(contract.isValueObject){
-      const choices=selection.filter(id=>applies(id,contract.information));
+      const choices=selection.filter(id=>referenceAvailable(id)&&action.bindings?.[contract.information]?.includes(id));
       const group=document.createElement('fieldset');parent.append(group);
       let parts;
       const manual=()=>{

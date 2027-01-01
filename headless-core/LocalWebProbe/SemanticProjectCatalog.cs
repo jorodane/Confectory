@@ -298,6 +298,7 @@ internal sealed class SemanticProjectCatalog
         if(managedOwner is not null)provenance.TryAdd(id,(managedOwner,"managed-pack",false));
         else if(projectNamespace is not null)provenance.TryAdd(id,(projectNamespace,"local",false));
     }
+    public bool IsObject(string id)=>kinds.GetValueOrDefault(id)=="object";
     public bool IsSchema(string id)=>kinds.GetValueOrDefault(id)=="schema";
     public object[] SchemaDescriptors(IEnumerable<string> authorized)=>authorized
         .Where(id=>kinds.GetValueOrDefault(id)=="schema"&&definitions.ContainsKey(id)).Order(StringComparer.Ordinal)

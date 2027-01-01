@@ -138,7 +138,8 @@ internal sealed class KindAuthoring
             // Pair and reuse markers duplicate the initial data; the ordinary
             // field targets now carry the selected values, even after relinking.
             if(objects.MarkerName(key) is {} marker&&(!objects.IsEvolution(marker)||objects.IsReuse(marker)))continue;
-            if(Mentions(typed.IsGroup(key)?typed.ProjectTransport(key,read):read(key),0))return true;
+            var transport=typed.IsGroup(key)?typed.ProjectTransport(key,read):read(key);
+            if(typed.UsesKindMember(key,transport,target.ObjectId,removed)??Mentions(transport,0))return true;
         }
         return false;
     }
@@ -218,5 +219,39 @@ internal sealed class KindAuthoring
             text=LegacyDirectDataEdit.InsertStatement(text,$"element {name} enum {JsonSerializer.Serialize(FileName(name))};");
         }
         byte[] edited=LegacyRead.Encode(text,LegacyRead.HasBom(prior));File.WriteAllBytes(manifest,edited);files[manifest]=edited;
+    }
+}
+
+internal sealed partial class TypedDataCatalog
+{
+    // The same member ID is valid in different enums. Only discard a text
+    // match after resolving its complete, confirmed native field contract.
+    internal bool? UsesKindMember(RevisionTarget key,JsonElement transport,string kind,HashSet<string> removed)
+    {
+        try
+        {
+            var entry=Find(key);
+            var field=entry?.Contract;
+            if(field is null&&createdObjects.TryGetValue(key.ObjectId,out var schema))
+                field=registry.Effective(schema).Fields.GetValueOrDefault(key.FieldId);
+            if(field is null)return null;
+            if(field.Kind=="general"&&field.Cardinality=="single")return false;
+            var native=entry is {RawRoot:false}?EffectiveNative(transport):NativeText(transport);
+            return native is {} value&&Visit(field,value,0);
+        }
+        catch(Exception error) when(error is BuildError or JsonException or InvalidOperationException or InvalidDataException or KeyNotFoundException)
+        {return null;}
+
+        bool Visit(SchemaField f,JsonElement node,int depth)
+        {
+            if(depth>64)return true;
+            if(f.Cardinality=="multiple")
+                return node.ValueKind!=JsonValueKind.Array||node.EnumerateArray().Any(x=>Visit(f with{Cardinality="single"},x,depth+1));
+            if(f.Kind=="enum")return node.ValueKind!=JsonValueKind.String||f.Type==kind&&removed.Contains(node.GetString()!);
+            if(f.Kind!="compound")return f.Kind is not ("reference" or "function" or "general");
+            var members=registry.Effective(f.Type).Fields;
+            return node.ValueKind!=JsonValueKind.Object||node.EnumerateObject().Any(x=>
+                !members.TryGetValue(x.Name,out var member)||Visit(member,x.Value,depth+1));
+        }
     }
 }

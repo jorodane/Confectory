@@ -50,21 +50,20 @@ internal sealed partial class TargetCollaborationProbe
             selection.Distinct(StringComparer.Ordinal).Count()!=selection.Length||
             selection.Any(item=>item is not {Length:>0 and <=512}||!ActiveEntry(session.Role,item)||Describe(session.Role,item).Kind!="object"))
             return Results.StatusCode(403);
-        return Results.Json(new{revision=journal.Revision,functions=ContextFunctions(session.Role,id,selection)});
-    }
-    bool Applies(Role role,string id,string information)
-    {
-        var entry=Describe(role,id);
-        string? schema=entry.Schema??entry.PresentationSchema;
-        var seen=new HashSet<string>(StringComparer.Ordinal);
-        while(schema is not null&&seen.Add(schema)&&ActiveEntry(role,schema))
+        var functions=ContextFunctions(session.Role,id,selection);
+        // The individual function document and the context menu share the
+        // same selected, read-authorized values as the invocation validator.
+        static IEnumerable<string> Inputs(ContextValueContract contract)
         {
-            if(schema==information)return true;
-            schema=catalog.VisibleRelation(schema,"extends",role.Read.Contains);
+            if(contract.IsValueObject)yield return contract.Information!;
+            foreach(var member in contract.Members)
+                foreach(var nested in Inputs(member.Contract))yield return nested;
         }
-        return false;
+        var bindings=functions.SelectMany(fn=>fn.Contracts??[]).SelectMany(Inputs).Distinct(StringComparer.Ordinal)
+            .Where(type=>ActiveEntry(session.Role,type))
+            .ToDictionary(type=>type,type=>selection.Where(owner=>Applies(session.Role,owner,type)).ToArray(),StringComparer.Ordinal);
+        return Results.Json(new{revision=journal.Revision,functions,bindings});
     }
-
     internal object CaptureEntryPoints(string[] selected,long revision,bool watch=false)
     {
         lock(gate)

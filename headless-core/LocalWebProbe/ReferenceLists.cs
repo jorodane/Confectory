@@ -106,7 +106,7 @@ internal sealed partial class TargetCollaborationProbe
     // Repeated slots are intentional. No draft, lease or proposal is created here.
     bool ListCandidate(Role role,RevisionTarget t,string schema,string id)
     {
-        if(!ActiveEntry(role,id)||PendingPresence(id))return false;
+        if(!Applies(role,id,schema))return false;
         // A captured field may override an inherited list or refer to an
         // imported declaration. Use its actual value contract, not the
         // narrower local-only MCP proposal scope.
@@ -116,7 +116,8 @@ internal sealed partial class TargetCollaborationProbe
         return AvailableMember(role,id,schema);
     }
 
-    IEnumerable<object> MemberChoices(Role role,RevisionTarget t,string query,bool localOnly=false)
+    sealed record MemberOption(string id,string name);
+    IEnumerable<MemberOption> MemberChoices(Role role,RevisionTarget t,string query,bool localOnly=false)
     {
         var schema=ListSchema(t);
         foreach(var id in role.Read.Order(StringComparer.Ordinal))
@@ -124,7 +125,7 @@ internal sealed partial class TargetCollaborationProbe
             if((localOnly&&!SelectableMember(role,schema,id))||!ListCandidate(role,t,schema,id))continue;
             var name=Describe(role,id).DisplayName??id.Split("::")[^1];
             if(id.Contains(query,StringComparison.OrdinalIgnoreCase)||name.Contains(query,StringComparison.OrdinalIgnoreCase))
-                yield return new{id,name};
+                yield return new(id,name);
         }
     }
 
@@ -138,10 +139,11 @@ internal sealed partial class TargetCollaborationProbe
            Basis(t).Length!=0||Affected(t).Length!=0||creation?.BlockReason(t,journal)!=null||
            (AuthoredList(t)!=null?!LocalList(role,t):!typedData!.Available(t,journal.Get)))
             return Results.Conflict();
+        bool InScope(string id)=>request.Within==null||ReferenceAncestors(role,id).Contains(request.Within);
         if(request.Candidate is {} id)
-            return ListCandidate(role,t,ListSchema(t),id)?Results.Json(new{id}):Results.Conflict();
-        var options=MemberChoices(role,t,request.Query?.Trim()??"").Take(129).ToArray();
-        return Results.Json(new{options=options.Take(128),more=options.Length>128});
+            return ListCandidate(role,t,ListSchema(t),id)&&InScope(id)?Results.Json(new{id}):Results.Conflict();
+        var options=MemberChoices(role,t,request.Query?.Trim()??"").Where(o=>InScope(o.id)).Take(129).ToArray();
+        return Results.Json(new{options=options.Take(128),more=options.Length>128,scopes=ReferenceScopes(role,options.Select(o=>o.id))});
     }
 
     bool MemberChange(RevisionTarget t,JsonElement items,out JsonElement envelope)

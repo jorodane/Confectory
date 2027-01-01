@@ -2054,8 +2054,15 @@ sealed partial class Scenarios
                 var oldChange=Relink(alpha,oldLink["version"].I(),secondId);
                 await p.Eval(Inside(Page.OpenAction(alpha)));
                 var selector=Page.Field(alpha,"Link")+"?.querySelector('[data-object-reference]')";
-                await p.Wait(Inside(selector+"?.options.length===3"));
-                await p.Fill(Inside(selector),secondId);
+                var hits=await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=ns+"Record",referenceSearch=new{query="Second"}});
+                That(hits["options"]!.AsArray().Single()!["id"].S()==secondId&&!hits.ToJsonString().Contains("private-draft"),"Reference lookup");
+                await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=ns+"Record",referenceSearch=new{within="Foreign::Missing"}},true);
+                await p.Click(Inside(selector));
+                const string picker="document.querySelector('[data-member-picker]')";
+                string choices=Inside(picker+".querySelector('select[size]')");
+                await p.Wait(choices+"?.options.length===2");
+                await p.Fill(choices,secondId);
+                await p.Click(Inside(picker+".querySelector('[data-member-connect]')"));
                 var linkField=Page.State(alpha,"Link");
                 await p.Wait(Inside(linkField+".dirty"));
                 await p.Click(Inside(linkField+".save"));await p.Wait(model+".info.revision===6");

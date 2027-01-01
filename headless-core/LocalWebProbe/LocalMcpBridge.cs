@@ -315,6 +315,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                 ["properties"]=new JsonObject{["name"]=String(128),["source"]=String(512),["literal"]=new JsonObject{["type"]=new JsonArray("integer","boolean","string")}}};
             help+=" With bindingRevision, optional preview {name,literal} or {name,source:stateId} validates one literal edit or typed state connection and returns a proposal for workspace_stage without submitting. For a writable returnExpression use its exact proof and input names.";
         }
+        fields["referenceSearch"]=new JsonObject{["type"]="object",["additionalProperties"]=false,
+            ["properties"]=new JsonObject{["within"]=String(512),["query"]=String(128),["after"]=String(512)}};
+        help+=" For compatible object references pass id=required schema and referenceSearch={} with optional within (category, concept or object), query (name), after (last result ID). Discovery only. Recheck each field or provider contract.";
         fields["referenceImpact"]=new JsonObject{["type"]="boolean"};
         help+=" Use referenceImpact=true for direct local object uses and prior links or schema dependents and function ports.";
         if(!readOnly){
@@ -577,6 +580,11 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                 Shape(args,"scopeId","projectId","goal","screenId");
                 return current.State.McpDiscover(Text(args,"goal",256),Optional(args,"screenId"),current.ReadOnly,
                     current.ShareStatus,current.AllowActions&&current.Channel is null,current.Channel is {ProposalRequested:false});
+            case "workspace_inspect" when args.ContainsKey("referenceSearch"):
+                Shape(args,"scopeId","projectId","id","referenceSearch");
+                if(args["referenceSearch"] is not JsonObject search)throw new McpRefusal("operation_refused");
+                Shape(search,"within","query","after");
+                return current.State.McpReferenceChoices(new(Text(args,"id"),Optional(search,"within"),Optional(search,"query",128),After:Optional(search,"after")));
             case "workspace_inspect" when args.ContainsKey("referenceList"):
                 Shape(args,"scopeId","projectId","id","referenceList");
                 if(current.ReadOnly||args["referenceList"] is not JsonObject spec||spec["items"] is not JsonArray)

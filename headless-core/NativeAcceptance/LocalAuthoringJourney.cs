@@ -177,9 +177,21 @@ sealed partial class Scenarios
                 await FillForm(p,anchor,"object:new",$"[data-field-name='{index}']",name);
                 await FillForm(p,anchor,"object:new",$"[data-field-type='{index}']","native:single:"+type);
             }
+            async Task SelectAvatar(string selector)
+            {
+                await p.Click(KindPart(anchor,"object:new",selector));
+                string pick="document.querySelector('[data-member-picker]')";
+                var search=InProject(pick+".querySelector('input')");
+                var list=InProject(pick+".querySelector('select[size]')");
+                await p.Fill(search,"Avatar");
+                await p.Wait(list+"?.options.length===1&&"+list+".options[0].value==="+J(avatar));
+                await p.Fill(list,avatar);
+                await p.Click(InProject(pick+".querySelector('[data-member-connect]')"));
+                await p.Wait(InProject("!"+pick));
+            }
             await StartObject("Rosterdata","Roster");
             await SetType(0,"Actor","reference:"+ns+"Actordata");
-            await FillForm(p,anchor,"object:new","[data-field-value='0'] + div [data-object-reference]",avatar);
+            await SelectAvatar("[data-field-value='0'] + div [data-object-reference]");
             await SetType(1,"State","enum:"+mood);
             await FillForm(p,anchor,"object:new","[data-field-value='1'] + div [data-enum-choice]",moving);
             await SaveForm(p,anchor,"object:new",roster);
@@ -189,7 +201,7 @@ sealed partial class Scenarios
             const string pickerRoot="[data-field-value='0'] + div ";
             await p.Click(KindPart(anchor,"object:new",pickerRoot+"button"));
             await p.Click(KindPart(anchor,"object:new",pickerRoot+"[data-typed-add*=Actor]"));
-            await FillForm(p,anchor,"object:new",pickerRoot+"[data-object-reference]",avatar);
+            await SelectAvatar(pickerRoot+"[data-object-reference]");
             await p.Click(KindPart(anchor,"object:new",pickerRoot+"[data-typed-add*=State]"));
             await FillForm(p,anchor,"object:new",pickerRoot+"[data-enum-choice]",moving);
             await SaveForm(p,anchor,"object:new",scene);

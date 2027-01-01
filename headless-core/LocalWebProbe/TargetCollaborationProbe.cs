@@ -3609,16 +3609,17 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     // root basis, then ask the existing planner to prove a single-leaf edit.
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record MemberReferenceRequest([property:JsonRequired] TargetBasis Target,
-        [property:JsonRequired] TargetBasis[] Basis,[property:JsonRequired] string Member,string? Candidate=null,string? Query=null);
+        [property:JsonRequired] TargetBasis[] Basis,[property:JsonRequired] string Member,string? Candidate=null,string? Query=null,string? Within=null);
     static Dictionary<string,string> ReferenceValue(string id)=>new(){{"$ref",id}};
     bool AllowedMemberReference(Role role,RevisionTarget path,string id)=>
-        VisibleReference(role,id)&&typedData!.CapturedObject(id)&&
+        typedData!.Find(path)?.Contract is {Kind:"reference"} contract&&Applies(role,id,contract.Type)&&typedData.CapturedObject(id)&&
         typedData.Valid(path,TypedDataCatalog.Envelope(true,JsonSerializer.Serialize(ReferenceValue(id))));
     IResult MemberReferences(Session author,MemberReferenceRequest request)
     {
         var role=author.Role;
         if(!integrated||!FullRole(role)||!role.Write||typedData is null)return Results.StatusCode(403);
         IResult Refuse()=>Results.Conflict(new{error="참조 위치나 대상이 변경되었거나 사용할 수 없습니다."});
+        if(request.Within is {} scope&&(scope.Length>512||!ReferenceVisible(role,scope)))return Refuse();
         if(request.Member==""&&request.Target is {Id:{Length:>0},Field:{Length:>0}} list)
             return ListReferences(author,request,new(list.Id,list.Field));
         if(request.Target is not {} item||string.IsNullOrEmpty(item.Id)||
@@ -3641,10 +3642,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
 
         bool Allowed(string id)=>AllowedMemberReference(role,path,id);
         string current=link.GetString()!;
+        bool InScope(string id)=>request.Within==null||ReferenceAncestors(role,id).Contains(request.Within);
         if(!Allowed(current))return Refuse();
         if(request.Candidate is {} id)
         {
-            if(!Allowed(id))return Refuse();
+            if(!Allowed(id)||!InScope(id))return Refuse();
             string? text=null;
             if(current!=id)
             {
@@ -3656,13 +3658,15 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             return Results.Json(new{id,current,text});
         }
         var options=new List<object>();
+        var identities=new List<string>();
         foreach(string candidate in role.Read.Order(StringComparer.Ordinal))
         {
             if(!Allowed(candidate))continue;
             if(options.Count>=512)return Results.Json(new{error="후보가 너무 많습니다. 기존 속성 입력을 사용하세요."},statusCode:413);
-            options.Add(new{id=candidate,name=Describe(role,candidate).DisplayName});
+            identities.Add(candidate);
+            options.Add(new{id=candidate,name=Describe(role,candidate).DisplayName,within=InScope(candidate)});
         }
-        return Results.Json(new{current,options});
+        return Results.Json(new{current,options,scopes=ReferenceScopes(role,identities)});
     }
 
     internal sealed record MixedBasisRequest([property:JsonRequired] TargetBasis[] Targets);
@@ -6759,6 +6763,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         group.MapGet("/api/reference-uses",(string id,string kind,string source,HttpContext c)=>Route(id,state=>state.WithSession(c,s=>state.ReferenceUses(s,kind,source))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapPost("/api/member-references",(string id,HttpContext c,MemberReferenceRequest request)=>Route(id,state=>state.WithSession(c,s=>state.MemberReferences(s,request))));
+        group.MapPost("/api/reference-choices",(string id,HttpContext c,ReferenceQuery request)=>Route(id,state=>state.WithSession(c,s=>state.ReferenceChoices(s,request))));
         group.MapPost("/api/table-fill-preview",(string id,HttpContext c,TableFillRequest request)=>Route(id,state=>state.WithSession(c,s=>state.TableFillPreview(s,request))));
         group.MapPost("/api/mixed-save-basis",(string id,HttpContext c,MixedBasisRequest request)=>Route(id,state=>state.WithSession(c,s=>state.MixedSaveBasis(s,request))));
         group.MapGet("/api/object-functions",(string id,HttpContext c,string owner)=>Route(id,state=>state.WithSession(c,s=>state.ReceiverEditor(s,owner))));
@@ -6832,6 +6837,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         app.MapGet("/api/reference-uses",(string kind,string source,HttpContext c)=>state.WithSession(c,s=>state.ReferenceUses(s,kind,source)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapPost("/api/member-references",(HttpContext c,MemberReferenceRequest request)=>state.WithSession(c,s=>state.MemberReferences(s,request)));
+        app.MapPost("/api/reference-choices",(HttpContext c,ReferenceQuery request)=>state.WithSession(c,s=>state.ReferenceChoices(s,request)));
         app.MapPost("/api/table-fill-preview",(HttpContext c,TableFillRequest request)=>state.WithSession(c,s=>state.TableFillPreview(s,request)));
         app.MapPost("/api/mixed-save-basis",(HttpContext c,MixedBasisRequest request)=>state.WithSession(c,s=>state.MixedSaveBasis(s,request)));
         app.MapGet("/api/object-functions",(HttpContext c,string owner)=>state.WithSession(c,s=>state.ReceiverEditor(s,owner)));

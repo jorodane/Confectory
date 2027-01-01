@@ -78,7 +78,17 @@ sealed partial class Scenarios
             await RejectSubmit(p,kind,"$kind-members",J(new[]{new{id="ready",name="Ready now"}}),store,
                 "사용 중인 종류 항목입니다. 연결된 값 또는 호출을 먼저 변경하세요. 초안을 유지했습니다.",409);
             Console.WriteLine("KIND rejected deleting a selected array member with no journal mutation");
-           await p.Button(kind,"$kind-members");await r.Confirm(kind,"$kind-members",expanded);
+            await p.Button(kind,"$kind-members");await r.Confirm(kind,"$kind-members",expanded);
+            // Same member ID in a different nominal contract is not a use.
+            var parallel=Id("Parallelkind");
+            await p.Fill(kindForm+".querySelector('[data-part=kind-name]')","Parallelkind");
+            await p.Fill(kindForm+".querySelector('[data-part=kind-members]')",members);
+            await p.Button(anchor,"kind:new");await r.Wait(Listed(parallel));
+            await p.Open(parallel);await r.Open(parallel);
+            var retained=J(new[]{new{id="ready",name="Ready"}});
+            await p.Save(parallel,"$kind-members",retained,retained);await r.Confirm(parallel,"$kind-members",retained);
+            await r.Confirm(owner,"Kinds","[\"ready\",\"done\"]");
+            Console.WriteLine("KIND same member ID in unrelated contract retired without changing the live array");
             await r.Wait("JSON.parse("+Page.State(kind,"$definition")+".input.value).contract.members.length===3");
             var grown=Parse((await r.Eval(Page.State(kind,"$definition")+".input.value")).S())["contract"]!;
             That(grown["shapeHash"].S()!=shape&&grown["clrType"].S()==initialContract["clrType"].S()&&

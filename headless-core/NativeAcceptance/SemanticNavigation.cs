@@ -24,7 +24,7 @@ sealed partial class Scenarios
             always Integrated.App::RefParent; always Integrated.App::RefChild;
             """);
         Write(source,"root-category.celem",$"category {root} {{ description \"Root category\"; value editorBrowserGroup = \"concept\"; contain concept {member}; }}");
-        Write(source,"nested-category.celem",$"category {nested} {{ value editorBrowserGroup = \"concept\"; value editorFolder = {J(root)}; }}");
+        Write(source,"nested-category.celem",$"category {nested} {{ value editorBrowserGroup = \"concept\"; value editorFolder = {J(root)}; contain object {derived}; contain object {wrong}; }}");
         Write(source,"parent-concept.celem",$"concept {parent} {{ description \"Parent concept\"; }}");
         Write(source,"member-concept.celem",$"concept {member} extends {parent} {{ value editorFolder = {J(nested)}; use object {one}; }}");
         Write(source,"derived-schema.celem",$"schema {Id("DerivedSchema")} extends {Id("BaseSchema")} {{ field Label single general string; }}");
@@ -78,6 +78,30 @@ sealed partial class Scenarios
             That(choices.SetEquals([baseId,child,derived]),"Native derived-schema reference choices");
             var foreignChoices=(await p.Eval("[..."+Page.State(one,"ForeignLink")+".input.options].map(o=>o.value)"))!.AsArray().Select(x=>x.S()).ToHashSet();
             That(foreignChoices.SetEquals([foreign,mirror]),"Registered dependency reference choices");
+            const string route="/api/reference-choices";
+            string schema=Id("BaseSchema");
+            That(await Api(limited,route,new{schema,within=root,query="Derived"})==403&&
+                await Api(r,route,new{schema,candidate=derived})==403,"Restricted reference discovery");
+            That(await Api(p,route,new{schema,within=root,candidate=wrong})==409&&
+                await Api(p,route,new{schema,within=root,candidate=baseId})==409&&
+                await Api(p,route,new{schema,within=baseId,candidate=child})==200,"Scope must not grant type or siblings");
+            await p.Open(one);
+            const string dialog="document.querySelector('[data-member-picker]')";
+            string list=dialog+".querySelector('select[size]')",scope=dialog+".querySelector('select:not([size])')";
+            await p.PointerClick(Page.State(one,"Link")+".referencePicker");
+            await p.Wait(list+"?.options.length===3");
+            await p.Fill(scope,baseId);
+            await p.Wait(list+".options.length===2&&[..."+list+".options].some(o=>o.value==="+J(child)+")");
+            await p.Fill(scope,root);
+            await p.Wait(list+".options.length===1&&"+list+".options[0].value==="+J(derived));
+            await p.Fill(dialog+".querySelector('input')","Derived");
+            await p.Wait("!"+list+".disabled&&"+list+".options.length===1");
+            await p.Capture(Path.Combine(tools.Evidence,"reference-ancestry.png"));
+            await p.Fill(list,derived);
+            await p.PointerClick(dialog+".querySelector('[data-member-connect]')");
+            await p.Wait(Page.State(one,"Link")+".dirty&&"+Page.State(one,"Link")+".input.value==="+J(derived));
+            await p.Button(one,"Link","초안 취소");
+            Console.WriteLine("REFERENCE inherited object, category containment, derived type, rejected wrong schema, limited and read-only scopes");
             await Monitor(p);await Monitor(q);
             var before=Snapshot(store);
             await Map(p);
