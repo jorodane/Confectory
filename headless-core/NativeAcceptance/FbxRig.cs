@@ -4,11 +4,12 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    public Task FbxSkin()=>RootRig(true,true,true,true,true);
     public Task FbxRig()=>RootRig(true,true,fbx:true);
 
     // Hand-built FBX Binary records. Children precede parents and share a
     // display name. Two IDs differ only below the precision of a JS number.
-    static byte[] FbxBytes(int version=7400,string issue="",int count=3,int vertices=0)
+    static byte[] FbxBytes(int version=7400,string issue="",int count=3,int vertices=0,bool skin=false)
     {
         using var stream=new MemoryStream();
         using var w=new BinaryWriter(stream);
@@ -22,6 +23,10 @@ sealed partial class Scenarios
             w.Write((byte)name.Length);w.Write(Encoding.ASCII.GetBytes(name));
             long props=stream.Position;
             foreach(var value in values)switch(value){
+                case double[] ds:
+                    w.Write((byte)'d');w.Write(ds.Length);w.Write(0);w.Write(ds.Length*8);foreach(double d in ds)w.Write(d);break;
+                case int[] ints:
+                    w.Write((byte)'i');w.Write(ints.Length);w.Write(0);w.Write(ints.Length*4);foreach(int i in ints)w.Write(i);break;
                 case byte[] data:
                     w.Write((byte)'d');w.Write(data.Length/8);w.Write(0);w.Write(data.Length);w.Write(data);break;
                 case long id:w.Write((byte)'L');w.Write(id);break;
@@ -40,7 +45,27 @@ sealed partial class Scenarios
         void Bone(long id,string name,Action fields)=>Node("Model",[id,name+"\0\x01Model","LimbNode"],()=>Node("Properties70",[],fields));
         Node("FBXHeaderExtension",[],()=>Node("FBXVersion",[version]));
         Node("Objects",[],()=>{
-            Node("Deformer",[11L,"Twin\0\x01SubDeformer","Cluster"]);
+            if(skin){
+                Node("Model",[80L,"Body\0\x01Model","Mesh"]);
+                Node("Geometry",[81L,"Surface\0\x01Geometry","Mesh"],()=>{
+                    Node("Vertices",[new double[]{1,1,5,2,1,5,1,2,6}]);
+                    Node("PolygonVertexIndex",[new int[]{2,0,issue=="range"?-50:-2}]);
+                    if(issue=="")Node("LayerElementUV",[new byte[960000]]);
+                });
+                Node("Deformer",[82L,"Skin\0\x01Deformer","Skin"]);
+                void Cluster(long id,System.Numerics.Matrix4x4 bind,int[] indices,double[] weights){
+                    double[] Matrix(System.Numerics.Matrix4x4 m)=>Enumerable.Range(0,16).Select(i=>(double)m[i/4,i%4]).ToArray();
+                    System.Numerics.Matrix4x4.Invert(bind,out var inverse);
+                    Node("Deformer",[id,"Twin\0\x01SubDeformer","Cluster"],()=>{
+                        Node("Indexes",[indices]);Node("Weights",[weights]);
+                        Node("Transform",[Matrix(inverse)]);Node("TransformLink",[Matrix(bind)]);
+                    });
+                }
+                var parent=System.Numerics.Matrix4x4.CreateTranslation(0,2,0);
+                Cluster(12,parent,[0,2],[.75,1]);
+                Cluster(11,System.Numerics.Matrix4x4.CreateScale(1.5f,1,1)*System.Numerics.Matrix4x4.CreateRotationZ(MathF.PI/6)*
+                    System.Numerics.Matrix4x4.CreateTranslation(1,0,0)*parent,[0,1],[issue=="weights"?.5:.25,1]);
+            }else Node("Deformer",[11L,"Twin\0\x01SubDeformer","Cluster"]);
             if(vertices>0)Node("Geometry",[40L,"Surface\0\x01Geometry","Mesh"],()=>Node("Vertices",[new byte[vertices*24]]));
             for(int i=3;i<count;i++)Bone(100L+i,"Segment"+i,()=>Property("Lcl Translation",.025,i%4,0));
             Bone(tip,"Twin",()=>{
@@ -57,6 +82,10 @@ sealed partial class Scenarios
         });
         Node("Connections",[],()=>{
             // A skin connection coexists with the actual model parent.
+            if(skin){
+                Node("C",["OO",80L,0L]);Node("C",["OO",81L,80L]);Node("C",["OO",82L,81L]);
+                Node("C",["OO",11L,82L]);Node("C",["OO",12L,82L]);Node("C",["OO",mid,12L]);
+            }
             Node("C",["OO",tip,11L]);
             Node("C",["OO",root,0L]);
             if(issue!="absent")Node("C",["OO",mid,issue=="cycle"?tip:issue=="roots"?0L:issue=="missing"?42L:root]);
@@ -149,7 +178,7 @@ sealed partial class Scenarios
             await page.ChooseFileInFrame(R("glb"),file,()=>page.Click(R("glb")));
             await page.Wait(R("glb-info")+".textContent.includes('미리보기')||"+R("glb-info")+".textContent.startsWith('가져올 수 없습니다.')");
             var message=(await page.Eval(R("glb-info")+".textContent")).S();
-            That(message.Contains(count+"개 관절")&&(await page.Eval(R("glb-source")+".disabled"))!.GetValue<bool>(),message);
+            That(message.Contains(count+"개 관절")&&!(await page.Eval(R("glb-source")+".disabled"))!.GetValue<bool>(),message);
             Console.WriteLine("FBX local "+message);
         }
         foreach(string file in CharacterModels()){

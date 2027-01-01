@@ -11,6 +11,9 @@ internal sealed class ManagedResourceLedger : IDisposable
 {
     internal const string Name="resources.journal";
     internal const int FileLimit=512*1024,TotalLimit=4*1024*1024,CountLimit=64,PreviewLimit=64*1024,FolderLimit=64,LayoutLimit=256;
+    internal const int ModelLimit=TotalLimit;
+    static bool ModelName(string name)=>name.EndsWith(".glb",StringComparison.OrdinalIgnoreCase)||name.EndsWith(".fbx",StringComparison.OrdinalIgnoreCase);
+    static int ByteLimit(Item item)=>ModelName(item.Name)&&LegacyResourceSnapshot.Kind(item.Name,item.Type)=="mesh"?ModelLimit:FileLimit;
     const int PhysicalLimit=16*1024*1024;
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Item([property:JsonRequired]string Id,[property:JsonRequired]string Name,[property:JsonRequired]string Type,
@@ -71,8 +74,8 @@ internal sealed class ManagedResourceLedger : IDisposable
     internal static byte[]? Bytes(Item? item)
     {
         if(item is null||!Id(item.Id)||!SafeName(item.Name)||
-            item.Type is not {Length:<=128}||item.Type.Any(char.IsControl)||item.Size is <0 or >FileLimit||
-            item.ModifiedAt is <0 or >9007199254740991||!Hash(item.Hash)||item.Data is null||item.Data.Length>((FileLimit+2)/3)*4)return null;
+            item.Type is not {Length:<=128}||item.Type.Any(char.IsControl)||item.Size<0||item.Size>ByteLimit(item)||
+            item.ModifiedAt is <0 or >9007199254740991||!Hash(item.Hash)||item.Data is null||item.Data.Length>((item.Size+2)/3)*4)return null;
         try
         {
             var bytes=Convert.FromBase64String(item.Data.Replace('-','+').Replace('_','/'));
@@ -401,7 +404,7 @@ internal sealed class ManagedResourceLedger : IDisposable
         try
         {
             journal=new RevisionJournal(stream,create,(references?"project-reference-copy-v1/":"managed-resource-copy-v1/")+scope,new Dictionary<RevisionTarget,RevisionValue>(),
-                Shape,()=>directory.VerifyJournal(stream,journalName),recoverIncompleteTail:false,validateCommit:Validate,createTarget:Shape,onApplied:Apply);
+                Shape,()=>directory.VerifyJournal(stream,journalName),recoverIncompleteTail:false,validateCommit:Validate,createTarget:Shape,onApplied:Apply,managedResourceFrames:!references);
             digest=PhysicalDigest();confirmedLength=stream.Length;
             if(create)directory.CompleteInitialization();
         }
@@ -414,12 +417,27 @@ internal sealed class ManagedResourceLedger : IDisposable
         if(length>PhysicalLimit||prefixLength>length)throw new IOException("Resource journal exceeds bound or lost its accepted prefix");
         try
         {
-            stream.Position=0;var bytes=new byte[(int)length];stream.ReadExactly(bytes);
+            // Check the same bytes and prefix without copying the whole
+            // resource history into a new buffer on every motion sample.
+            stream.Position=0;
+            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer=new byte[65536];
+            void Append(long end){
+                while(stream.Position<end){
+                    int n=(int)Math.Min(buffer.Length,end-stream.Position);
+                    stream.ReadExactly(buffer.AsSpan(0,n));
+                    hash.AppendData(buffer,0,n);
+                }
+            }
+            if(prefixLength is {} old&&prefixDigest is not null){
+                Append(old);
+                if(!hash.GetCurrentHash().AsSpan().SequenceEqual(prefixDigest))
+                    throw new IOException("Resource journal accepted prefix changed");
+            }
+            Append(length);
             if(stream.Length!=length||stream.Position!=length)throw new IOException("Resource journal changed");
             directory.VerifyJournal(stream,journalName);
-            if(prefixLength is { } old&&prefixDigest is not null&&!SHA256.HashData(bytes.AsSpan(0,(int)old)).AsSpan().SequenceEqual(prefixDigest))
-                throw new IOException("Resource journal accepted prefix changed");
-            return SHA256.HashData(bytes);
+            return hash.GetHashAndReset();
         }
         finally{stream.Position=position;}
     }
@@ -433,7 +451,7 @@ internal sealed class ManagedResourceLedger : IDisposable
     {
         var node=nodes[row.Item.Id];return new {row.Item.Id,name=node.Name,parent=node.Parent,present=node.Present,kind=LegacyResourceSnapshot.Kind(row.Item.Name,row.Item.Type),row.Item.Type,row.Item.Size,row.Item.Hash,row.Item.ModifiedAt,createdAt=new DateTime(row.CreatedAt,DateTimeKind.Utc)};
     }
-    static object Limits()=>new{fileBytes=FileLimit,totalBytes=TotalLimit,count=CountLimit,previewBytes=PreviewLimit,folders=FolderLimit,layoutChanges=LayoutLimit};
+    static object Limits()=>new{fileBytes=FileLimit,modelBytes=ModelLimit,totalBytes=TotalLimit,count=CountLimit,previewBytes=PreviewLimit,folders=FolderLimit,layoutChanges=LayoutLimit};
     internal static object Empty()=>new{revision=0,totalBytes=0,items=Array.Empty<object>(),folders=Array.Empty<object>(),undo=Array.Empty<object>(),contentUndo=Array.Empty<object>(),limits=Limits()};
     internal bool HasIdentity(string id){Verify();return nodes.ContainsKey(id);}
     internal long ConfirmedRevision=>journal.Revision;
@@ -605,10 +623,14 @@ internal sealed class ManagedResourceLedger : IDisposable
     }
     bool Obj(Stored row)=>nodes[row.Item.Id].Present&&row.Item.Size is >0 and <=131072&&
         row.Item.Name.EndsWith(".obj",StringComparison.OrdinalIgnoreCase)&&LegacyResourceSnapshot.Kind(row.Item.Name,row.Item.Type)=="mesh";
-    bool BinaryModel(Stored row,string extension)=>nodes[row.Item.Id].Present&&row.Item.Size is >0 and <=FileLimit&&
+    bool BinaryModel(Stored row,string extension)=>nodes[row.Item.Id].Present&&row.Item.Size is >0 and <=ModelLimit&&
         row.Item.Name.EndsWith(extension,StringComparison.OrdinalIgnoreCase)&&LegacyResourceSnapshot.Kind(row.Item.Name,row.Item.Type)=="mesh";
-    bool Glb(Stored row)=>BinaryModel(row,".glb");
-    internal object[] Skins()=>Models(".glb");
+    bool SkinSource(Stored row,bool expanded)=>BinaryModel(row,".glb")&&(expanded||row.Item.Size<=FileLimit)||
+        expanded&&BinaryModel(row,".fbx");
+    internal object[] Skins(bool expanded){
+        Verify();
+        return items.Values.Where(row=>SkinSource(row,expanded)).Select(row=>(object)new{row.Item.Id,row.Item.Hash,row.Item.Size,name=nodes[row.Item.Id].Name,folder=FolderOf(row.Item.Id)}).ToArray();
+    }
     internal object[] Models(string extension){
         Verify();
         return items.Values.Where(row=>BinaryModel(row,extension)).Select(row=>(object)new{row.Item.Id,row.Item.Hash,row.Item.Size,name=nodes[row.Item.Id].Name,folder=FolderOf(row.Item.Id)}).ToArray();
@@ -619,10 +641,10 @@ internal sealed class ManagedResourceLedger : IDisposable
             throw new InvalidOperationException();
         return FbxSkeleton.Extract(bytes,jointLimit);
     }
-    internal string ReadGlb(string id,string hash){
+    internal string ReadSkin(string id,string hash,bool expanded){
         Verify();
-        if(!Id(id)||!Hash(hash)||!items.TryGetValue(id,out var row)||!Glb(row)||row.Item.Hash!=hash||Bytes(row.Item) is not {} bytes)
-            throw new InvalidOperationException("관리 GLB의 ID 또는 해시가 변경되었습니다.");
+        if(!Id(id)||!Hash(hash)||!items.TryGetValue(id,out var row)||!SkinSource(row,expanded)||row.Item.Hash!=hash||Bytes(row.Item) is not {} bytes)
+            throw new InvalidOperationException("관리 모델의 ID 또는 해시가 변경되었습니다.");
         return Convert.ToBase64String(bytes);
     }
     internal object[] Meshes()
@@ -637,9 +659,10 @@ internal sealed class ManagedResourceLedger : IDisposable
         var encoding=new UTF8Encoding(false,true);
         foreach(var source in references)
         {
-            if(items.TryGetValue(source.Id,out var glb)&&Glb(glb)){
+            if(items.TryGetValue(source.Id,out var item)&&SkinSource(item,true)){
                 if(sources.Count!=0||references.Count()!=1)throw new InvalidOperationException("Single skin required");
-                sources.Add(source.Id,ReadGlb(source.Id,source.Hash));continue;
+                if(item.Item.Hash!=source.Hash||Bytes(item.Item) is not {} model)throw new InvalidOperationException("Exact managed model required");
+                sources.Add(source.Id,Convert.ToBase64String(model));continue;
             }
             if(!items.TryGetValue(source.Id,out var row)||!Obj(row)||row.Item.Hash!=source.Hash||Bytes(row.Item) is not { } bytes)
                 throw new InvalidOperationException("Exact managed OBJ required");

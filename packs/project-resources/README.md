@@ -125,3 +125,9 @@ import metadata, not a proof that arbitrary media bytes are valid. The
 trusted authored consumer chooses the appropriate decoder. The private
 compiled artifact and same-account process remain a trust boundary, not
 a sandbox; no browser-specified root, file path or editor data is used.
+
+For Home's managed resource journal the runtime validates the original name
+and classification. A mesh originally imported as GLB or FBX may occupy up
+to 4 MiB, subject to the project's existing total of 4 MiB and 64 copies.
+Other managed copies retain the 512 KiB per-file limit. The independent
+local provider above has its own storage contract.

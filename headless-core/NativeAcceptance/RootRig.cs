@@ -111,9 +111,12 @@ sealed partial class Scenarios
         const string id="Example.RigAsset::Parts",rig="Example.RigAsset::Rig",editor="editors.get('assembly')";
         string source=Path.Combine(tools.Root,glb?"glb-rig":fbx?"fbx-rig":late?"late-part":first?"first-rig":"root-rig"),store=source+"-store",config=source+"-home.json";
         string modelFile=Path.Combine(tools.Root,"twins.glb");
-        string? reference=skin?Environment.GetEnvironmentVariable("CONFECTORY_RIGGED_SIMPLE"):null;
+        string? character=fbx&&skin?Environment.GetEnvironmentVariable("CONFECTORY_TEST_FBX_SKIN"):null;
+        bool full=character!=null;
+        byte[]? originalFbx=null;
+        string? reference=skin&&!fbx?Environment.GetEnvironmentVariable("CONFECTORY_RIGGED_SIMPLE"):null;
         bool real=reference!=null;
-        bool rich=skin&&!real&&Environment.GetEnvironmentVariable("CONFECTORY_GLB_PRIMITIVES")=="1";
+        bool rich=skin&&!fbx&&!real&&Environment.GetEnvironmentVariable("CONFECTORY_GLB_PRIMITIVES")=="1";
         string glbKind=rich?"skin-rich":skin?"skin":"valid",tip=real?"Joint4":"Joint2";
         if(real){
             modelFile=reference!;
@@ -122,6 +125,10 @@ sealed partial class Scenarios
             That(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(modelFile)))==
                 "3a79dabb67bb0cd598a18d08b954d9d357c27c30672f82ef5d3f4e7fe6ca3401","Expected unchanged Khronos Rigged Simple");
             Console.WriteLine("GLB Rigged Simple © 2017 Cesium, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ unchanged");
+        }else if(skin&&fbx){
+            modelFile=character??Path.Combine(tools.Root,"bound.fbx");
+            if(!full)File.WriteAllBytes(modelFile,FbxBytes(skin:true));
+            originalFbx=File.ReadAllBytes(modelFile);
         }else if(glb)File.WriteAllBytes(modelFile,GlbBytes(glbKind));
         if(first)WriteEmptyVisual(source);else WriteMeshFixture(source);
         foreach(var (folder,ns) in new[]{("bone-variant","BoneVariant"),("mesh-binding","MeshBinding")})
@@ -191,7 +198,15 @@ sealed partial class Scenarios
                         index++;
                     }
                     var keyPose=timeline["keyPoses"]![index]!["id"]!.ToString();
-                    Console.WriteLine("KEY"+i+" "+calls.Assemble.Invoke(doc,pose,filesJson));
+                    string geometry=calls.Assemble.Invoke(doc,pose,filesJson);
+                    if(geometry.Length>65536){
+                        using var data=System.Text.Json.JsonDocument.Parse(geometry);
+                        var coordinates=System.Text.Json.JsonSerializer.Deserialize<double[][]>(data.RootElement.GetProperty("vertices"))!;
+                        var faces=System.Text.Json.JsonSerializer.Deserialize<int[][]>(data.RootElement.GetProperty("triangles"))!;
+                        var normalized=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{coordinates,faces});
+                        geometry=System.Text.Json.JsonSerializer.Serialize(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(normalized)));
+                    }
+                    Console.WriteLine("KEY"+i+" "+geometry);
                     Console.WriteLine("FRAME"+i+" "+calls.Render.Invoke("picture",Read("Example.RigAsset::D"+key),
                         System.Text.Json.JsonSerializer.Serialize(new{action="Open",time=.5*i,loop=false,keyPose})));
                 }
@@ -311,7 +326,7 @@ sealed partial class Scenarios
                 if(!glb)obj=await Import(fileName,1);
                 png=await Import(image,glb?1:2);
                 string end=Path.Combine(tools.Root,"end.png");File.WriteAllBytes(end,PicturePng(0,0,255));blue=await Import(end,glb?2:3);
-                if(fbx){
+                if(fbx&&!skin){
                     File.WriteAllBytes(fbxFile,FbxBytes());
                     model=await Import(fbxFile,++resources);
                     string cycle=Path.Combine(tools.Root,"cycle.fbx");File.WriteAllBytes(cycle,FbxBytes(issue:"cycle"));
@@ -369,19 +384,19 @@ sealed partial class Scenarios
                 if(skin){
                     await page.ChooseFileInFrame(R("glb"),modelFile,()=>page.Click(R("glb")));
                     await page.Wait(R("glb-apply")+"||"+R("glb-info")+".textContent.includes('가져올 수 없습니다')");
-                    Console.WriteLine("GLB file selection "+await page.Eval(R("glb-info")+".textContent"));
+                    Console.WriteLine("Model file selection "+await page.Eval(R("glb-info")+".textContent"));
                     That((await page.Eval("!!"+R("glb-apply")))!.GetValue<bool>(),"Import unavailable");
                     await page.Click(R("glb-source"));await page.Wait(editor+".resourceDraft?.file.name==="+J(Path.GetFileName(modelFile)));
                     obj=(await page.Eval(editor+".resourceDraft.id")).S();
                     await page.Click(Q("#resource-import"));await page.Wait(editor+".resources.revision===3&&!"+editor+".resourceDraft");
                     resources=3;
-                    foreach(string issue in rich?new[]{"rich-normal","rich-uv","rich-last"}:new[]{"weight","joint","repeat","nan","inverse","singular","more","basis"}){
+                    foreach(string issue in fbx?new[]{"weights","range","cycle"}:rich?new[]{"rich-normal","rich-uv","rich-last"}:new[]{"weight","joint","repeat","nan","inverse","singular","more","basis"}){
                         string folder=Path.Combine(tools.Root,issue);Directory.CreateDirectory(folder);
-                        var invalid=Path.Combine(folder,"twins.glb");File.WriteAllBytes(invalid,GlbBytes("skin-"+issue));
+                        var invalid=Path.Combine(folder,fbx?"broken.fbx":"twins.glb");File.WriteAllBytes(invalid,fbx?FbxBytes(issue:issue,skin:true):GlbBytes("skin-"+issue));
                         broken.Add(await Import(invalid,++resources));
                     }
                     await page.Click(Q("#resource-close"));await page.Click(R("glb-apply"));
-                    await page.Wait(R("joint")+".options.length==="+(real?2:3));await page.Fill(R("joint"),tip);
+                    await page.Wait(R("joint")+".options.length==="+(full?100:real?2:3));await page.Fill(R("joint"),tip);
                 }
                 else if(fbx)await SelectFbx(page,R,F,model,invalidModel);
                 else if(glb)obj=await SelectGlb(page,R,modelFile,store);
@@ -392,7 +407,7 @@ sealed partial class Scenarios
                     await page.Fill(R("scale-0"),"1.5");await page.Fill(R("rotation-2"),"30");await page.Fill(R("translation-0"),"1");
                 }
                 await page.Fill(R("action"),"Open");await page.Fill(R("meaning"),"Open");
-                await page.Click(R("Start"));await page.Click(R("End"));await page.Fill(R(real?"rotation-0":"translation-0"),real?"60":"5");
+                await page.Click(R("Start"));await page.Click(R("End"));await page.Fill(R(real?"rotation-0":"translation-0"),real?"60":full?"0.4":"5");
                 foreach(var (key,item) in new[]{("Start",png),("End",blue)}){
                     await page.Click(R("picture-"+key));await page.Click(F("[data-source-id='"+item+"']"));await page.Click(F("[data-source-apply]"));
                     await page.Wait(R("picture-"+key)+".title==="+J(item));
@@ -406,7 +421,7 @@ sealed partial class Scenarios
                 await page.Wait(Inside(root+"?.rigEditor"));
                 saved=await Value(root);
                 if(glb&&!skin)CheckGlb(saved);
-                if(fbx){
+                if(fbx&&!skin){
                     CheckFbxJoints(Parse(saved)["joints"]!,112);
                     string asset=editor+".resources.items.find(x=>x.id==="+J(model)+")";
                     That((await page.Eval("fetchResourceCopy("+editor+","+asset+").then(r=>r.item.hash)")).S()==
@@ -502,6 +517,13 @@ sealed partial class Scenarios
                     }
                     async Task SelectSkin(){
                         await page.Fill(C("skin-file"),obj);await page.Wait(C("skin-status")+".dataset.result!=='pending'");
+                        if(full){
+                            That((await page.Eval(C("skin-status")+".dataset.result==='ready'"))!.GetValue<bool>(),"Character skin refused "+await page.Eval(C("skin-status")+".textContent"));
+                            await page.Fill(C("skin-vertex"),"5124");
+                            var value=(await page.Eval(C("skin-weights")+".textContent")).S();
+                            That(value.Contains("Joint2 100%"),value);
+                            Console.WriteLine("FBX character vertex 5124 "+value);return;
+                        }
                         if(real){
                             That((await page.Eval(C("skin-status")+".dataset.result==='ready'"))!.GetValue<bool>(),"Real skin refused "+await page.Eval(C("skin-status")+".textContent"));
                             await page.Fill(C("skin-vertex"),"4");
@@ -532,13 +554,13 @@ sealed partial class Scenarios
                     await Save(partState,7);linked=await Value(partState);
                     var link=Parse(linked)["skin"]!;
                     That(link["id"].S()==obj&&link["hash"].S()==Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(modelFile)))&&
-                        (real?link["joints"]![0]!["id"].S()=="Root"&&link["joints"]![1]!["id"].S()=="Joint4":link["joints"]![0]!["id"].S()=="Joint2"&&link["joints"]![2]!["id"].S()=="Joint1"),"Wrong source or map");
+                        (fbx?link["joints"]!.AsArray().Count==(full?100:3)&&link["joints"]![2]!["id"].S()=="Joint2":real?link["joints"]![0]!["id"].S()=="Root"&&link["joints"]![1]!["id"].S()=="Joint4":link["joints"]![0]!["id"].S()=="Joint2"&&link["joints"]![2]!["id"].S()=="Joint1"),"Wrong source or map");
                     await page.Click(C("undo"));await Save(partState,8);
                     That(Parse(await Value(partState))["schemaVersion"].I()==1,"Expected empty v1");
                     await page.Click(C("undo"));await Save(partState,9);
                     That(await Value(partState)==linked&&(await page.Eval(Inside(pendingRoot+".input.value"))).S()==pendingText&&
                         (await page.Eval(Inside(bone+".input.value"))).S()==draft&&host.Results==0,"Skin restore or other drafts");
-                    layer="Skin";Console.WriteLine("Skin exact GLB ID and hash, "+broken.Count+" invalid inputs, stale/foreign, cancel, r7 Save r8 empty v1 r9 exact restore, drafts protected");
+                    layer="Skin";Console.WriteLine("Skin exact model ID and hash, "+broken.Count+" invalid inputs, stale/foreign, cancel, r7 Save r8 empty v1 r9 exact restore, drafts protected");
                     Same(source,original);continue;
                 }
                 await page.Click(C("load"));await page.Wait(C("target")+".options.length===3");
@@ -561,6 +583,15 @@ sealed partial class Scenarios
                 var poses=new List<JsonNode>();
                 for(int i=0;i<=2;i++){
                     var shot=(await page.Eval(Inside("call('/api/rig/preview',{parts:true,id:"+J(parts)+",action:'Open',time:"+i+"*.5,plane:'front',loop:false})")))!;
+                    if(full){
+                        var data=shot["attachment"]!;
+                        var verts=data["vertices"]!.AsArray();
+                        That(verts.Count==15372&&data["triangles"]!.AsArray().Count==30720&&
+                            Math.Abs(verts[5124]![0].D()-.2*i)<.0001&&Math.Abs(verts[5124]![2].D()-.94)<.0001&&
+                            Math.Abs(verts[0]![0].D()+.1)<.0001,"FBX character deformation");
+                        Console.WriteLine("FBX 15372 vertices 30720 triangles t="+i*.5+" X="+verts[5124]![0]);
+                        poses.Add(shot);continue;
+                    }
                     if(real){
                         That(shot["picture"]!["picture"]!["id"].S()==(i==2?blue:png),"Reference picture");
                         RiggedSimplePose(shot["attachment"]!,modelFile,i);
@@ -656,8 +687,8 @@ sealed partial class Scenarios
                     await page.Fill(Control("joint-translation-0"),(baseX+4).ToString(System.Globalization.CultureInfo.InvariantCulture));
                     var v1=await page.Eval(Inside(frame+".mesh.vertices"));
                     for(int v=0;v<v1!.AsArray().Count;v++){
-                        var difference=skin?new[]{1,4,0}[v%3]:4;
-                        That(Math.Abs(v1[v]![0].D()-v0![v]![0].D()-difference)<.0001,"Incorrect local deformation "+v+" "+v1.ToJsonString());
+                        var difference=full?(v>=2562&&v<12810?4:0):skin?new[]{1,4,0}[v%3]:4;
+                        That(Math.Abs(v1[v]![0].D()-v0![v]![0].D()-difference)<.0001,"Incorrect local deformation "+v+" "+v1[v]!.ToJsonString());
                     }
                     That((await page.Eval(front+".toDataURL()")).S()!=beforeImage,"Live projection did not change");
                     await page.Eval(front+".scrollIntoView({block:'center'})");
@@ -670,7 +701,7 @@ sealed partial class Scenarios
                     That(bluePixel.I()>100,"Draft last picture");
                     That(Frames(store).Count==savedRevision&&await Value(root)==saved&&await Value(Page.State(parts,"document"))==linked,"Draft leaked into store");
                     SameVertices(await page.Eval(Inside(view+".value.motionAttachment.vertices")),preview);
-                    Console.WriteLine((skin?"Skin":"Part")+" private preview t=.5 agreed with native geometry, local dx4 changed vertices "+(skin?"1/4/0":"4")+" and kept confirmed geometry, last picture blue");
+                    Console.WriteLine((skin?"Skin":"Part")+" private preview t=.5 agreed with native geometry, local dx4 changed vertices "+(full?"4 and 0":skin?"1/4/0":"4")+" and kept confirmed geometry, last picture blue");
                     await page.Click(Inside(root+".reset"));await page.Wait(Inside("!"+root+".dirty"));
                     if((await page.Eval(Control("joint-open")+".parentNode.open"))!.GetValue<bool>())await page.Click(Control("joint-open"));
                 }
@@ -699,7 +730,14 @@ sealed partial class Scenarios
                 string artifact=await host.Artifact(job);
                 var output=Parse(File.ReadAllText(Path.Combine(artifact,"reconstruction-receipt.json")))["stdout"].S();
                 JsonNode Line(string label)=>Parse(output.Split('\n').Single(s=>s.StartsWith(label,StringComparison.Ordinal))[label.Length..]);
-                for(int i=0;i<3;i++)That(JsonNode.DeepEquals(Line("KEY"+i+" "),poses[i]["attachment"])&&
+                bool Matches(JsonNode receipt,JsonNode mesh){
+                    if(!full)return JsonNode.DeepEquals(receipt,mesh);
+                    var coordinates=System.Text.Json.JsonSerializer.Deserialize<double[][]>(mesh["vertices"])!;
+                    var faces=System.Text.Json.JsonSerializer.Deserialize<int[][]>(mesh["triangles"])!;
+                    var normalized=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{coordinates,faces});
+                    return receipt.S()==Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(normalized));
+                }
+                for(int i=0;i<3;i++)That(Matches(Line("KEY"+i+" "),poses[i]["attachment"]!)&&
                     JsonNode.DeepEquals(Line("FRAME"+i+" "),poses[i]["picture"]),"Runtime mismatch");
                 if(!skin)That(Line("BOUND ")["targetBone"].S()==variant&&Line("BOUND ")["attachment"]!["vertices"]![0]![0].D()==7,"Bound variant mismatch");
                 Console.WriteLine(skin?"Skin approved independent r9 exact XYZ, weights, topology and pictures":$"Root approved independent r{savedRevision} exact coordinates and pictures, variant x7");
@@ -733,7 +771,9 @@ sealed partial class Scenarios
                     await page.Fill(C("target"),variant);await page.Fill(C("joint"),"Joint1");await page.Click(C("add"));
                     await page.Wait(Inside("JSON.parse("+state+".input.value).parts.length===2"));
                     await Save(state,savedRevision+2);
-                    int revision=savedRevision+2;
+                }
+                if(late&&(!glb||fbx)){
+                    int revision=savedRevision+(skin?1:2);
                     await page.Wait(editor+".info.revision==="+revision);
                     await page.Click(Q("#run"));
                     string next=editor+".jobs.find(j=>j.revision==="+revision+")";
@@ -749,11 +789,8 @@ sealed partial class Scenarios
                     JsonNode ReadSample(string prefix)=>Parse(secondOut.Split('\n').Single(x=>x.StartsWith(prefix,StringComparison.Ordinal))[prefix.Length..]);
                     var expected=await page.Eval(Inside("call('/api/rig/preview',{parts:true,id:"+J(parts)+",action:'Open',time:.5,plane:'front',loop:false})"));
                     var midpoint=ReadSample("KEY1 ");
-                    var vertex=midpoint["vertices"]![0]!;
-                    Console.WriteLine($"Updated layer origin {vertex.ToJsonString()}, confirmed origin {expected!["attachment"]!["vertices"]![0]}, picture matches {ReadSample("FRAME1 ")["picture"]!["id"].S()==blue}");
-                    That(JsonNode.DeepEquals(midpoint,expected["attachment"]),"Runtime and Home mesh disagree");
-                    // X=4 plus a layer offset of 2 along the scaled, rotated joint's local X.
-                    That(Math.Abs(vertex[0].D()-(4+3*Math.Cos(Math.PI/6)))<.0001,"Local layer transformed as world position");
+                    That(Matches(midpoint,expected!["attachment"]!),"Runtime and Home mesh disagree");
+                    That(!JsonNode.DeepEquals(midpoint,Line("KEY1 ")),"Motion key did not change output");
                     That(ReadSample("FRAME1 ")["picture"]!["id"].S()==blue,"Stale picture in independent output");
                     string[] Hashes(string dir)=>Directory.GetFiles(dir,"*.dll",SearchOption.AllDirectories)
                         .Select(f=>Path.GetFileName(f)+"="+Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f)))).Order().ToArray();
@@ -762,56 +799,64 @@ sealed partial class Scenarios
                     File.WriteAllText(Path.Combine(tools.Evidence,"joint-layer-data.json"),J(new{before=Hashes(artifact),hashes,metrics}));
                     That(hashes.Length>0&&hashes.SequenceEqual(Hashes(artifact)),"Layer data changed executable DLL");
                     That(new[]{"compiledUnits","packs","links","contracts"}.All(k=>metrics![k].I()==0),"Layer data triggered recompilation");
-                    Console.WriteLine("Mesh offset, motion and picture r9->r11 midpoint X3->6.598 red->blue; "+hashes.Length+" identical DLL hashes, no compile or link");
-                    That(midpoint["groups"]!.AsArray().Count==2,"Two groups required");
-                    // The paired save invalidates the previous confirmed sample.
-                    await page.Fill(K("rig-action"),"Open");
-                    await page.Click(Inside(view+".refresh"));await page.Wait(Inside("!"+view+".busy&&"+view+".value"));
-                    await page.Fill(Inside(view+".action"),"Open");await page.Fill(Inside(view+".time"),"0");
-                    await page.Wait(Inside("!"+view+".busy&&"+view+".value?.pose.time===0&&"+view+".value.action==='Open'"));
-                    await page.Click(K("track-mesh-load"));await page.Wait(K("track-mesh-target")+".options.length===2");
-                    await page.Fill(K("track-mesh-target"),variant);
-                    await page.Wait(K("track-mesh")+".options.length===4");
-                    await page.Fill(K("track-mesh"),"@all");
-                    try{await page.Wait(Inside("!"+view+".busy&&"+view+".value?.motionMesh?.all"));}
-                    catch{
-                        Console.WriteLine("Group view "+await page.Eval(Inside("(()=>{let v="+view+";return [v.label.textContent,v.value?.motionMesh,v.value?.action,v.value?.rigVersion,"+root+".saved.version]})()")));
-                        await page.Capture(Path.Combine(tools.Evidence,"joint-composite-failure.png"));throw;
+                    if(skin)Console.WriteLine("FBX motion and picture r9->r10; "+hashes.Length+" identical DLL hashes, no compile or link");
+                    else{
+                        string state=Page.State(parts,"document");
+                        var vertex=midpoint["vertices"]![0]!;
+                        Console.WriteLine($"Updated layer origin {vertex.ToJsonString()}, confirmed origin {expected!["attachment"]!["vertices"]![0]}, picture matches {ReadSample("FRAME1 ")["picture"]!["id"].S()==blue}");
+                        // X=4 plus a layer offset of 2 along the scaled, rotated joint's local X.
+                        That(Math.Abs(vertex[0].D()-(4+3*Math.Cos(Math.PI/6)))<.0001,"Local layer transformed as world position");
+                        Console.WriteLine("Mesh offset, motion and picture r9->r11 midpoint X3->6.598 red->blue; "+hashes.Length+" identical DLL hashes, no compile or link");
+                        That(midpoint["groups"]!.AsArray().Count==2,"Two groups required");
+                        // The paired save invalidates the previous confirmed sample.
+                        await page.Fill(K("rig-action"),"Open");
+                        await page.Click(Inside(view+".refresh"));await page.Wait(Inside("!"+view+".busy&&"+view+".value"));
+                        await page.Fill(Inside(view+".action"),"Open");await page.Fill(Inside(view+".time"),"0");
+                        await page.Wait(Inside("!"+view+".busy&&"+view+".value?.pose.time===0&&"+view+".value.action==='Open'"));
+                        await page.Click(K("track-mesh-load"));await page.Wait(K("track-mesh-target")+".options.length===2");
+                        await page.Fill(K("track-mesh-target"),variant);
+                        await page.Wait(K("track-mesh")+".options.length===4");
+                        await page.Fill(K("track-mesh"),"@all");
+                        try{await page.Wait(Inside("!"+view+".busy&&"+view+".value?.motionMesh?.all"));}
+                        catch{
+                            Console.WriteLine("Group view "+await page.Eval(Inside("(()=>{let v="+view+";return [v.label.textContent,v.value?.motionMesh,v.value?.action,v.value?.rigVersion,"+root+".saved.version]})()")));
+                            await page.Capture(Path.Combine(tools.Evidence,"joint-composite-failure.png"));throw;
+                        }
+                        await page.Fill(K("track-time"),"0.5");
+                        await page.Wait(Inside("!"+view+".busy&&"+view+".value?.pose.time===.5&&"+view+".value?.motionMesh?.all"));
+                        That(JsonNode.DeepEquals(await page.Eval(Inside(view+".value.motionAttachment")),midpoint),"Composite selection differs from runtime");
+                        var stale=await page.Eval(Inside("call('/api/rig/preview',{id:"+J(created)+",action:'Open',time:.5,plane:'front',loop:false,motionMesh:{..."+view+".value.motionMesh,partVersion:0}}).then(()=>200,e=>e.status)"));
+                        That(stale.I()==409,"Stale composite request");
+                        string frame=root+".rigEditor.axisEditor?.frame";
+                        string Mode(string key)=>Inside(root+".rigEditor.controls.querySelector('[data-part="+key+"]')");
+                        await page.Fill(Mode("rig-joint"),"Joint2");
+                        if((await page.Eval(Mode("joint-frame")+"==null"))!.GetValue<bool>())await page.Click(Mode("joint-open"));
+                        await page.Fill(Mode("joint-frame"),"15");await page.Wait(Inside(frame+"?.cursor===15&&!!"+frame+"?.mesh"));
+                        var projected=await page.Eval(Inside(frame+".mesh.vertices"));
+                        for(int i=0;i<projected!.AsArray().Count;i++)for(int k=0;k<3;k++)
+                            That(Math.Abs(projected[i]![k].D()-midpoint["vertices"]![i]![k].D())<.001,"Composite private projection mismatch");
+                        // An independent track starts at the joint bind pose. Compare the
+                        // edit against that frame, not the full-pose key it overrides.
+                        await page.Click(Mode("joint-add"));
+                        var start=await page.Eval(Inside(frame+".mesh.vertices"));
+                        var x=double.Parse((await page.Eval(Mode("joint-translation-0")+".value")).S(),System.Globalization.CultureInfo.InvariantCulture);
+                        await page.Fill(Mode("joint-translation-0"),(x+3).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        var moved=await page.Eval(Inside(frame+".mesh.vertices"));
+                        foreach(var g in midpoint["groups"]!.AsArray())
+                            for(int i=g!["start"].I();i<g["start"].I()+g["count"].I();i++)
+                                That(Math.Abs(moved![i]![0].D()-start![i]![0].D()-(g["joint"].S()=="Joint2"?3:0))<.001,"Parent group moved with child");
+                        string projection=Inside(root+".rigEditor.controls.querySelector('canvas[data-authored-plane=front]')");
+                        string pngData=(await page.Eval(projection+".toDataURL('image/png')")).S();
+                        File.WriteAllBytes(Path.Combine(tools.Evidence,"joint-composite-front.png"),Convert.FromBase64String(pngData.Split(',')[1]));
+                        await page.Eval(projection+".scrollIntoView({block:'center'})");
+                        await page.Capture(Path.Combine(tools.Evidence,"joint-composite.png"));
+                        await page.Click(Inside(root+".reset"));await page.Wait(Inside("!"+root+".dirty"));
+                        await page.Fill(K("track-mesh"),"");
+                        Console.WriteLine("Two Part groups, single source, confirmed Home = independent Play, private dx3 and dx0; stale scope denied");
+                        await page.Click(C("undo"));await Save(state,savedRevision+3);
+                        That(await Value(state)==linked,"Layer Undo");
+                        layerEdits=2;
                     }
-                    await page.Fill(K("track-time"),"0.5");
-                    await page.Wait(Inside("!"+view+".busy&&"+view+".value?.pose.time===.5&&"+view+".value?.motionMesh?.all"));
-                    That(JsonNode.DeepEquals(await page.Eval(Inside(view+".value.motionAttachment")),midpoint),"Composite selection differs from runtime");
-                    var stale=await page.Eval(Inside("call('/api/rig/preview',{id:"+J(created)+",action:'Open',time:.5,plane:'front',loop:false,motionMesh:{..."+view+".value.motionMesh,partVersion:0}}).then(()=>200,e=>e.status)"));
-                    That(stale.I()==409,"Stale composite request");
-                    string frame=root+".rigEditor.axisEditor?.frame";
-                    string Mode(string key)=>Inside(root+".rigEditor.controls.querySelector('[data-part="+key+"]')");
-                    await page.Fill(Mode("rig-joint"),"Joint2");
-                    if((await page.Eval(Mode("joint-frame")+"==null"))!.GetValue<bool>())await page.Click(Mode("joint-open"));
-                    await page.Fill(Mode("joint-frame"),"15");await page.Wait(Inside(frame+"?.cursor===15&&!!"+frame+"?.mesh"));
-                    var projected=await page.Eval(Inside(frame+".mesh.vertices"));
-                    for(int i=0;i<projected!.AsArray().Count;i++)for(int k=0;k<3;k++)
-                        That(Math.Abs(projected[i]![k].D()-midpoint["vertices"]![i]![k].D())<.001,"Composite private projection mismatch");
-                    // An independent track starts at the joint bind pose. Compare the
-                    // edit against that frame, not the full-pose key it overrides.
-                    await page.Click(Mode("joint-add"));
-                    var start=await page.Eval(Inside(frame+".mesh.vertices"));
-                    var x=double.Parse((await page.Eval(Mode("joint-translation-0")+".value")).S(),System.Globalization.CultureInfo.InvariantCulture);
-                    await page.Fill(Mode("joint-translation-0"),(x+3).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    var moved=await page.Eval(Inside(frame+".mesh.vertices"));
-                    foreach(var g in midpoint["groups"]!.AsArray())
-                        for(int i=g!["start"].I();i<g["start"].I()+g["count"].I();i++)
-                            That(Math.Abs(moved![i]![0].D()-start![i]![0].D()-(g["joint"].S()=="Joint2"?3:0))<.001,"Parent group moved with child");
-                    string projection=Inside(root+".rigEditor.controls.querySelector('canvas[data-authored-plane=front]')");
-                    string pngData=(await page.Eval(projection+".toDataURL('image/png')")).S();
-                    File.WriteAllBytes(Path.Combine(tools.Evidence,"joint-composite-front.png"),Convert.FromBase64String(pngData.Split(',')[1]));
-                    await page.Eval(projection+".scrollIntoView({block:'center'})");
-                    await page.Capture(Path.Combine(tools.Evidence,"joint-composite.png"));
-                    await page.Click(Inside(root+".reset"));await page.Wait(Inside("!"+root+".dirty"));
-                    await page.Fill(K("track-mesh"),"");
-                    Console.WriteLine("Two Part groups, single source, confirmed Home = independent Play, private dx3 and dx0; stale scope denied");
-                    await page.Click(C("undo"));await Save(state,savedRevision+3);
-                    That(await Value(state)==linked,"Layer Undo");
-                    layerEdits=2;
                 }
                 await page.Click(K("rig-pair-undo"));await Both(savedRevision+2+layerEdits);
                 That(await Value(root)==saved&&await Value(drawing)==prior,"New pair Undo");
@@ -819,14 +864,17 @@ sealed partial class Scenarios
             }
             Same(source,original);
         }
-        if(glb){
+        if(fbx&&skin){
+            That(File.ReadAllBytes(modelFile).SequenceEqual(originalFbx!),"Original FBX modified");
+            Console.WriteLine("Skin original FBX bytes unchanged");
+        }else if(glb){
             That(real?Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(modelFile)))=="3a79dabb67bb0cd598a18d08b954d9d357c27c30672f82ef5d3f4e7fe6ca3401":File.ReadAllBytes(modelFile).SequenceEqual(GlbBytes(glbKind)),"Original GLB modified");
             Console.WriteLine(skin?"Skin original GLB bytes unchanged":"GLB unchanged, rigid OBJ world positions [1/3/5,1,5] match approved Run");
         }
-        if(fbx){
+        if(fbx&&!skin){
             That(File.ReadAllBytes(fbxFile).SequenceEqual(FbxBytes()),"Source changed");
             Console.WriteLine("FBX original file preserved after restart, paired Undo and independent Run");
         }
-        pass(fbx?"FBX managed skeleton, stdio, Motion, Part and Run":skin?"GLB linear blend skin Save Undo restart independent Run":glb?"GLB skin to Rig, Motion, late Part, rigid OBJ, restart and approved Run":late?"Late Part from two-document registration, Mesh Save Undo restart Play":first?"First Rig Home without an existing asset, approved Run and Undo":"Root Rig Home creation, explicit motion and images, native edit Undo, variant and Part, restart, approved Run");
+        pass(fbx&&skin?"FBX linear blend skin Save Undo restart independent Run":fbx?"FBX managed skeleton, stdio, Motion, Part and Run":skin?"GLB linear blend skin Save Undo restart independent Run":glb?"GLB skin to Rig, Motion, late Part, rigid OBJ, restart and approved Run":late?"Late Part from two-document registration, Mesh Save Undo restart Play":first?"First Rig Home without an existing asset, approved Run and Undo":"Root Rig Home creation, explicit motion and images, native edit Undo, variant and Part, restart, approved Run");
     }
 }

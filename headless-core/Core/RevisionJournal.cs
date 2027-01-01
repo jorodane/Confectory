@@ -28,7 +28,7 @@ public sealed class RevisionFrameLimitException() : InvalidOperationException("C
 public sealed class RevisionJournal
 {
     const int FrameHeader = 8;
-    const int MaxFrame = 1024 * 1024;
+    readonly int maxFrame;
     public const int MaxCheckpointBytes=64*1024*1024;
     const int MaxObservedPrefix=32*1024*1024;
     static readonly byte[] CheckpointMagic=Encoding.ASCII.GetBytes("CFCT-CHECKPOINT-1\n");
@@ -73,8 +73,13 @@ public sealed class RevisionJournal
         Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? exactWorkerBundle=null,
         Func<RevisionCommit,RevisionChange?>? declarationDefault=null,
         Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? projectedContract=null,
-        Func<RevisionCommit,bool>? expandedDeclaration=null)
+        Func<RevisionCommit,bool>? expandedDeclaration=null,bool managedResourceFrames=false)
     {
+        // Only the managed asset journal accepts a 4 MiB base64url payload.
+        // Project edits, references and checkpoint frames retain their cap.
+        if(managedResourceFrames&&!schemaIdentity.StartsWith("managed-resource-copy-v1/",StringComparison.Ordinal))
+            throw new ArgumentException(nameof(managedResourceFrames));
+        maxFrame=(managedResourceFrames?6:1)*1024*1024;
         this.projectedContract=projectedContract;
         this.expandedDeclaration=expandedDeclaration;
         this.stream = stream;
@@ -139,7 +144,7 @@ public sealed class RevisionJournal
                 if (length - start < FrameHeader) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
                 byte[] frameHeader = Read(FrameHeader);
                 int size = BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
-                if (size is <= 0 or > MaxFrame || BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4)) != ~size)
+                if (size<=0||size>maxFrame || BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4)) != ~size)
                     throw new InvalidDataException("Invalid journal frame header");
                 if (length - stream.Position < size + 32L) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
                 byte[] payload = Read(size);
@@ -278,7 +283,7 @@ public sealed class RevisionJournal
             {
                 byte[] frameHeader=ReadSource(FrameHeader);
                 int size=BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
-                RequireSource(size is >0 and <=MaxFrame&&BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4))==~size,"Invalid snapshot frame");
+                RequireSource(size>0&&size<=maxFrame&&BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4))==~size,"Invalid snapshot frame");
                 byte[] payload=ReadSource(size),hash=ReadSource(32);
                 RequireSource(hash.AsSpan().SequenceEqual(SHA256.HashData(payload))&&
                     payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(accepted)),"Physical journal differs from the confirmed live revision");
@@ -435,7 +440,7 @@ public sealed class RevisionJournal
             change with { Value = change.Value.Clone() }).ToArray(),workerOrigin);
         if (!Valid(commit)) throw new InvalidOperationException("Stale or invalid change");
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(commit);
-        if (payload.Length > MaxFrame) throw new RevisionFrameLimitException();
+        if (payload.Length > maxFrame) throw new RevisionFrameLimitException();
         byte[] frame = new byte[FrameHeader + payload.Length + 32];
         BinaryPrimitives.WriteInt32LittleEndian(frame, payload.Length);
         BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), ~payload.Length);

@@ -2158,7 +2158,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 // resource request body. Bound the actual transport body
                 // before JSON binding (512 KiB raw copy + encoded metadata).
                 if(!home.Authorized(context)){context.Response.StatusCode=401;return;}
-                long limit=context.Request.Path=="/home/resources/references/import"||context.Request.Path=="/home/resources/import"?800*1024:context.Request.Path=="/home/resources/content"?800*1024:
+                long limit=context.Request.Path=="/home/resources/import"?6*1024*1024:context.Request.Path=="/home/resources/references/import"?800*1024:context.Request.Path=="/home/resources/content"?800*1024:
                     context.Request.Path=="/home/resources/layout"?6144:4096; // up to 64 files and 64 folder identities
                 if(context.Request.ContentLength>limit){context.Response.StatusCode=413;return;}
                 var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();

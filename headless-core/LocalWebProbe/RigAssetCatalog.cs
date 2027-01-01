@@ -105,6 +105,10 @@ internal sealed partial class RigAssetCatalog
     internal static bool HasPlaybackEnd(string rig)=>JsonNode.Parse(rig)!["actions"]!.AsArray().Any(a=>a!.AsObject().ContainsKey("duration"));
     public bool LayerTransforms {get; private init;}
     internal bool SkinEnabled {get;private init;}
+    internal bool ModelSkins {get;private init;}
+    static bool GlbOnly(string hash)=>hash is
+        "6b7a54d2938abf76e51b4f844ac457415f8687b9c61fe2c680ac49d2f4f13778" or
+        "db3e4f1e2e4f304cdfd57bd1f204a1c812e41e1339f5f57d90483c2aaa368ff1";
     internal bool BasicSkinOnly {get;private init;}
     static bool BasicSkin(string hash)=>hash is
         "700377646d9bce12459e6a54808325b0b6f30e610c75d221b19fdb2d8c4f7337" or
@@ -173,6 +177,7 @@ internal sealed partial class RigAssetCatalog
                 // Exact previous 0.1 Command implementation (LF / CRLF),
                 // retained for opening pre-picture captured project stores.
                 string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+                if(folder=="mesh-authoring"&&name[prefix.Length..]=="Assemble.csbody"&&GlbOnly(hash))continue;
                 if(folder=="mesh-authoring"&&NativePackRequirements.SmallMesh(name[prefix.Length..],hash)){
                     if(name[prefix.Length..]=="Attach.csbody")smallAttach=true;
                     else smallMeshBodies++;
@@ -312,6 +317,12 @@ internal sealed partial class RigAssetCatalog
             return input.Files.TryGetValue((dir.Length==0?"":dir+"/")+"Assemble.csbody",out var body)&&
                 BasicSkin(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body)));
         }
+        bool ModelReader(){
+            if(meshManifest.Manifest==null)return false;
+            string folder=Path.GetDirectoryName(meshManifest.Path)?.Replace('\\','/')??"";
+            return input.Files.TryGetValue((folder.Length==0?"":folder+"/")+"Assemble.csbody",out var body)&&
+                body.AsSpan().IndexOf("static string ReadFbx("u8)>=0;
+        }
         bool SupportsSkin(){
             var pack=manifests.Single(row=>row.Manifest.Namespace==MeshPack);
             string dir=Path.GetDirectoryName(pack.Path)?.Replace('\\','/')??"";
@@ -340,7 +351,7 @@ internal sealed partial class RigAssetCatalog
             bool named=SupportsVariants(out var latest)&&latest;
             bool mesh=SupportsMesh(out var parts,out var transforms,out var targets)&&parts;
             return new(local.Manifest.Namespace){JointLimit=jointLimit,rootEligible=true,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=true,SpriteFrames=true,
-                PlaybackEndEnabled=true,NamedVariants=named,MeshEnabled=mesh,partProvider=mesh,BasicSkinOnly=PreviousSkin(),SkinEnabled=mesh&&SupportsSkin(),LayerTransforms=mesh&&transforms,
+                PlaybackEndEnabled=true,NamedVariants=named,MeshEnabled=mesh,partProvider=mesh,ModelSkins=ModelReader(),BasicSkinOnly=PreviousSkin(),SkinEnabled=mesh&&SupportsSkin(),LayerTransforms=mesh&&transforms,
                 bindingProvider=mesh&&transforms&&targets&&named&&SupportsBinding()};
         }
         if(rigTotal>1)
@@ -423,7 +434,7 @@ internal sealed partial class RigAssetCatalog
                 // Managed IDs only exist after capture. Bind geometry through confirmed changes.
                 if(!Valid(PartType,doc)||NativeRigAssetPolicy.Plan(doc.GetString()!,r!)!="[]")
                     throw new InvalidDataException("Expected empty native parts for the selected Rig");
-                return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){JointLimit=jointLimit,rootEligible=eligible,NativeId=nativeId,Description=rig?.Description,variants=slots,NamedVariants=named,PlaybackEndEnabled=playbackEnd,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=true,partProvider=true,BasicSkinOnly=PreviousSkin(),SkinEnabled=SupportsSkin(),LayerTransforms=transforms,bindingProvider=bind,Parts=new(parts.Id,Field),partValue=doc.GetString()};
+                return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){JointLimit=jointLimit,rootEligible=eligible,NativeId=nativeId,Description=rig?.Description,variants=slots,NamedVariants=named,PlaybackEndEnabled=playbackEnd,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=true,partProvider=true,ModelSkins=ModelReader(),BasicSkinOnly=PreviousSkin(),SkinEnabled=SupportsSkin(),LayerTransforms=transforms,bindingProvider=bind,Parts=new(parts.Id,Field),partValue=doc.GetString()};
             }
             // A filtered-out or ambiguous declaration is not a free slot.
             bool emptyParts=attach&&partSupport&&eligible&&
@@ -433,7 +444,7 @@ internal sealed partial class RigAssetCatalog
                 !all.SelectMany(e=>e.Defaults).Any(pair=>PackPaths.Namespace(pair.Key) is MeshPack or BindingPack&&pair.Value.Id!=pair.Key+"Body");
             return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){JointLimit=jointLimit,rootEligible=eligible,NativeId=nativeId,
                 Description=rig?.Description,variants=slots,NamedVariants=named,PlaybackEndEnabled=playbackEnd,
-                TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=attach,partProvider=emptyParts,BasicSkinOnly=PreviousSkin(),SkinEnabled=emptyParts&&SupportsSkin(),
+                TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=attach,partProvider=emptyParts,ModelSkins=ModelReader(),BasicSkinOnly=PreviousSkin(),SkinEnabled=emptyParts&&SupportsSkin(),
                 LayerTransforms=emptyParts&&transforms,bindingProvider=emptyParts&&transforms&&targetPlan&&(named||slots.Count>0)&&SupportsBinding()};
         }
     }
@@ -861,7 +872,7 @@ internal sealed partial class RigAssetCatalog
         string doc=part.Value.GetString()!;
         var names=JsonNode.Parse(doc)!["parts"]!.AsArray().ToDictionary(x=>x!["id"]!.ToString(),x=>x!["name"]!.ToString());
         var layers=JsonNode.Parse(NativeRigAssetPolicy.Plan(doc,journal.Get(Rig!).Value.GetString()!))!.AsArray();
-        foreach(var row in layers)row!["name"]=row["skin"]!=null?"GLB 스킨":names[row["part"]!.ToString()];
+        foreach(var row in layers)row!["name"]=row["skin"]!=null?"모델 스킨":names[row["part"]!.ToString()];
         return new{id=Parts!.ObjectId,part.Version,layers};
     }
     JsonNode Resolve(RevisionJournal journal)

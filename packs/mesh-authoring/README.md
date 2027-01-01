@@ -90,7 +90,7 @@ sampled joint world matrix. Part ownership does not introduce another
 transform. Previewing a standalone OBJ never changes it or a layer.
 Only an explicitly applied and saved layer persists its own transform.
 
-## Explicit v2 GLB skin
+## Explicit v2 model skin
 
 An empty v1 PartDocument can instead bind one skin using a separate v2 document.
 The rig and its Render document remain v1. The editor requires the captured
@@ -98,13 +98,13 @@ Plan, Assemble and schema supporting v2. Older captured packs retain their own
 v1 runtime. Neither selecting a file nor inspecting a binding upgrades any asset.
 
 * The root contains schemaVersion 2, rig (the native Rig ID), parts (empty) and
-  skin. The skin holds the immutable managed id and SHA-256 hash of the GLB,
-  the mesh node index and joints in exact skin.joints order. Each mapping has a
+  skin. The skin holds the immutable managed id and SHA-256 hash of the model,
+  the mesh node index and joints in source palette order (skin.joints for GLB). Each mapping has a
   node index, an imported Rig id and parent ID (null for Root). No name matching.
 * Pass the exact managed binary as a base64 value in the Assemble sources JSON
   object keyed by that id. Use ProjectResources.Runtime read data directly.
   The SHA-256 covers the original binary. The v1 path still takes OBJ text.
-* One self-contained GLB 2.0 up to 512 KiB, one scene, one skin, one mesh node
+* One self-contained GLB 2.0 up to 4 MiB, one scene, one skin, one mesh node
   with identity transform, 1–32 TRIANGLES primitives. Direct joint hierarchy.
   A common rotation-only parent chain of the root joint and mesh can be
   folded into the imported root bind, without extra bones or a second mesh
@@ -113,7 +113,7 @@ v1 runtime. Neither selecting a file nor inspecting a binding upgrades any asset
   unsigned byte or short VEC4 JOINTS_0 and float or normalized unsigned byte
   or short VEC4 WEIGHTS_0. Require finite nonnegative weights summing to one
   (float tolerance 1e-6), distinct positive influences, in-range palette
-  indices, at most 2048 vertices and 4096 faces across all primitives. Shared
+  indices, at most 16384 vertices and 32768 faces across all primitives. Shared
   accessors are expanded per primitive with rebased indices. No sparse,
   morph, second weight set, textures, extensions, URIs or retargeting.
 * Optional unit FLOAT NORMAL and FLOAT or normalized unsigned byte/short
@@ -132,12 +132,31 @@ v1 runtime. Neither selecting a file nor inspecting a binding upgrades any asset
   convention. Mesh node transforms are never applied a second time. The result
   includes world vertices, triangles, groups and per-vertex positive influences.
   This is the CPU geometry contract, independent of any GPU pipeline.
-* In Home, store the GLB explicitly before importing its skeleton. In the empty
+* In Home, store the model explicitly before importing its skeleton. In the empty
   Part, select the same managed source, inspect its weights and apply to the
   private draft. Save commits just the association. Undo and Save restore the
   empty v1 document, retaining the source. Motion selection is view-only.
   An approved program must include resources and explicitly invoke Assemble.
 
+
+### FBX in the same v2 Part
+
+Binary 7400/7500, one Mesh geometry with triangles, one linear Skin and
+normalized Clusters. Use the same source and extracted rest hierarchy. The
+palette uses the extractor's preorder over 64-bit object connections. The mesh
+node follows the last joint. The reader checks the saved indices and parent
+IDs. Blender-style Cluster Transform maps a control point from mesh space to
+joint bind space. The TransformLink matrices must agree on a common outer
+armature frame and a common mesh frame. The sampled pose supplies the joint
+world matrices. This uses the same weighted point computation as GLB.
+
+The managed source limit is 4 MiB. Only needed arrays are read (raw or zlib,
+at most 4 MiB decoded in total). Allow 1–256 joints, up to 16384 points and
+32768 triangles, with 1–4 distinct positive influences per point summing to
+one within 1e-6. Multi-mesh skins, polygons other than triangles, additive
+weights and dual quaternion skinning are unsupported. The FBX reader does
+not load external files or reproduce normals, UVs, materials or embedded
+animations. Skeleton-only inspection skips geometry and is less restrictive.
 
 ## Reference check
 

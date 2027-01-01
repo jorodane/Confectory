@@ -3428,12 +3428,12 @@ async function createRootRig(launch){
   const importer=node('fieldset'),info=node('small'),candidate=node('div');
   candidate.className='glb-preview';
   importer.append(node('legend','모델에서 뼈대 생성 · 선택 사항'),
-    node('small','스킨을 끈 정지 형상과 기본 자세를 비교합니다. 웨이트를 쓰려면 관절을 가져오기 전에 GLB 사본을 보관하고 뼈대 저장 후 빈 Part에서 스킨을 연결하세요.'));
+    node('small','스킨을 끈 정지 형상과 기본 자세를 비교합니다. 웨이트를 쓰려면 관절을 가져오기 전에 GLB 또는 FBX 사본을 보관하고 뼈대 저장 후 빈 Part에서 스킨을 연결하세요.'));
   const file=control(importer,'로컬 GLB · FBX 선택 (64 MiB 이하) · 관절 최대 '+plan.jointLimit+'개','glb');
   file.type='file';file.accept='.glb,.fbx';info.setAttribute('role','status');info.dataset.part='root-glb-info';
   const modelSource=button('자료에서 FBX 선택',pickModel);
   modelSource.dataset.part='root-model';modelSource.setAttribute('aria-haspopup','dialog');
-  importer.append(modelSource,node('small','GLB 단일 skin · FBX Binary 7.4 / 7.5 · FBX는 관절의 로컬 자세만 가져옵니다. 로컬 원본은 자동 보관되지 않습니다.'),info,candidate);
+  importer.append(modelSource,node('small','GLB 단일 skin · FBX Binary 7.4 / 7.5 · 이 단계에서는 FBX 관절의 로컬 자세만 가져옵니다. 로컬 원본은 자동 보관되지 않습니다.'),info,candidate);
   form.append(importer);
   const structure=node('fieldset');form.append(structure);structure.append(node('legend','관절과 기준 자세'));
   const joints=[{id:'Root',name:'Root',parent:null}],poses=new Map();
@@ -3605,9 +3605,9 @@ async function createRootRig(launch){
         message.textContent='자료 창에서 선택 내용을 확인하고 사본 보관 또는 취소를 누르세요. 뼈대와 별도로 저장됩니다.';
       }
       const archive=button((fbx?'FBX':'GLB')+' 원본 사본 보관 준비',()=>stage(source));
-      archive.dataset.part='root-glb-source';archive.disabled=source.size>512*1024;
+      archive.dataset.part='root-glb-source';archive.disabled=source.size>4*1024*1024;
       tools.append(archive);
-      if(archive.disabled)tools.append(node('small','원본은 자료 보관 한도 512 KiB를 넘습니다. 로컬 파일을 따로 보존하세요.'));
+      if(archive.disabled)tools.append(node('small','원본은 자료 보관 한도 4 MiB를 넘습니다. 로컬 파일을 따로 보존하세요.'));
       if(mesh){
         const rest=rigMatrices(list,null,null,null);
         const origin=control(tools,'강체 OBJ 좌표 기준','glb-origin','select');
@@ -3654,7 +3654,7 @@ async function createRootRig(launch){
         importTicket++;candidate.replaceChildren();info.textContent='';file.focus();
       });
       apply.dataset.part='root-glb-apply';discard.dataset.part='root-glb-cancel';
-      candidate.append(summary,node('small',fbx?'FBX 관절의 기준 자세입니다. 메시·웨이트·애니메이션은 원본에 남습니다.':warning?warning+' 관절만 표시합니다.':
+      candidate.append(summary,node('small',fbx?'FBX 관절의 기준 자세입니다. 스킨은 원본을 보관한 뒤 빈 Part에서 연결합니다. 내장 애니메이션은 가져오지 않습니다.':warning?warning+' 관절만 표시합니다.':
         '정지 형상 · 스킨을 끄고 노드 변환을 적용한 모습입니다. 웨이트와 역바인드 행렬은 적용하지 않습니다.'),
         node('small','정면 '),views[0],node('small','측면 '),views[1],tools,apply,discard);
       info.textContent=description+' · 미리보기';
@@ -4327,7 +4327,7 @@ function mountJointNavigator(field,state){
         if(field.saved.multipleRigs||field.saved.explicitPartId)key.partId=partsId;
         if(id)Object.assign(key,{targetBone:id,rigVersion,variantVersion:variant?.version});
         if(row.skin)Object.assign(key,{partId:partsId,rigVersion});
-        const title=row.skin?module.meshLabel(library,source)+' · GLB 스킨 · '+row.id:module.meshLabel(data.meshes,source)+' · '+row.name+' / '+module.jointLabel(data,row.joint)+' · '+(i+1);
+        const title=row.skin?module.meshLabel(library,source)+' · 모델 스킨 · '+row.id:module.meshLabel(data.meshes,source)+' · '+row.name+' / '+module.jointLabel(data,row.joint)+' · '+(i+1);
         groups.get(id).items.push({key,title});
       }
       if(groups.size===1&&doc.layers.length>1&&!doc.layers.some(row=>row.skin)){

@@ -255,23 +255,14 @@
         if(start<0||start!=attach.LastIndexOf(beginReader,StringComparison.Ordinal)||end<=start||attach.Substring(end).Trim()!=endReader)
             throw new InvalidDataException("Review the OBJ reader boundary in Attach.csbody");
         var assemblyText=File.ReadAllText(Assemble);
-        const string skinReader="static string SkinGlb(";
+        const string skinReader="static string SkinModel(";
         int startSkin=assemblyText.IndexOf(skinReader,StringComparison.Ordinal);
         if(startSkin<0||startSkin!=assemblyText.LastIndexOf(skinReader,StringComparison.Ordinal))
             throw new InvalidDataException("Review GLB reader boundary");
-        // Keep the existing bounded skin reader as the only decoder. On a
-        // requested Motion preview the trusted editor can also retain each
-        // vertex in its influencing joints' local spaces for private poses.
-        const string local="double x=Local(0),y=Local(1),z=Local(2);";
-        const string parameter="string? bindJson)";
-        const string invoke="pose,skin,null)";
+        // Share both readers and their inverse-bind sampler verbatim.
         const string sampleType="System.Action<int,string,double,double,double,double>?";
-        foreach(string marker in new[]{local,parameter,invoke})
-            if(assemblyText.IndexOf(marker,StringComparison.Ordinal)<0||
-               assemblyText.IndexOf(marker,StringComparison.Ordinal)!=assemblyText.LastIndexOf(marker,StringComparison.Ordinal))
-                throw new InvalidDataException("Review GLB local vertex boundary");
-        var reader=assemblyText.Substring(startSkin).Replace(parameter,"string? bindJson,"+sampleType+" visit=null)")
-            .Replace(local,local+"visit?.Invoke(vertices.Count,Key(palette[ix].GetInt32()),w,x,y,z);");
+        const string invoke="pose,skin,null)";
+        var reader=assemblyText.Substring(startSkin).Replace("static string ReadFbx(","internal static string ReadFbx(");
         var assemble=assemblyText.Substring(0,startSkin).Replace(invoke,"pose,skin,null,visit)");
         var text="#nullable enable\ninternal static class NativeRigAssetPolicy {\ninternal "+reader+"\n"
           +"internal static string Plan(string document,string skeleton){\n"+File.ReadAllText(Plan)+"\n}\n"

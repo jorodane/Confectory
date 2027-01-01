@@ -78,7 +78,7 @@ lock(owners)
    string id=Text(row["id"]),name=Text(row["name"]),originalName=Text(row["originalName"]),type=Text(row["type"]),kind=Text(row["kind"]),hash=Text(row["hash"]);
    int size=row["size"]!.GetValue<int>();
    if(!Id(id)||!Hex(hash)||name.Length is <1 or >180||name!=name.Trim()||name.IndexOfAny(new[]{'/','\\'})>=0||System.Linq.Enumerable.Any(name,char.IsControl)||
-    type.Length>128||System.Linq.Enumerable.Any(type,char.IsControl)||originalName.Length is <1 or >180||originalName!=originalName.Trim()||originalName.IndexOfAny(new[]{'/','\\'})>=0||System.Linq.Enumerable.Any(originalName,char.IsControl)||kind!=Kind(originalName,type)||size<0||size>fileLimit||(total+=size)>totalLimit||!entries.TryAdd(id,row))
+    type.Length>128||System.Linq.Enumerable.Any(type,char.IsControl)||originalName.Length is <1 or >180||originalName!=originalName.Trim()||originalName.IndexOfAny(new[]{'/','\\'})>=0||System.Linq.Enumerable.Any(originalName,char.IsControl)||kind!=Kind(originalName,type)||size<0||size>(kind=="mesh"&&(originalName.EndsWith(".glb",StringComparison.OrdinalIgnoreCase)||originalName.EndsWith(".fbx",StringComparison.OrdinalIgnoreCase))?totalLimit:fileLimit)||(total+=size)>totalLimit||!entries.TryAdd(id,row))
     throw new ArgumentException("runtime_resource_identity");
   }
   string token=Guid.NewGuid().ToString("N");
@@ -101,7 +101,7 @@ lock(owners)
    throw new ArgumentException("runtime_resource_exact_reference");
   int size=row["size"]!.GetValue<int>();
   if(active.Count>=countLimit||System.Linq.Enumerable.Sum(active.Values,v=>((byte[])v[1]).Length)+size>totalLimit)throw new InvalidOperationException("runtime_resource_load_budget");
-  byte[] bytes=Exact("assets/"+id,fileLimit,size);
+  byte[] bytes=Exact("assets/"+id,totalLimit,size);
   if(Hash(bytes)!=hash)throw new System.IO.IOException("runtime_resource_hash");
   string handle=Guid.NewGuid().ToString("N");active.Add(handle,new object[]{row,bytes});
   return Result(new{handle,id,hash,kind,size,revision=rev});

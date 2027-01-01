@@ -137,7 +137,7 @@ function meshTransform(group,prefix,caption,changed){
 // Attach preserves one vertex per OBJ v and one triangle per accepted f.
 // The selected joint belongs to RigMotion, never to the OBJ.
 export function meshSummary({vertices,triangles,influences}){
-  if(influences)return 'GLB 스킨 · 정점 '+vertices.length+' · 삼각형 '+triangles.length+' · 관절별 웨이트 적용';
+  if(influences)return '모델 스킨 · 정점 '+vertices.length+' · 삼각형 '+triangles.length+' · 관절별 웨이트 적용';
   return '정점 '+vertices.length+' · 삼각형 '+triangles.length+' · OBJ 내장 뼈대 정보 없음';
 }
 function meshOptions(list){
@@ -683,7 +683,7 @@ export function partControls(field,panel,api){
   control(edit,'button','inspect','선택 OBJ 미리보기',()=>inspect(true));
   edit.append(sourceInfo,inspection);
   const skinBox=document.createElement('fieldset'),status=document.createElement('div'),details=document.createElement('div');
-  const heading=document.createElement('legend');heading.textContent='GLB 스킨 · 원본 뼈대 전용';
+  const heading=document.createElement('legend');heading.textContent='모델 스킨 · 원본 뼈대 전용';
   status.dataset.part='parts-skin-status';status.setAttribute('role','status');
   skinBox.style.cssText='min-width:0;overflow-wrap:anywhere';skinBox.append(heading,status);
   edit.after(skinBox,api.undo(note));
@@ -693,7 +693,7 @@ export function partControls(field,panel,api){
   function cancelSkin(){
     skinTicket++;proposal=null;details.replaceChildren();accept.disabled=true;pick.value='';status.dataset.result='idle';
   }
-  const loadSkin=control(skinBox,'button','skin-load','보관한 GLB 목록',async()=>{
+  const loadSkin=control(skinBox,'button','skin-load','보관한 모델 목록',async()=>{
     if(!canPick())return;
     cancelSkin();const ticket=skinTicket;pick.replaceChildren();
     try{
@@ -702,9 +702,9 @@ export function partControls(field,panel,api){
       if(!data.skins||data.motion?.id!==field.row.id||data.motion.version!==field.saved.version||data.rigId!==field.saved.partSource)
         throw Error('현재 승인 팩 또는 뼈대에서 스킨을 연결할 수 없습니다.');
       skinList=data;
-      pick.add(new Option('GLB 선택',''));
+      pick.add(new Option('모델 선택',''));
       for(const file of data.skins)pick.add(new Option(meshLabel(data.skins,file)+' · '+file.id,file.id));
-      status.textContent=data.skins.length?'현재 확정 뼈대 · '+data.rigId:'새 뼈대에서 GLB 원본 사본을 먼저 보관하세요.';
+      status.textContent=data.skins.length?'현재 확정 뼈대 · '+data.rigId:'새 뼈대에서 모델 원본 사본을 먼저 보관하세요.';
     }catch(e){if(ticket===skinTicket)status.textContent=e.message}
   });
   const pick=control(skinBox,'select','skin-file','원본');
@@ -716,7 +716,7 @@ export function partControls(field,panel,api){
     const file=skinList?.skins.find(item=>item.id===pick.value),prior=proposal;
     const ticket=++skinTicket;
     accept.disabled=true;proposal=null;details.replaceChildren();
-    if(!file||!canPick()||apply&&!prior){status.textContent='빈 Part와 파일을 다시 선택하세요.';status.dataset.result='idle';return}
+    if(!file||!canPick()||apply&&!prior){status.textContent='빈 Part와 모델을 다시 선택하세요.';status.dataset.result='idle';return}
     status.dataset.result='pending';status.textContent='원본 해시와 스킨 확인 중…';
     try{
       const request={part:field.row.id,rig:skinList.rigId,rigVersion:skinList.rigVersion,

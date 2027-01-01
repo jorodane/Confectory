@@ -1372,7 +1372,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 NativeRigAssetPolicy.Plan(current.Value.GetString()!,"")!="[]")
                 return Results.Conflict(new{error="빈 Part와 확정 원본을 다시 확인하세요."});
             var text=rig.Value.GetString()!;
-            string file=(Resources(false)??throw new InvalidOperationException()).ReadGlb(request.Id,request.Hash);
+            string file=(Resources(false)??throw new InvalidOperationException()).ReadSkin(request.Id,request.Hash,pair.ModelSkins);
             var result=CheckSkin(text,file,request.Hash,null,pair.BasicSkinOnly);
             var skin=new{id=request.Id,hash=request.Hash,node=result["node"],joints=result["joints"]};
             string document=JsonSerializer.Serialize(new{schemaVersion=2,rig=JsonNode.Parse(text)!["id"],parts=Array.Empty<object>(),skin});
@@ -1382,12 +1382,12 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {return Results.Conflict(new{error=e.Message});}
         catch(Exception e)when(e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or
             JsonException or FormatException or OverflowException or KeyNotFoundException or IndexOutOfRangeException or NullReferenceException)
-        {return Results.Conflict(new{error="확정 GLB의 해시, 스킨·관절·역바인드와 정점 자료를 확인하세요."});}
+        {return Results.Conflict(new{error="확정 모델의 해시, 스킨·관절·역바인드와 정점 자료를 확인하세요."});}
     }
     static JsonNode CheckSkin(string rig,string file,string hash,JsonElement? saved,bool basicOnly){
         var action=JsonNode.Parse(rig)!["actions"]![0]!["id"]!.ToString();
         string pose=NativeRigAssetPolicy.Rig("evaluate",rig,JsonSerializer.Serialize(new{action,time=0,loop=false}));
-        var result=JsonNode.Parse(NativeRigAssetPolicy.SkinGlb(file,hash,pose,saved,rig))!;
+        var result=JsonNode.Parse(NativeRigAssetPolicy.SkinModel(file,hash,pose,saved,rig))!;
         if(basicOnly&&result["normals"]!=null)throw new ArgumentException("현재 프로젝트의 이전 메시 팩은 이 GLB 형상을 지원하지 않습니다.");
         return result;
     }
@@ -1399,7 +1399,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         try{return Results.Json(new{meshes=Resources(false)?.Meshes()??[],joints=pair!.Joints(journal),jointLabels=pair.JointIndex(journal),rigId=pair.Rig!.ObjectId,
             boneChoice=CanPreviewLayers(session.Role,pair)&&pair.BindTargets&&pair.OnlyVariant is {} slot&&CanReceive(session.Role,slot)?pair.VariantChoice(journal,slot):null,
             boneChoices=CanPreviewLayers(session.Role,pair)&&pair.BindTargets?pair.Variants.Where(t=>CanReceive(session.Role,t)).Select(t=>pair.VariantChoice(journal,t)).ToArray():[],
-            skins=CanPreviewLayers(session.Role,pair)&&pair.SkinEnabled?Resources(false)?.Skins()??[]:null,
+            skins=CanPreviewLayers(session.Role,pair)&&pair.SkinEnabled?Resources(false)?.Skins(pair.ModelSkins)??[]:null,
             layerTransforms=CanPreviewLayers(session.Role,pair)&&pair.LayerTransforms,
             motion=CanPreviewLayers(session.Role,pair)?pair.MotionChoices(journal):null,
             native=pair.Parts is null?null:pair.Choices(journal),rigVersion=journal.Get(pair.Rig!).Version});}
@@ -5022,7 +5022,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     using var parsed=JsonDocument.Parse(doc);
                     var skin=parsed.RootElement.GetProperty("skin");
                     string hash=skin.GetProperty("hash").GetString()!;
-                    string file=(Resources(false)??throw new ArgumentException()).ReadGlb(skin.GetProperty("id").GetString()!,hash);
+                    string file=(Resources(false)??throw new ArgumentException()).ReadSkin(skin.GetProperty("id").GetString()!,hash,nativePair.ModelSkins);
                     _=CheckSkin(rig.Value.GetString()!,file,hash,skin,nativePair.BasicSkinOnly);
                 }else if(RigAssetCatalog.HasSkin(before)&&NativeRigAssetPolicy.Plan(doc,"")!="[]")
                 {Cancel(p);return Results.Conflict(new{error="스킨 연결을 먼저 해제하세요."});}

@@ -609,7 +609,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 </aside>
 <aside id="resource-panel" hidden aria-label="프로젝트 자료">
 <strong>프로젝트 자료 · 관리 저장소</strong> <button id="resource-close">닫기</button>
-<p>선택한 파일의 사본만 보관합니다. 원본 경로 및 실행은 사용하지 않습니다. 파일 512 KiB · 전체 4 MiB · 64개.</p>
+<p>선택한 파일의 사본만 보관합니다. 원본 경로 및 실행은 사용하지 않습니다. GLB·FBX 4 MiB · 기타 파일 512 KiB · 전체 4 MiB · 64개.</p>
 <div id="resource-drop"><label>파일 선택 <input id="resource-file" type="file" multiple></label> 또는 여기에 파일 놓기 · 여러 파일은 순서대로 각각 보관</div>
 <p id="resource-draft"></p>
 <section id="resource-local" hidden aria-label="보관 전 미리보기">
@@ -6066,7 +6066,7 @@ function stageResourceFiles(editor,files,parent,fromFinder=false){
   const limits=editor.resources.limits,rejected=[],accepted=[];
   for(const file of files){
     if(!(file instanceof File))continue;
-    if(file.size>limits.fileBytes)rejected.push(file.name+' (파일 크기 한도 초과)');
+    if(file.size>(/\.(glb|fbx)$/i.test(file.name)?limits.modelBytes:limits.fileBytes))rejected.push(file.name+' (파일 크기 한도 초과)');
     else if(!file.name.trim()||file.name!==file.name.trim()||file.name.length>180||file.name==='.'||file.name==='..'||/[\\/\p{Cc}]/u.test(file.name))rejected.push(file.name+' (이름 오류)');
     else if(accepted.length>=limits.count)rejected.push(file.name+' (개수 한도 초과)');
     else accepted.push(file);
