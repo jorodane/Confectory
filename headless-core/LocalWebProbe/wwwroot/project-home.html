@@ -461,7 +461,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <button id="home-pack-installed" hidden aria-pressed="false">설치됨</button>
 <button id="home-pack-local" aria-pressed="true">로컬</button>
 <button id="home-pack-favorite" aria-pressed="false" title="이 브라우저에서 즐겨찾기에 추가한 등록 팩">즐겨찾기</button>
-<button id="home-pack-mine" aria-pressed="false" title="현재 프로젝트에서 편집 가능한 관리 팩">내 팩</button>
+<button id="home-pack-mine" aria-pressed="false" title="관리 팩과 내보낼 수 있는 공용 View">내 팩</button>
 <label>정렬 <select id="home-pack-sort"><option value="default">기본순</option><option value="name">이름순</option><option value="version">버전순</option></select></label>
 <form class="helper-row" id="home-pack-search-form">
 <label>팩 검색 <input type="search" id="home-pack-search" maxlength="256" placeholder="팩 또는 프로젝트 이름" autocomplete="off"></label>
@@ -469,6 +469,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 </form>
 <button id="home-pack-refresh">새로고침</button>
 </div>
+<div id="home-pack-file" hidden></div>
 <p id="home-pack-status" role="status"></p>
 <div id="home-pack-list" class="cards"></div>
 <div class="helper-row"><button id="home-pack-prev">이전</button><span id="home-pack-page"></span><button id="home-pack-next">다음</button></div>
@@ -1461,7 +1462,7 @@ const homePacks=(()=>{
     ++epoch;rows=[];loading=false;list.replaceChildren();inspect();notice.textContent='';
     $('home-pack-connect').replaceChildren();browser.hidden=true;
     if(manager)dock.insertBefore(browser,after);
-    manager=basis=null;$('home-pack-installed').hidden=true;
+    clearFile();manager=basis=null;$('home-pack-installed').hidden=true;
   }
   function manage(editor){
     const settings=editor.settings;
@@ -1508,6 +1509,7 @@ const homePacks=(()=>{
   function belongs(row,name){
     if(name==='installed')return row.registered&&row.used;
     if(name==='favorite')return starred(row);
+    if(row.kind==='view')return name==='mine';
     return name==='local'||row.entries.length||row.anchor;
   }
   function reconcile(){
@@ -1561,6 +1563,11 @@ const homePacks=(()=>{
       add('manifest',pack.namespace,pack.version,pack.description,usage,entries,anchor,pack.registered===true);
       Object.assign(result.at(-1),{used,meta,managed:pack.managed});
     }
+    for(const view of data.editors||[]){
+      add('view',view.title,view.version,view.function+' · '+view.target+' · '+view.layout,'공용 View');
+      Object.assign(result.at(-1),{key:JSON.stringify([p.id,'view',view.view]),view});
+    }
+    result.canInstall=!!data.editors;
     for(const id of data.local)add('local',id,'','','가져오기 후보 · 로컬');
     for(const id of data.reusable)add('reusable',id,'','','가져오기 후보 · 재사용');
     return result;
@@ -1632,6 +1639,48 @@ const homePacks=(()=>{
       }
     }
   }
+  function clearFile(){
+    const box=$('home-pack-file');box.hidden=true;box.replaceChildren();
+  }
+  function localFile(editor){
+    const box=$('home-pack-file'),label=document.createElement('label'),file=document.createElement('input');
+    const review=document.createElement('span');
+    file.type='file';file.accept='.zip';file.id='home-pack-archive';
+    label.append('로컬 View 팩 ',file);box.hidden=false;box.append(label,review);
+    const current=()=>manager===editor&&editor.id===selected&&file.isConnected&&group==='local';
+    file.onchange=async()=>{
+      const item=file.files[0];review.replaceChildren();
+      if(!item||!current())return;
+      const revision=editor.info.revision;
+      file.disabled=true;
+      try{
+        if(item.size>32768)throw Error();
+        const bytes=btoa(String.fromCharCode(...new Uint8Array(await item.arrayBuffer())));
+        const data={id:editor.id,bytes,revision};
+        const pack=await request('/home/view-packs',data);
+        if(!current())return;
+        const install=button('프로젝트에 포함',async()=>{
+          if(!current()||item!==file.files[0])return;
+          file.disabled=install.disabled=true;
+          try{
+            await request('/home/view-packs',{...data,digest:pack.digest});
+            if(current()){
+              review.textContent='등록했습니다. 객체 View의 팩 템플릿에서 선택하세요.';
+              file.value='';file.disabled=false;
+              clearTimeout(statusTimer);void refreshStatus(editor.id,++statusEpoch);
+            }
+          }catch{
+            if(current()){review.textContent='팩 또는 프로젝트 상태가 변경되었습니다. 다시 선택하세요.';file.disabled=false;file.value=''}
+          }
+        });
+        install.dataset.packDraftToggle='';
+        review.style.overflowWrap='anywhere';
+        review.append(' '+pack.title+' · '+pack.id+' @'+pack.version+' · '+pack.schema+' · '+pack.contract+' ',install);
+      }catch{
+        if(current()){review.textContent='팩 파일과 이 프로젝트의 검토된 기능, 타깃 및 스키마를 확인하세요.';file.value=''}
+      }finally{file.disabled=false}
+    };
+  }
   function inspect(row){
     detail.replaceChildren();detail.hidden=!row;
     if(!row)return;
@@ -1639,6 +1688,22 @@ const homePacks=(()=>{
     heading.textContent=row.name+' · '+row.label;
     info.textContent=[row.usage,row.description].filter(Boolean).join(' · ');
     detail.append(heading,info);
+    if(row.view){
+      const save=button('로컬 저장',async()=>{
+        const ticket=++epoch;save.disabled=true;
+        try{
+          const data=await request('/home/view-packs',{id:row.project.id,view:row.view.view,revision:row.view.revision});
+          if(ticket!==epoch||!save.isConnected)return;
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(data.bytes),c=>c.charCodeAt(0))],{type:'application/zip'}));
+          link.download=data.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        }catch{if(ticket===epoch)notice.textContent='현재 View와 기능을 다시 확인하세요.'}
+        finally{save.disabled=false}
+      });
+      save.dataset.packSave='';
+      detail.append('화면 배치와 연결 계약만 저장합니다. 대상 프로젝트에 일치하는 기능과 객체가 필요합니다. ',save);
+      return;
+    }
     const meta=row.meta;
     if(meta){
       const facts=document.createElement('p');
@@ -1707,7 +1772,9 @@ const homePacks=(()=>{
     update();detail.append(label,action,create,note,add,rename,remove,restore);
   }
   function render(focus=false){
+    clearFile();
     if(loading){rememberView();return}
+    if(manager&&group==='local'&&rows.canInstall)localFile(manager);
     const view=views[group],query=view.query.trim().toLocaleLowerCase();
     const matches=rows.filter(r=>belongs(r,group)&&
       [r.label,r.name,r.description].some(x=>x?.toLocaleLowerCase().includes(query)));
@@ -1742,7 +1809,7 @@ const homePacks=(()=>{
   }
   async function refresh(focus=false){
     const ticket=++epoch,projects=homeCatalog.projects.filter(p=>visible(p)&&(!manager||p.id===manager.id));
-    loading=true;rows=[];list.replaceChildren();inspect();
+    clearFile();loading=true;rows=[];list.replaceChildren();inspect();
     $('home-pack-prev').disabled=$('home-pack-next').disabled=true;
     notice.textContent='팩 확인 중…';
     const connect=$('home-pack-connect');connect.replaceChildren();
@@ -1753,7 +1820,7 @@ const homePacks=(()=>{
     for(const p of projects){
       const editor=editors.get(p.id);
       if(!editor?.ready)continue;
-      try{fetched.push(...await collect(p,editor))}catch{failed=true}
+      try{const packs=await collect(p,editor);fetched.push(...packs);if(manager)fetched.canInstall=packs.canInstall}catch{failed=true}
       if(ticket!==epoch)return;
     }
     rows=fetched;loading=false;reconcile();render(focus);

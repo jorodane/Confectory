@@ -12,7 +12,11 @@ sealed partial class Scenarios
     public Task LocalMcpArray()=>PanelScenario(false,named:true,arrays:true);
     public Task LocalMcpViewReuse()=>PanelScenario(false,named:true,viewReuse:true);
     public Task LocalMcpLinked()=>PanelScenario(false,named:true,linkedResults:true,arrays:true);
-    public Task LocalMcpWorkshop()=>PanelScenario(false,named:true,workshop:true);
+    public async Task LocalMcpWorkshop()
+    {
+        await PanelScenario(false,named:true,workshop:true);
+        await PanelScenario(false,named:true,workshop:true,consumer:true);
+    }
     public Task LocalMcpNamedBody()=>PanelScenario(false,named:true);
     public Task LocalMcpDeclare()=>PanelScenario(false,firstTool:true);
     public Task LocalMcpRoom()=>PanelScenario(true,roomControls:true);
@@ -27,11 +31,12 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false)
     {
-        const string project="shared",model="editors.get('shared')",ns="Blank.Panel::",entry=ns+"Entry",
-            function=ns+"Boost",provider=function+"_Body",field="body:common";
-        string source=Path.Combine(tools.Root,hostTarget is null?"mcp-panel":"mcp-panel-guest"),store=source+"-store",config=source+"-home.json",instances=source+"-instances";
+        const string project="shared",model="editors.get('shared')",field="body:common";
+        string ns=consumer?"Local.Other::":"Blank.Panel::",entry=ns+"Entry",
+            function=ns+"Boost",provider=function+"_Body";
+        string source=Path.Combine(tools.Root,consumer?"other-project":hostTarget is null?"mcp-panel":"mcp-panel-guest"),store=source+"-store",config=source+"-home.json",instances=source+"-instances";
         var blank=Path.Combine(tools.Repo,"examples","blank-panel");
         void Copy(string from,string dest)
         {
@@ -44,6 +49,11 @@ sealed partial class Scenarios
             Copy(Path.Combine(tools.Repo,"packs",pack),Path.Combine(source,"packs",pack));
         Copy(Path.Combine(tools.Repo,"targets","dotnet"),Path.Combine(source,"dotnet"));
         string manifest=File.ReadAllText(Path.Combine(blank,"project.cpack")).Replace("../../packs/","packs/").Replace("../../targets/dotnet/","dotnet/");
+        if(consumer){
+            manifest=manifest.Replace("Blank.Panel::",ns).Replace("project Blank.Panel ","project Local.Other ");
+            foreach(var file in new[]{"Start.celem","Entry.celem"})
+                Write(source,file,File.ReadAllText(Path.Combine(blank,file)).Replace("Blank.Panel::",ns));
+        }
         if(roomControls){
             foreach(var (name,nsRoom) in new[]{("multiplay","MultiPlay"),("room-controls","RoomControls")}){
                 Copy(Path.Combine(tools.Repo,"packs",name),Path.Combine(source,"packs",name));
@@ -231,8 +241,8 @@ sealed partial class Scenarios
             }
             return id;
         }
-        const string root=ns+"Widget__Board",left=root+"__Left",right=root+"__Right";
-        const string flag=root+"__Toggle",word=root+"__Say",bind="workspace_stage_binding";
+        string root=ns+"Widget__Board",left=root+"__Left",right=root+"__Right";
+        string flag=root+"__Toggle",word=root+"__Say",bind="workspace_stage_binding";
         string Prop(string id,string field)=>Inside("document.querySelector("+J("[data-layout-properties='"+id+"'] [data-layout-field='"+field+"']")+")");
         async Task OpenScreen(Page page,bool rebound=false){
             await page.Wait(Inside("catalogEntries.has("+J(left)+")&&catalogEntries.has("+J(right)+")"));
@@ -580,7 +590,7 @@ sealed partial class Scenarios
             await Review(cancel);await p.Click(UI("worker-reject"));await p.Wait(model+".mcpState.proposals.some(x=>x.rejected)");
             That(Frames(store).Count==0,"Cancellation changed empty project");
             if(viewReuse){
-                const string f=ns+"Measure",oneId=ns+"First",twoId=ns+"Second";
+                string f=ns+"Measure",oneId=ns+"First",twoId=ns+"Second";
                 async Task ConfirmViewTask(string key,int revision){
                     await Review(key);
                     That(Frames(store).Count==revision-1,"Unexpected early write");
@@ -1051,7 +1061,7 @@ sealed partial class Scenarios
                     Console.WriteLine("VIEW cold restart, denied before approval, paired new IDs, same schema and output. Saved 13 and draft 15 survived removal.");
                     await page.Click(UI("helper-panel-close"));
                     if(!(await page.Eval(model+".mcpOpen"))!.GetValue<bool>())await page.Click(UI("mcp-toggle"));
-                    const string firstPack="View.Left::Display",secondPack="View.Right::Display",publicView=ns+"Readout";
+                    string firstPack="View.Left::Display",secondPack="View.Right::Display",publicView=ns+"Readout";
                     Task<JsonNode> Inspection(string id)=>fresh.Tool("workspace_inspect",new{scopeId=newScope,projectId=project,id});
                     var inspected=await Inspection(twoId);
                     That(inspected["viewAuthoring"].S()=="workspace_stage_view"&&inspected["schemaId"].S()==destination,"Missing authoring contract "+inspected["viewAuthoring"]);
@@ -1076,7 +1086,7 @@ sealed partial class Scenarios
                     await page.Click(UI("worker-approve"));await page.Wait(model+".info.revision===5");
                     var resultView=(await Inspection(publicView))["projectView"]!;
                     That(resultView["template"].S()==secondPack&&resultView["target"].S()==twoId&&resultView["renderer"].S()=="element-view-table","Incorrect published metadata");
-                    const string leaf=ns+"Details",desk=ns+"Workspace",layoutTool="workspace_stage_view_layout",targetTool="workspace_stage_view_target";
+                    string leaf=ns+"Details",desk=ns+"Workspace",layoutTool="workspace_stage_view_layout",targetTool="workspace_stage_view_target";
                     var exposedNames=await fresh.Names();
                     That(exposedNames.Contains(layoutTool)&&exposedNames.Contains(targetTool)&&resultView["compose"].S()==layoutTool,"No project composition discovery");
                     async Task Publish(string operation,object spec,int expected,params string[] check){
@@ -1186,7 +1196,7 @@ sealed partial class Scenarios
                 pass("Private editor discovery, cross-schema reuse, isolated replacement/removal and data-only build");return;
             }
             if(arrayTypes){
-                const string id=ns+"Inspect";
+                string id=ns+"Inspect";
                 var request=await client.Tool("workspace_stage_function",new{scopeId,projectId=project,revision=0,site=anchor,name="Inspect",
                     parameters=new[]{new{name="values",type="int[]"},new{name="flags",type="bool[]"},new{name="labels",type="string[]"}},
                     type="int",expression="values.Length + (labels.Length > 0 ? labels[0].Length : 0)",
@@ -1239,7 +1249,7 @@ sealed partial class Scenarios
                 return;
             }
             if(named){
-                const string identifier=ns+"Measure",body=identifier+"_Body",example=ns+"First";
+                string identifier=ns+"Measure",body=identifier+"_Body",example=ns+"First";
                 const string api="workspace_stage_function";
                 Task<JsonNode> Inspect()=>client.Tool("workspace_inspect",new{scopeId,projectId=project,id=identifier});
                 async Task Confirm(string key,int revision){
@@ -1248,7 +1258,7 @@ sealed partial class Scenarios
                     await p.Click(UI("worker-approve"));await p.Wait(model+".info.revision==="+revision);
                 }
                 var record=await client.Tool("workspace_stage_object",new{scopeId,projectId=project,revision=0,schema="Record",name="First",
-                    fieldTypes=new{Count="int",Enabled="bool"},values=new{Count=2,Enabled=false}});
+                    fieldTypes=new{Count="int",Enabled="bool"},values=new{Count=consumer?13:2,Enabled=false}});
                 await Confirm(record["task"].S(),1);
                 var sample=(await client.Tool("workspace_list",new{scopeId,projectId=project}))["declareFunction"]!;
                 That(sample["outputs"]!=null&&sample["site"].S()==anchor,"Missing output contract");
@@ -1274,6 +1284,13 @@ sealed partial class Scenarios
                     info["parameters"]!.AsArray().Count==2&&info["buttons"]!.AsArray().Count==0&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==4,
                     "Incomplete typed declaration "+info);
                 string signature=info["signature"].S();
+                if(consumer){
+                    var file=Directory.GetFiles(Path.Combine(tools.Root,"transfer"),"*.zip").Single();
+                    var data=Convert.ToBase64String(File.ReadAllBytes(file));
+                    That((await p.Eval("request('/home/view-packs',{id:'shared',revision:2,bytes:"+J(data)+"}).then(()=>false,e=>e.status===409)"))!.GetValue<bool>()&&Frames(store).Count==2,
+                        "Different implementation with the same function name and signature was accepted");
+                    Console.WriteLine("TRANSFER different reviewed implementation refused");
+                }
                 var next=new[]{bonus with{expression=Expr("n * 2 - delta")},active with{expression=Expr("n + delta > 0")}};
                 Task<JsonNode> Edit(object outs,bool fail=true,string? site=null,string? abi=null,int version=1,int revision=2)=>
                     client.Tool(api,new{scopeId,projectId=project,revision,name="Measure",function=identifier,site=site??body,signature=abi??signature,
@@ -1295,10 +1312,45 @@ sealed partial class Scenarios
                     (await client.Tool("workspace_read",new{scopeId,projectId=project,id=body,field}))["value"].S()==updated&&
                     (await Summary(change))[0]!["actionOptions"]!.AsArray().Count==0&&!(await Summary(conflict))[0]!["review"]!["current"]!.GetValue<bool>()&&
                     (await p.Eval(Inside(text+".dirty&&"+text+".input.value==='return 987654;'")))!.GetValue<bool>(),"Wrong body revision, grant, draft or conflict");
+                if(consumer){
+                    await p.Click(UI("mcp-toggle"));
+                    var installed=await InstallLocalEditor(p);
+                    That(Frames(store).Count==4,"Unexpected registration history");
+                    await p.Click(UI("mcp-toggle"));
+                    var template=(await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=installed}))["viewTemplate"]!;
+                    var place=new{scopeId,projectId=project,revision=4,name="Receiver",title="다른 객체",@object=example,schema=ns+"Record",
+                        renderer=template["renderer"].S(),template=installed,templateVersion=template["version"].S()};
+                    foreach(var bad in new[]{place with{templateVersion="0"},place with{template="Other.Pack::Editor"},place with{revision=3},
+                        place with{schema="Blank.Panel::Record"},place with{@object="Blank.Panel::First"},place with{renderer="element-view-card"}})
+                        await client.Tool("workspace_stage_view",bad,true);
+                    var taskId=(await client.Tool("workspace_stage_view",place))["task"].S();
+                    await Confirm(taskId,5);revisionExpected=5;
+                    await host.GracefulQuit();
+                    await using var second=await StartHome(config,environment:env);
+                    await using var ui2=await Owner(second);
+                    await ReopenWorkshop(second,ui2,Job,instances,ns+"Receiver",identifier,example,target,"expired",5,13);
+                    await ui2.Click(UI("mcp-toggle"));
+                    await ui2.Click(Inside(UI("finder-create")));
+                    await ui2.Click(Inside("document.querySelector('[data-create-field=\"view:new\"]')"));
+                    await ui2.Wait(Inside("activePanel!==null&&documents.get(activePanel)?.fields.has('view:new')"));
+                    var formOwner=(await ui2.Eval(Inside("activePanel"))).S();
+                    string Part(string key)=>Inside(Page.Field(formOwner,"view:new")+".querySelector('[data-part=view-"+key+"]')");
+                    await ui2.Fill(Part("id"),"Localview");
+                    await ui2.Fill(Part("target"),example);
+                    await ui2.Fill(Part("template"),installed);
+                    await ui2.Wait(Part("menu")+".value==='@inherit'");
+                    await ui2.Click(Inside(Page.State(formOwner,"view:new")+".save"));
+                    await ui2.Wait(Inside("availableProjectViews().some(v=>v.id==="+J(ns+"Localview")+"&&v.template==="+J(installed)+"&&v.renderer==='base-ui-grid')"));
+                    That(Frames(store).Count==6,"Owner save needs one confirmed edit");
+                    Console.WriteLine("TRANSFER owner Finder, inherited layout, direct Save r6");
+                    Same(source,original);
+                    pass("Local View pack installed and bound with independently approved function and new project data");
+                    return;
+                }
                 if(linkedResults){
                     async Task TestBindings(){
                     await p.Viewport(1440,1020);
-                    const string dest=ns+"Adjust";
+                    string dest=ns+"Adjust";
                     var extra=await client.Tool(api,new{scopeId,projectId=project,revision=3,site=anchor,name="Adjust",type="int",
                         parameters=new[]{new{name="baseValue",type="int"},new{name="delta",type="int"},new{name="add",type="bool"}},
                         expression="add ? baseValue + delta : baseValue - delta"});
@@ -1721,6 +1773,8 @@ sealed partial class Scenarios
                     await using var nextHost=await StartHome(config,environment:env);
                     await using var ui=await Owner(nextHost);
                     await ReopenWorkshop(nextHost,ui,Job,instances,ns+"Dashboard",identifier,example,target,tool);
+                    await ui.Click(UI("mcp-toggle"));
+                    await ExportLocalEditor(ui,[secret,scopeId,tool,editor,call,"987654","Blank.Panel","First","기본값"]);
                     Same(source,original);
                     pass("Shared workshop commands, private adoption, chat review, Finder and revocation");
                     return;
@@ -2556,9 +2610,9 @@ sealed partial class Scenarios
                 await Review(move["task"].S(),false);await p.Click(UI("worker-approve"));await p.Wait(model+".info.revision===6");
                 widget=await ListWidget();
                 That(widget["add"]!["freeY"]!.AsArray().Any(n=>n.I()==64),"No space");
-                Task<JsonNode> Toggle(bool error=true,int revision=6,string projectId=project,string screen=root,string state="Ready",
+                Task<JsonNode> Toggle(bool error=true,int revision=6,string projectId=project,string? screen=null,string state="Ready",
                     string key="KeyA",int y=64,string name="Flip",string expr="!ready",object? initial=null)=>
-                    client.Tool(bind,new{scopeId,projectId,revision,root=screen,id="Toggle",label="상태 전환",key,y,state,type="bool",initial=initial??false,
+                    client.Tool(bind,new{scopeId,projectId,revision,root=screen??root,id="Toggle",label="상태 전환",key,y,state,type="bool",initial=initial??false,
                         function=name,input="ready",expression=expr},error);
                 await Toggle(revision:5);await Toggle(projectId:"other");await Toggle(screen:root+"x");await Toggle(state:"Points");
                 await Toggle(key:"Enter");await Toggle(y:100);await Toggle(name:"Triple");await Toggle(expr:"ready + 2");await Toggle(initial:0);

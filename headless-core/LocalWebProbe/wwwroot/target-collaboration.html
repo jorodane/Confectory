@@ -9723,6 +9723,12 @@ function addField(row,name,saved){
       target.dataset.part='view-target';template.dataset.part='view-template';template.append(new Option('독립 View',''));
       for(const id of viewTargetChoices())target.append(new Option(shortName(id),id));
       const inherited=new Map((saved.templateDetails||[]).map(v=>[v.id,v]));
+      // A fresh View follows its template. A subsequent explicit menu
+      // choice belongs to this document and is never copied into the pack.
+      template.addEventListener('input',()=>{
+        if(inherited.has(template.value))menu.value='@inherit';
+        else if(!template.value&&menu.value==='@inherit')menu.value='element-view-card';
+      });
       for(const id of saved.templateChoices||[]){
         const v=inherited.get(id);
         template.append(new Option(v?(v.title||shortName(id))+' · '+id+' @'+v.version+' · '+v.renderer:id,id));

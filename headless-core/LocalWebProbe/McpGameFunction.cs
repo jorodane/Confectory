@@ -122,7 +122,7 @@ internal sealed partial class FunctionCreation
     // Use the same dependency walk as the editor, including local calls,
     // module dispatch and reference suppliers. Do not use the last worker on
     // each dependency as a clock: owner saves and Undo have no worker ID.
-    internal string? GraphContract(RevisionJournal journal,string root,long approval,string? target=null)
+    internal string? GraphContract(RevisionJournal journal,string root,long approval,string? target=null,Func<string,string>? packSource=null)
     {
         if(journal.IsUncertain||approval<1||approval>journal.Revision||!composed.ContainsKey(root))return null;
         var slots=new HashSet<RevisionTarget>();
@@ -133,6 +133,7 @@ internal sealed partial class FunctionCreation
             if(packCalls.TryGetValue(id,out var pack)){
                 if(target!=null){
                     if(!pack.Targets.TryGetValue(target,out var body))return null;
+                    if(packSource!=null)providers.Add(packSource(PackPaths.Namespace(id)));
                     providers.Add(new{id,pack.Version,pack.Implementation,body,signature=pack.Signature.Format(),pack.Frame});
                 }
                 continue;
@@ -147,6 +148,38 @@ internal sealed partial class FunctionCreation
         }
         if(slots.Any(t=>journal.LastWriteRevision(t)>approval))return null;
         if(target==null)return root;
+        if(packSource!=null){
+            // Only rebase typed call identities. Code, literal values, receiver
+            // scopes and foreign providers must never undergo text replacement.
+            string prefix=PackPaths.Namespace(root)+"::";
+            string Local(string id)=>id.StartsWith(prefix,StringComparison.Ordinal)?"$project::"+id[prefix.Length..]:id;
+            var canonical=new Dictionary<RevisionTarget,string>();
+            foreach(string id in dependencies.Append(root).Where(widgetFunctions.ContainsKey)){
+                var fn=widgetFunctions[id];
+                var import=ImportTarget(fn.Name);
+                if(journal.Contains(import)&&journal.Get(import).Value.GetString()==ImportText(fn.Name,fn.Signature))
+                    canonical[import]=Local(id)+" "+fn.Signature.Format();
+                if(!composed.TryGetValue(id,out var calls))continue;
+                // Contract hashes in the lowered graph include its namespace.
+                // Use the recipe only if it regenerates the exact accepted graph.
+                var slot=GraphTarget(fn.Name);
+                if(Replacement(id,calls) is not {} definition||!journal.Contains(slot)||
+                   Blueprint(fn.Name,definition).Graph.ToJsonString()!=journal.Get(slot).Value.GetString())return null;
+                var rows=System.Text.Json.Nodes.JsonNode.Parse(calls.GetRawText())!.AsArray();
+                void MapCalls(System.Text.Json.Nodes.JsonArray list){
+                    foreach(var row in list)
+                        if(row?["id"]?.GetValue<string>() is {} call&&widgetFunctions.ContainsKey(call))row["id"]=Local(call);
+                }
+                MapCalls(rows);
+                if(rows[0]?["localFunctions"] is System.Text.Json.Nodes.JsonArray locals)
+                    foreach(var def in locals)if(def?["calls"] is System.Text.Json.Nodes.JsonArray nested)MapCalls(nested);
+                canonical[slot]=rows.ToJsonString();
+            }
+            var sources=slots.OrderBy(t=>Local(t.ObjectId),StringComparer.Ordinal).ThenBy(t=>t.FieldId,StringComparer.Ordinal)
+                .Select(t=>new{id=Local(t.ObjectId),t.FieldId,content=canonical.TryGetValue(t,out string? value)?value:
+                    journal.Contains(t)?JsonSerializer.Serialize(journal.Get(t).Value):null});
+            return WorkerSourceRecipe.Hash(JsonSerializer.Serialize(new{root=Local(root),target,providers,sources}));
+        }
         // Only a digest of the confirmed contract is included in a View.
         // The project baseline is pinned separately by the existing tool proof.
         return WorkerSourceRecipe.Hash(JsonSerializer.Serialize(new{root,target,providers,

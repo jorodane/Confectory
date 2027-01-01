@@ -274,7 +274,7 @@ internal sealed partial class TargetCollaborationProbe
             case "project-view":{
                 var views=catalog.ViewSettings;
                 if(views.Marker(target) is not {} local||!MayWrite(author,target)||!reservations.Available(target,journal.Contains)||
-                    views.Plan(target,value,journal.Contains) is not {Length:2} viewChanges||
+                    !CompatiblePlacement(role,target,value)||views.Plan(target,value,journal.Contains) is not {Length:2} viewChanges||
                     !value.TryGetProperty("target",out var obj)||obj.GetString() is not {} destination||
                     !ViewDestination(role,destination)||value.GetProperty("main").ValueKind!=JsonValueKind.Null)return null;
                 if(value.TryGetProperty("tool",out var metadata)&&ResolveEditor(metadata.GetString(),destination,
@@ -628,7 +628,9 @@ internal sealed partial class TargetCollaborationProbe
                 prior="새 선언";
                 after=v.GetProperty("name").GetString()+" → "+Name(destination)+" ["+destination+"] · "+
                     (template==null?v.GetProperty("menu").GetString():template.Id+" @"+template.Version+" · "+template.Renderer+" 상속");
-                if(v.TryGetProperty("tool",out var meta))after+=" · "+ProjectToolView.Parse(meta.GetString()!)!.Summary()+" · 실행 권한 별도";
+                var editor=v.TryGetProperty("tool",out var meta)?ProjectToolView.Parse(meta.GetString()!):
+                    catalog.ViewSettings.PackTemplate(template?.Id)?.Contract;
+                if(editor!=null)after+=" · "+editor.Summary()+" · 실행 권한 별도";
             }else if(plan.Kind.StartsWith("method-",StringComparison.Ordinal)){
                 label=change.Target.ObjectId+" · "+change.Target.FieldId;
                 if(plan.Kind=="method-assign"&&index==0)prior=contracts!.VirtualValue(change.Target,journal).Value;

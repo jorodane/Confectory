@@ -24,7 +24,7 @@ sealed partial class Scenarios
         Console.WriteLine("VIEW shared declaration, single output, private placement "+layout+" native="+native);
     }
     async Task ReopenWorkshop(HomeHost host,Page p,Func<HomeHost,Page,string,Task<string>> job,string instances,
-        string projectView,string function,string example,string target,string old)
+        string projectView,string function,string example,string target,string old,int revision=4,int count=2)
     {
         const string projectId="shared",model="editors.get('shared')";
         string Q(string css)=>"document.querySelector("+J(css)+")";
@@ -53,7 +53,7 @@ sealed partial class Scenarios
         await Stage(request,true);
         await p.Click(Q("#build"));await job(host,p,"build");
         var grant=await Stage(new{operation="registerContext",owner=spec["owner"].S(),function=spec["function"].S(),
-            provider=spec["provider"].S(),signature=spec["signature"].S(),target,revision=4});
+            provider=spec["provider"].S(),signature=spec["signature"].S(),target,revision});
         var offer=request with{actionId=grant["actionId"].S()};
         await Stage(offer with{projectView=example},true);
         await Stage(offer);await p.Wait(Q("[data-workshop-approve]"));
@@ -68,10 +68,10 @@ sealed partial class Scenarios
         string accept=Q("[data-action-request='"+requestId+"'] [data-accept=true]");
         await p.Wait(accept);await p.PointerClick(accept);await job(host,p,"context");
         var receipt=await client.Tool("workspace_changes",new{scopeId,projectId,actionId,requestId});
-        That(receipt["value"].I()==1&&receipt["outputs"]!["bonus"].I()==5,"Restored command read a draft");
+        That(receipt["value"].I()==count-1&&receipt["outputs"]!["bonus"].I()==2*count+1,"Restored command read a draft");
         await p.PointerClick(Q("[data-workshop-withdraw]"));await p.Wait("!"+Q("[data-workshop-withdraw]"));
         await Stage(command,true);
-        Console.WriteLine("WORKSHOP restart: no grant, inspect + approved context, audience, invoke 2 -> 1/5, withdrawal");
+        Console.WriteLine($"WORKSHOP restart: no grant, inspect + approved context, audience, invoke {count} -> {count-1}/{2*count+1}, withdrawal");
     }
 
     async Task Workshop(HomeHost host,Page p,Func<HomeHost,Page,string,Task<string>> job,NativeMcpClient author,

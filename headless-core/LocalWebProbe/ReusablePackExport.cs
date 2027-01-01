@@ -6,7 +6,7 @@ using Confectory.Headless.Legacy;
 // Native source-only pack publication from the exact reconstructed revision.
 // No project manifest, journal, tools, binaries, unrelated packs or asset
 // ledger are included. The original pack-relative paths remain native.
-internal static class ReusablePackExport
+internal static partial class ReusablePackExport
 {
     const string Format="confectory-reusable-native-pack-v1";
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
@@ -88,8 +88,13 @@ internal static class ReusablePackExport
                 string elementPath=locator.Path;
                 var element=new Parser(LegacyRead.Decode(Take(elementPath,".celem")),elementPath).ParseElement();
                 if(element.Id!=owner+"::"+name||element.Kind!=locator.Kind||element.Tool is not null||element.Kind=="buildtarget"||
-                    element.Kind is not ("category" or "concept" or "schema" or "object" or "enum" or "module" or "function" or "implementation"))
+                    element.Kind is not ("view" or "category" or "concept" or "schema" or "object" or "enum" or "module" or "function" or "implementation"))
                     throw new InvalidDataException("Unsupported reusable declaration kind or identity");
+                if(element.Kind=="view"){
+                    if(owner!=selected||pack.Elements.Count!=1||pack.Dependencies.Count!=0||pack.Always.Count!=0)
+                        throw new InvalidDataException("Expected a single inert template");
+                    _=PortableEditorPack.Read(element,pack.Version);
+                }
                 declarations.Add(element);
                 foreach(var (variant,body) in element.Bodies)
                 {

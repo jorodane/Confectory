@@ -53,6 +53,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
     internal sealed record SceneInputRequest([property:JsonRequired]string Job,[property:JsonRequired]string Epoch,
         [property:JsonRequired]int Sequence,[property:JsonRequired]int Ack,string? Key=null,OwnedFrameControl.Tap? Tap=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ViewPackRequest(string Id,[property:JsonRequired]long Revision,string? View,byte[]? Bytes,string? Digest);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ResizeRequest([property:JsonRequired]string Job,[property:JsonRequired]string Epoch,
         [property:JsonRequired]string Publisher,[property:JsonRequired]string Command,[property:JsonRequired]int Sequence,
         [property:JsonRequired]int Width,[property:JsonRequired]int Height);
@@ -2123,7 +2125,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
                 if(feature is {IsReadOnly:false})feature.MaxRequestBodySize=limit;
             }
-            if(context.Request.Path.StartsWithSegments("/home/cards"))
+            if(context.Request.Path.StartsWithSegments("/home/cards")||context.Request.Path.StartsWithSegments("/home/view-packs"))
             {
                 if(!home.Authorized(context)){context.Response.StatusCode=401;return;}
                 const long limit=128*1024;
@@ -2250,6 +2252,17 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/resolutions",(HttpContext c,TargetCollaborationProbe.ResolutionEdit edit)=>home.Access(c,()=>Resolutions(edit.Id,edit)));
         // Only already-open owner slots. A catalog read must never initialize a store,
         // inspect an import root, or imply that a registered dependency is editable.
+        app.MapPost("/home/view-packs",(HttpContext c,ViewPackRequest r)=>home.Access(c,()=>{
+            if(r.Id==null||!home.slots.TryGetValue(r.Id,out var slot)||!slot.Unlocked||!slot.Project.LocalSupervision||
+               slot.Project.LanEnabled||slot.State is not {McpAvailable:true} state)return Results.NotFound();
+            try{
+                if(r.View!=null&&r.Bytes==null&&r.Digest==null)return Results.Json(state.ExportEditorPack(r.Revision,r.View));
+                if(r.View==null&&r.Bytes!=null)return Results.Json(state.InstallEditorPack(r.Revision,r.Bytes,r.Digest));
+                return Results.BadRequest();
+            }catch(Exception error)when(error is JsonException or FormatException or NotSupportedException or OverflowException){
+                return Results.BadRequest(new{error="팩 형식을 확인하세요."});
+            }
+        }));
         app.MapGet("/home/pack-list",(HttpContext c,string id)=>home.Access(c,()=>{
             if(!home.slots.TryGetValue(id,out var slot)||!slot.Unlocked||
                 slot.State is not { } state||state.HomeSettings(slot.Project.ConfigurationPack) is not { } settings)return Results.NotFound();
@@ -2259,6 +2272,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 managed.Contains(pack.Namespace)&&owners.Allowed.Contains(pack.Namespace);
             return Results.Json(new{
                 settings.ConfigurationVersion,
+                editors=slot.Project.LocalSupervision&&!slot.Project.LanEnabled&&state.McpAvailable?state.EditorExports():null,
                 packs=settings.Packs.Select(p=>new{p.Namespace,p.Version,p.Description,p.Registered,p.Required,p.Direct,
                     target=p.ActiveTargetMappings is {Length:>0},managed=p.Registered&&managed.Contains(p.Namespace),
                     canCreate=CanCreate(p),firstPair=CanCreate(p)&&p.Declarations.Length==0&&owners.Empty.Contains(p.Namespace)}),

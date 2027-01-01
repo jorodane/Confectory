@@ -33,7 +33,7 @@ internal sealed partial class TargetCollaborationProbe
         bool reusable=!readOnly&&FullRole(role)&&Shareable(role,menu,id);
         bool edit=reusable&&MayWrite(new Session("",role),field);
         return new{view.Id,view.Title,view.Target,view.Renderer,view.Template,view.Children,parents=Containers(menu,id),
-            binding=reusable&&ResolveEditor(catalog.ViewSettings.EditorTool(id),view.Target,view.Title,view.Renderer!) is {} binding?
+            binding=reusable&&ResolveEditor(EditorBindingFor(view,view.Target),view.Target,view.Title,view.Renderer!) is {} binding?
                 new{binding.Spec.Owner,binding.Spec.Function,binding.Spec.Provider,binding.Spec.Signature,binding.Spec.Target,
                     binding.Spec.Schema,binding.Spec.Inputs,binding.Spec.Output,binding.Spec.ResultSource,binding.Spec.Readouts,
                     requires="registerContext + requestWorkshop(actionId, projectView=id) + owner review"}:null,
@@ -89,7 +89,7 @@ internal sealed partial class TargetCollaborationProbe
             if(target.FieldId!=NativeViewSettings.TargetField||old.Children!=null||
                 value.GetString() is not {} destination||!ViewDestination(role,destination)||
                 Describe(role,destination).Schema is {} schema&&!VisibleReference(role,schema)||
-                settings.EditorTool(old.Id) is {} text&&ResolveEditor(text,destination,old.Title,old.Renderer!)==null)return null;
+                !CompatiblePlacement(role,target,value)||settings.EditorTool(old.Id) is {} text&&ResolveEditor(text,destination,old.Title,old.Renderer!)==null)return null;
         }else{
             if(target.FieldId!=NativeViewComposition.Field||old.Children==null)return null;
             var current=JsonSerializer.Deserialize<NativeViewComposition.Definition>(settings.Value(target,journal).Value.GetString()!,JsonSerializerOptions.Web)!;

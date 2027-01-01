@@ -286,6 +286,8 @@ sealed class Browser: IAsyncDisposable
 sealed class Page(Browser browser,string session,string? context,string? persistentTarget=null): IAsyncDisposable
 {
     public Browser Browser=>browser;
+    public async Task AcceptDownloads(string folder)=>_ = await browser.Send("Browser.setDownloadBehavior",
+        new{behavior="allow",downloadPath=folder,browserContextId=context});
     // Inspect only seat geometry on the live, approved renderer. No product
     // test endpoint, actor reads, task calls or changes to the world.
     int? seatContext;

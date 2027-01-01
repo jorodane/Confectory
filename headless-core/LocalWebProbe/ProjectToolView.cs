@@ -77,7 +77,7 @@ internal sealed partial class TargetCollaborationProbe
         lock(gate){
             var role=McpRole();var menu=ViewMenu(role);
             if(tool.ExistingContext&&tool.Revision==journal.Revision&&Shareable(role,menu,id)&&menu[id] is {Renderer:{} layout} view&&
-                ResolveEditor(catalog.ViewSettings.EditorTool(id),view.Target,view.Title,layout) is {} resolved&&resolved.Spec.Matches(tool))
+                ResolveEditor(EditorBindingFor(view,view.Target),view.Target,view.Title,layout) is {} resolved&&resolved.Spec.Matches(tool))
                 return resolved.View;
             throw new InvalidOperationException("Current project View and approved matching function required");
         }

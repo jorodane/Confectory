@@ -16,11 +16,28 @@ internal sealed class NativeViewSettings
     readonly Dictionary<string,Element> templates=new(StringComparer.Ordinal);
     readonly ClosedContractProof closure;
     readonly HashSet<string> importedRetirable=new(StringComparer.Ordinal);
-    // Imported leaf templates carry presentation only. Record the exact
+    // Imported leaf templates never carry execution grants. Record the exact
     // approved dependency version next to the existing template index.
     internal sealed record MenuTemplate(string Id,string Version,string? Title,string Renderer);
     readonly Dictionary<string,MenuTemplate> menuTemplates=new(StringComparer.Ordinal);
     public MenuTemplate? Menu(string id)=>menuTemplates.GetValueOrDefault(id);
+    readonly Dictionary<string,PortableEditorPack> portable=new(StringComparer.Ordinal);
+    internal bool PresentationOnly(string owner)=>portable.ContainsKey(owner+"::Editor");
+    internal PortableEditorPack? PackTemplate(string? id)=>id==null?null:portable.GetValueOrDefault(id);
+    internal void SyncReusable(IEnumerable<ReusablePackExport.Admission> registrations)
+    {
+        foreach(string id in portable.Keys){templates.Remove(id);menuTemplates.Remove(id);}
+        portable.Clear();
+        foreach(var registration in registrations)
+        foreach(var (manifest,path) in registration.Inputs.CatalogManifests().Where(m=>m.Manifest.Namespace==registration.Selected))
+        foreach(var locator in manifest.Elements.Values.Where(l=>l.Kind=="view")){
+            var element=registration.Inputs.CatalogDeclaration(path,locator);
+            var pack=PortableEditorPack.Read(element,manifest.Version);
+            portable.Add(element.Id,pack);
+            templates.Add(element.Id,element);
+            menuTemplates.Add(element.Id,new(element.Id,pack.Version,pack.Title,pack.Layout));
+        }
+    }
     public string? Anchor{get;}
     internal sealed record Creation(string Target,string? Template,string? Name,string? Menu,string? Main,string? Tool=null);
     internal string? EditorTool(string id)=>bindings.TryGetValue(id,out var binding)&&binding.Local?

@@ -73,21 +73,33 @@ internal sealed partial class ProjectConfiguration
     public bool IsReusable(RevisionTarget target)=>target.ObjectId==Target.ObjectId&&IsReusableField(target.FieldId);
     public RevisionTarget ReusableTarget(string digest)=>knownReusable.FirstOrDefault(row=>row.Value.Snapshot.Digest==digest).Key??new(Target.ObjectId,knownReusable.Count==0?ReusableField:ReusableField+":"+digest);
     public long ReusableVersion(RevisionJournal journal)=>knownReusable.Keys.Sum(target=>journal.Get(target).Version);
+    // Inspection, journal validation and apply observe the same immutable
+    // baseline. Reuse one admission only after comparing every captured byte.
+    // Live namespace, registration and resource constraints still run each time.
+    ReusablePackExport.Admission? inspectedTemplate;
     public ReusablePackExport.Admission InspectReusable(ReusablePackExport.Registration snapshot)
     {
         var target=ReusableTarget(snapshot.Digest);
         if(Imported is not null||activeReusable.Contains(target)||knownReusable.Count>=8&&!knownReusable.ContainsKey(target))
             throw new InvalidDataException("Separate reusable closure already active or registration budget exceeded");
         if(occupiedPaths.Contains(snapshot.DirectoryName)||liveManaged.Values.Any(pack=>pack.DirectoryName.Equals(snapshot.DirectoryName,StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Reusable registration locator already exists");
-        var admission=ReusablePackExport.AdmitNew(baseline,snapshot);
+        bool same=inspectedTemplate?.Snapshot is {} priorTemplate&&priorTemplate.Digest==snapshot.Digest&&
+            snapshot.Receipt.AsSpan().SequenceEqual(priorTemplate.Receipt)&&snapshot.Files.Count==priorTemplate.Files.Count&&
+            priorTemplate.Files.All(file=>snapshot.Files.TryGetValue(file.Key,out var bytes)&&file.Value.AsSpan().SequenceEqual(bytes));
+        var admission=same?inspectedTemplate!:ReusablePackExport.AdmitNew(baseline,snapshot);
         if(admission.Parts.Any(part=>liveManaged.ContainsKey(part.Namespace)))throw new InvalidDataException("Managed pack namespace already reserved");
         foreach(var prior in knownReusable.Where(row=>row.Key!=target))
             if(prior.Value.Snapshot.DirectoryName==snapshot.DirectoryName||
                prior.Value.Parts.Any(part=>admission.Parts.Any(next=>next.Namespace.Equals(part.Namespace,StringComparison.OrdinalIgnoreCase)))||
                prior.Value.Assets.Any(item=>admission.Assets.Any(next=>next.Id==item.Id)))
                 throw new InvalidDataException("Reusable namespace or resource identity already reserved");
-        var preview=SemanticProjectCatalog.Admit(baseline,null,true);
-        preview.PublishReusablePack(admission,1);
+        if(!same){
+            var preview=SemanticProjectCatalog.Admit(baseline,null,true);
+            preview.PublishReusablePack(admission,1);
+            if(admission.Parts.Length==1&&admission.Ids.Length==2&&admission.Ids.Contains(admission.Selected+"::Editor")&&
+               admission.Inputs.CatalogManifests().Single(row=>row.Manifest.Namespace==admission.Selected).Manifest.Elements["Editor"].Kind=="view")
+                inspectedTemplate=admission;
+        }
         return admission;
     }
     public (ReusablePackExport.Registration Snapshot,string Authority) CaptureReusable(string store,string root,string digest)=>
@@ -294,7 +306,7 @@ internal sealed partial class ProjectConfiguration
             else
             {
                 var admission=InspectReusable(ReusablePackExport.Registration.Decode(reusable.Value)??throw new InvalidDataException("Invalid reusable registration"));
-                knownReusable[reusable.Target]=admission;activeReusable.Add(reusable.Target);
+                knownReusable[reusable.Target]=admission;activeReusable.Add(reusable.Target);inspectedTemplate=null;
             }
         }
         if(commit.Changes is [var change]&&IsImport(change.Target))

@@ -49,7 +49,7 @@ internal sealed partial class TargetCollaborationProbe
                 CurrentGameAction(function,worker) is {Outputs.Length:>0} chain&&(chain.FrameMode==null||target=="linux")&&chain.Provider==provider&&journal.Contains(new(provider,"$graph"))&&
                 CurrentHomeTargets().Contains(target,StringComparer.Ordinal)&&HomeSettings(null) is {} config)
             {
-                var versionsKey=string.Join(", ",config.Packs.Where(p=>p.Registered&&p.Required)
+                var versionsKey=string.Join(", ",config.Packs.Where(p=>p.Registered&&p.Required&&!catalog.ViewSettings.PresentationOnly(p.Namespace))
                     .OrderBy(p=>p.Namespace,StringComparer.Ordinal).Select(p=>p.Namespace+"@"+p.Version));
                 var graph=new RevisionTarget(provider,"$graph");
                 var approved=new ToolProof(worker,owner,provider,function,chain.Signature,target,chain.ReturnType,
