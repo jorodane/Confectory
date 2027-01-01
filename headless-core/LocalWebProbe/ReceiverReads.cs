@@ -81,14 +81,18 @@ internal sealed partial class FunctionCreation
         if(!Primitive(p.Type)&&!ValueArrayContract.Supports(p.Type))return null;
         // Same explicit owner, stable field ID and contract hash as a native
         // property node. Project the typed reference's actual live Target once.
+        return ReadBody(source,p,target);
+    }
+    Definition ReadBody(ReferenceLink source,ReadPort p,string target)
+    {
         string Q(string s)=>JsonSerializer.Serialize(s);
         string read=$"({p.Type})calls.Read.Invoke(target,{Q(p.Owner)},{Q(p.FieldId)},{Q(p.FieldHash)})";
         if(ValueArrayContract.Supports(p.Type))read=$"({p.Type})({read}).Clone()";
         string code=$"var target={target};\nreturn {read};";
         return new(new([],p.Type),code,Reference:source with{Operation="read",Port=p});
     }
-    string ReadImports(ReadPort p)=>
-        $"import {p.Supplier} as Receiver {Reference(p.Supplier)!.Signature.Format(false)}; "+
+    string ReadImports(ReadPort p,bool explicitTarget)=>
+        (explicitTarget?"":$"import {p.Supplier} as Receiver {Reference(p.Supplier)!.Signature.Format(false)}; ")+
         $"import {FeatureBlueprint.PropertyReader} as Read (object, string, string, string) -> object; "+MethodImports(p)+ListImports(p);
 
     bool Readable(string id,Func<RevisionTarget,bool>? visible,out Definition def)
@@ -112,7 +116,7 @@ internal sealed partial class FunctionCreation
             var dependencies=method!=null&&composed.ContainsKey(method.Function)?
                 Dependencies(method.Function,visible,provider:true)!.Append(method.Function).ToArray():null;
             var port=d.Reference.Port;
-            return (object)new{id,provider,dependencies,stores=writable==null?null:
+            return (object)new{id,provider,dependencies,targetSources=Targets(d,visible,writable),stores=writable==null?null:
                 OutputStores(d,visible,writable).Select(s=>s.Binding).ToArray(),sources=port.List?.SelectsSource==true?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
                 inputs=d.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
                 outputs=d.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),receiver=d.Reference!.Port};

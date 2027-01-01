@@ -12791,24 +12791,27 @@ function operandEditor({controls,raw,destinations=[],parameters=[],locals=[],nat
       }});
       return;
     }
-    const select=picker(group,'linear-source-'+id,label+' · '+pin.type+' ←');
-    select.add(new Option('값 선택',''));
+    const select=picker(group,'linear-source-'+id,label+' · '+(pin.caption||pin.type)+' ←');
+    select.add(new Option(pin.fallback||'값 선택',''));
     if(iteration&&iteration.carry!==field){
       if(iteration.items&&pin.type===iteration.itemType)select.add(new Option('현재 항목 · '+pin.type,'item:'+iteration.repeat));
       if(!iteration.items&&pin.type==='int')select.add(new Option('반복 순번 i · 0부터','index:'+iteration.repeat));
     }
-    for(const p of parameters)if(p.name&&p.type===pin.type)select.add(new Option('입력 '+p.name,'input:'+p.name));
+    for(const p of parameters)if(p.name&&p.type===pin.type&&(!pin.accepts||pin.accepts.includes(p.supplier)))select.add(new Option('입력 '+p.name,'input:'+p.name));
     if(depth!==null)for(const local of locals)if(local.type===pin.type)
       select.add(new Option('지역 변수 '+local.name+' · '+local.id,'local:'+local.id));
-    for(const prev of prior)if(prev.result===pin.type)
+    for(const prev of prior)if(prev.result===pin.type&&(!pin.accepts||pin.accepts.includes(prev.id)))
       select.add(new Option('['+prev.cell+'] '+prev.id,'node:'+prev.cell));
     if(nativeOptions)for(const opt of nativeOptions)select.add(new Option(opt.label,opt.key));
-    else if(!pin.type.endsWith('[]'))select.add(new Option('고정값','constant'));
+    else if(!pin.accepts&&!pin.type.endsWith('[]'))select.add(new Option('고정값','constant'));
     const literal=document.createElement(pin.type==='bool'?'select':'input');
     if(pin.type==='bool')for(const v of ['','false','true'])literal.add(new Option(v||'불리언 선택',v));
     literal.id='linear-value-'+id;literal.setAttribute('aria-label',label+' 고정값');
     const origin=document.createElement('span');select.parentElement.append(literal,origin);
     const v=model[field];select.value=source(v);
+    if(pin.accepts&&v&&!select.value){
+      select.add(new Option('연결할 수 없는 객체 · 다시 선택','invalid'));select.value='invalid';
+    }
     if(!select.value)select.value='';
     literal.value=raw.get(k)??String(v?.constant??'');
     literal.hidden=select.value!=='constant';
@@ -13382,12 +13385,12 @@ function linearSearch(pick,contracts,owner,create){
     for(const option of pick.options){
       const f=contracts.get(option.value);
       if(!f||option.disabled)continue;
-      const group=f.local?'local':f.receiver||f.moduleCall?'object':'public';
+      const group=f.local?'local':f.receiver||f.moduleCall||f.origin==='object'?'object':'public';
       const detail=[...dispatchTrace(f).map(r=>r.caption),...Object.keys(f.targets||{}),
         ...(f.inputs||[]).map(p=>p.type+' '+p.name),...(f.outputs||[]).map(p=>p.type+' '+p.name)];
       const text=finderFold([option.text,...detail].join(' '));
       if(terms.every(t=>text.includes(t)))matches.push({option,group,detail,
-        scope:f.receiver||f.moduleCall?(owner===(f.declarationOwner??f.moduleCall?.owner)?'self':'other'):null});
+        scope:f.receiver||f.moduleCall||f.origin==='object'?(owner===(f.declarationOwner??f.moduleCall?.owner??f.owner)?'self':'other'):null});
     }
     for(const [id,name] of groups){
       const tab=tabs.querySelector('[data-function-category="'+id+'"]');
@@ -13431,7 +13434,7 @@ function linearSearch(pick,contracts,owner,create){
 }
 function editLinear(dialog,data,chain,apply,seed,scope=null){
   const box=dialog.querySelector('div'),status=dialog.querySelector('output'),save=$('chain-save'),undo=$('chain-undo');
-  const rules=scope?{...data.compose.linear,minCalls:1}:data.compose.linear,options=[...data.functions,...(data.readers||[]),...(data.outputFunctions||[]).filter(f=>!f.managed&&(f.frame?f.origin==="pack":f.outputs?.length)&&[...f.inputs,...f.outputs].every(p=>["int","bool","string"].includes(p.type))&&["int","bool","string"].includes(f.result))].filter(f=>!chain||f.id!==chain.id&&!f.dependencies?.includes(chain.id));
+  const rules=scope?{...data.compose.linear,minCalls:1}:data.compose.linear,options=[...data.functions,...(data.readers||[]),...(scope?[]:data.liveSources||[]),...(data.outputFunctions||[]).filter(f=>!f.managed&&(f.frame?f.origin==="pack":f.outputs?.length)&&[...f.inputs,...f.outputs].every(p=>["int","bool","string"].includes(p.type))&&["int","bool","string"].includes(f.result))].filter(f=>!chain||f.id!==chain.id&&!f.dependencies?.includes(chain.id));
   const signature=scope?.feature||[...data.functions,...(data.outputFunctions||[])].find(f=>f.id===chain?.id);
   const privateFns=structuredClone(chain?.calls[0].localFunctions||[]);
   const library=scope?.available||privateFns;
@@ -13441,6 +13444,17 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     const args=[...d.parameters.map(p=>p.type+' '+p.name),...outputs.map(p=>'out '+p.type+' '+p.name)];
     const id='$local:'+d.id;
     return {feature:id,id,local:d.id,name:d.name,frame:d.frameMode?{mode:d.frameMode}:undefined,inputs:d.parameters,outputs,result:d.type,signature:'('+args.join(', ')+') -> '+d.type};
+  }
+  const sourceFor=id=>data.liveSources?.find(s=>s.id===id);
+  const showType=type=>type?.replace(/Confectory\.Reference\.E[0-9a-f]+\.E[0-9a-f]+/g,t=>data.liveSources?.find(s=>s.result===t)?.schema||'객체');
+  const targetPin='__call_target__';
+  function targetSource(cell){
+    const v=cell?.arguments?.[targetPin];
+    return v&&sourceFor(v.input?parameters.find(p=>p.name===v.input)?.supplier:steps.find(c=>c.cell===v.node)?.id);
+  }
+  function boundPath(cell,field){
+    const v=cell?.arguments?.[targetPin];
+    return v?(v.input||steps.find(c=>c.cell===v.node)?.id||v.node)+'.'+field.field:field.route;
   }
   const choices=()=>options.concat(library.filter(d=>d.parameters).map(contract));
   const fn=id=>choices().find(f=>f.id===id);
@@ -13826,7 +13840,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   function propertyCalls(cell,output=false){
     const active=cell&&!cell.localFunctionId&&fn(cell.id),r=active?.receiver,m=r?.method;
     if(!m)return [];
+    const actual=targetSource(cell);
     return options.filter(f=>{
+      if(actual&&!f.targetSources?.includes(actual.id))return false;
       const p=f.receiver,n=p?.method;
       if(!n||f.declarationOwner!==active.declarationOwner||p.owner!==r.owner||p.schema!==r.schema||
          p.version!==r.version||p.type!==r.type||f.signature!==active.signature||
@@ -13840,7 +13856,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   // supplies the exact readable, writable fields for this output.
   function propertyStores(cell,pin){
     if(!cell||cell.localFunctionId)return [];
-    return (fn(cell.id)?.stores||[]).filter(p=>p.pin===pin);
+    const value=cell.arguments?.[targetPin];
+    const source=targetSource(cell);
+    return (fn(cell.id)?.stores||[]).filter(p=>p.pin===pin&&(!value||source?.fields.includes(p.fieldId)));
   }
   function propertyLabel(f){
     const p=f.receiver;
@@ -13927,9 +13945,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     // Changing the write of another pin would silently detach it.
     if(linked||bound==='$none'){
       const reader=bound==='$none'?fn(cell.id):detach;
-      const fields=reader?propertyStores({id:reader.id},pin):[];
+      const fields=reader?propertyStores({...cell,id:reader.id},pin):[];
       for(const field of fields){
-        const choose=button('이 객체의 속성 · '+field.field+' · '+field.type+' · '+field.route,()=>chooseProperty(reader,field));
+        const choose=button('이 객체의 속성 · '+field.field+' · '+field.type+' · '+boundPath(cell,field),()=>chooseProperty(reader,field));
         choose.dataset.storeTarget=field.fieldId;
         if(linked&&(cell.outputStore?.fieldId??fn(cell.id).receiver.fieldId)===field.fieldId)choose.setAttribute('aria-current','true');
         menu.append(choose);
@@ -14436,14 +14454,21 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     stopDrag();rail.replaceChildren();resize();
     const params=document.createElement('fieldset');box.append(params);params.append(scope?'지역 함수 입력':'공개 입력');
     parameters.forEach((arg,i)=>{
-      if(chain||seed){params.append(document.createElement('br'),arg.name+' · '+arg.type);return}
+      if(chain||seed){params.append(document.createElement('br'),arg.name+' · '+showType(arg.type)+(arg.supplier?' · '+sourceFor(arg.supplier)?.owner:''));return}
       const row=document.createElement('div'),input=document.createElement('input');
       input.id='linear-arg-'+i;input.value=arg.name;input.placeholder='입력 이름';input.maxLength=32;
       input.oninput=()=>{arg.name=input.value;check()};input.onchange=()=>render();
       row.append(input);params.append(row);
       const type=picker(row,'linear-type-'+i,'타입');
       for(const t of scope?['int','bool','string']:['int','bool','string','int[]','string[]','bool[]'])type.add(new Option(t,t));
-      type.value=arg.type;type.onchange=()=>{arg.type=type.value;render()};
+      if(!scope)for(const source of data.liveSources||[])
+        type.add(new Option('객체 · '+source.owner+' · '+source.schema+' · '+source.id,source.id));
+      type.value=arg.supplier||arg.type;type.onchange=()=>{
+        const witness=sourceFor(type.value);
+        if(witness){arg.type=witness.result;arg.supplier=witness.id}
+        else{arg.type=type.value;delete arg.supplier}
+        render();
+      };
       if(parameters.length>1)row.append(button('입력 제거',()=>{parameters.splice(i,1);render()}));
     });
     if(!chain&&!seed&&parameters.length+exports.length<rules.maxInputs)params.append(button('입력 추가',()=>{parameters.push({name:'',type:'int'});render()}));
@@ -14546,12 +14571,12 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       const pick=picker(group,'linear-fn-'+key,'함수'),basis=original.get(key);
       pick.add(new Option('공개 함수 선택',''));
       for(const f of choices()){
-        if(scope&&(f.frame?.mode!==scope.def.frameMode||scope.owner&&(f.id===scope.owner||f.dependencies?.includes(scope.owner)))||f.local&&iteration)continue;
+        if(scope&&(f.calls?.[0]?.parameters?.some(p=>p.supplier)||f.frame?.mode!==scope.def.frameMode||scope.owner&&(f.id===scope.owner||f.dependencies?.includes(scope.owner)))||f.local&&iteration)continue;
         if(iteration&&f.outputs?.length||branch&&(f.result!=='bool'||f.outputs?.length))continue;
         if(basis&&(JSON.stringify((basis.outputs||[]).map(p=>[p.name,p.type]))!==JSON.stringify((f.outputs||[]).map(p=>[p.name,p.type]))||basis.result!==f.result||basis.inputs.length!==f.inputs.length||basis.inputs.some((p,j)=>p.type!==f.inputs[j].type)))continue;
         if(chain&&((signature?.frame?.mode||'')!==(f.frame?.mode||'')))continue;
         const timing=f.frame?(f.frame.mode==='cooperative'?' · 비동기 · 취소 가능':' · 비동기 · 취소 미지원'):'';
-        pick.add(new Option((f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.list?'목록 · ':f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+f.id+' '+f.signature+timing,f.id));
+        pick.add(new Option(f.origin==='object'?'실행 객체 · '+f.id+' · '+f.owner:(f.moduleCall?'수신자 · '+f.moduleCall.owner+' → '+f.moduleCall.function:f.receiver?(f.receiver.list?'목록 · ':f.receiver.method?'객체 메서드 · ':'속성 읽기 · ')+receiverCaption(f.id===c.id&&c.arguments[targetPin]?{...f.receiver,route:boundPath(c,f.receiver)}:f.receiver):f.local?'지역 함수 · '+f.name:f.packVersion?'팩 v'+f.packVersion:'프로젝트')+' · '+f.id+' '+showType(f.signature)+timing,f.id));
       }
       pick.value=c.id;
       // Only a blank insertion slot in a new synchronous chain launched
@@ -14637,21 +14662,36 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }
       if(active?.receiver){
         const r=active.receiver,info=document.createElement('p');
+        if(!scope&&!c.localFunctionId&&(active.targetSources?.length||c.arguments[targetPin])){
+          const pin={name:targetPin,type:sourceFor(active.targetSources?.[0])?.result||'',caption:r.schema,
+            accepts:(active.targetSources||[]).filter(id=>!c.outputStore||sourceFor(id)?.fields.includes(c.outputStore.fieldId)),fallback:'기본 · '+r.route};
+          const slot=key+':'+targetPin;
+          connect(group,key+'-'+targetPin,slot,pin,prior,c.arguments,targetPin,'대상 객체',null,null);
+          const control=controls.get(slot);
+          control.select.onchange=()=>mutate(()=>{
+            if(control.select.value)c.arguments[targetPin]=control.read();
+            else delete c.arguments[targetPin];
+          });
+        }
         const targets=propertyCalls(c);
         if(targets.length){
           const property=picker(group,'linear-property-'+key,r.method.input+' ← 이 객체의 속성');
-          for(const target of targets)property.add(new Option(propertyLabel(target),target.id));
+          for(const target of targets){
+            const p=target.receiver;
+            const label=c.arguments[targetPin]?boundPath(c,p)+' · '+p.type+' · '+target.id.split('::').at(-1):propertyLabel(target);
+            property.add(new Option(label,target.id));
+          }
           property.value=c.id;
           property.onchange=()=>{pick.value=property.value;if(pick.value)pick.onchange()};
         }
         info.dataset.receiver=key;
-        info.textContent=receiverCaption(c.outputStore?{...r,method:null}:r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
+        info.textContent=receiverCaption({...r,method:c.outputStore?null:r.method,route:boundPath(c,r)})+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
           (r.list?' · '+listHint(r.list.action,active.sources,r.list.member?.field):r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
-            (c.outputStore?(c.outputStore.pin==='$return'?'반환':c.outputStore.pin)+' → '+c.outputStore.route+' · 실행 중 쓰기':r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
+            (c.outputStore?(c.outputStore.pin==='$return'?'반환':c.outputStore.pin)+' → '+boundPath(c,c.outputStore)+' · 실행 중 쓰기':r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
             ' 프로젝트나 초안에는 쓰지 않습니다.':' · 수신자의 초기화된 속성을 읽습니다. 프로젝트 값은 변경하지 않습니다.');
         group.append(info);
       }
-      if(active&&!c.outputStore&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
+      if(active&&!c.outputStore&&!c.arguments[targetPin]&&!active.calls?.[0]?.parameters?.some(p=>p.supplier)&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
         const local=picker(group,'linear-local-'+key,'지역 함수');
         if(!active.local)local.add(new Option('공개 함수 직접 호출',''));
         for(const d of library.filter(d=>contract(d).feature===c.id)){
@@ -14677,7 +14717,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       if(active?.frame){
         const text=document.createElement('small'),priorId=rows.get(key).previous;
         const previous=steps.find(s=>s.cell===priorId);
-        text.textContent=active.local?active.name+' · 순차 대기 · '+(active.frame.mode==='cooperative'?'취소 기한 공유':'취소 미지원'):active.id+' · '+Object.entries(active.targets||{}).map(([k,v])=>k+' → '+v).join(' / ')+
+        text.textContent=active.local?active.name+' · 순차 대기 · '+(active.frame.mode==='cooperative'?'취소 기한 공유':'취소 미지원'):active.id+' · '+Object.entries(active.targetSources||{}).map(([k,v])=>k+' → '+v).join(' / ')+
           ' · '+(active.frame.mode==='cooperative'?'화면 호출의 취소 기한 공유':'취소 미지원')+' · 완료선 '+active.frame.completion;
         group.append(text);
         const exits=document.createElement('small');
@@ -14694,13 +14734,14 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }
       for(const pin of active?.inputs||[]){
         const id=key+'-'+pin.name,k=key+':'+pin.name;
-        connect(group,id,k,pin,prior,c.arguments,pin.name,pin.name,iteration,
-          iteration||active.frame?.intervalInputs?.includes(pin.name)?null:0);
+        const contract=sourceFor(active.calls?.[0]?.parameters?.find(p=>p.name===pin.name)?.supplier);
+        connect(group,id,k,contract?{...pin,caption:contract.owner,accepts:contract.accepts}:pin,
+          prior,c.arguments,pin.name,pin.name,iteration,contract||iteration||active.frame?.intervalInputs?.includes(pin.name)?null:0);
       }
       if(iteration?.carry)exposed(group,key,'누적 결과 · '+(active?.result||'…'),{...rows.get(key).site,type:active?.result});
       if(!branch&&!iteration){
         const site=rows.get(key).site;
-        exposed(group,key,'반환 · '+(active?.result||'…'),{...site,type:active?.result});
+        exposed(group,key,'반환 · '+(showType(active?.result)||'…'),{...site,type:active?.result});
         for(const out of fn(c.id)?.outputs||[])exposed(group,key+'.'+out.name,'출력 '+out.name+' · '+out.type,{...site,type:out.type});
       }
       if(bar)group.append(bar);
@@ -14825,6 +14866,12 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       const f=fn(step.id);
       if(!f)throw Error(step.cell+'의 함수를 선택하세요.');
       const args={};
+      if(step.arguments[targetPin]){
+        const value=controls.get(step.cell+':'+targetPin)?.read();
+        if(!value)throw Error(step.cell+' · 호환되는 대상 객체를 다시 선택하세요.');
+        args[targetPin]=value;
+        if(value.node)used.add(value.node);
+      }
       for(const pin of f.inputs){
         const control=controls.get(step.cell+':'+pin.name),v=control.read();
         control.literal?.setAttribute('aria-invalid',String(!v&&!control.literal.hidden));
@@ -14916,7 +14963,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     try{
       const calls=checkedCalls();
       const same=chain&&JSON.stringify(calls[0].localFunctions)===JSON.stringify(chain.calls[0].localFunctions)&&JSON.stringify(calls[0].locals)===JSON.stringify(chain.calls[0].locals)&&JSON.stringify(calls[0].layout)===JSON.stringify(chain.calls[0].layout)&&exports.every((p,i)=>p.node===chain.calls[0].exports[i].node)&&calls.length===chain.calls.length&&calls.every((c,i)=>{
-        const old=chain.calls[i];return JSON.stringify(old.outputStore)===JSON.stringify(c.outputStore)&&old.receiverScope?.binding===c.receiverScope?.binding&&old.localFunctionId===c.localFunctionId&&old.cell===c.cell&&old.id===c.id&&old.onCompletionOf===c.onCompletionOf&&Object.keys(c.arguments).every(k=>JSON.stringify(c.arguments[k])===JSON.stringify(old.arguments[k]));
+        const old=chain.calls[i];return JSON.stringify(old.outputStore)===JSON.stringify(c.outputStore)&&old.receiverScope?.binding===c.receiverScope?.binding&&old.localFunctionId===c.localFunctionId&&old.cell===c.cell&&old.id===c.id&&old.onCompletionOf===c.onCompletionOf&&Object.keys(old.arguments).length===Object.keys(c.arguments).length&&Object.keys(c.arguments).every(k=>JSON.stringify(c.arguments[k])===JSON.stringify(old.arguments[k]));
       });
       save.disabled=!!same||!!workerGroup;
       status.textContent=(same?'변경 없음':'저장 전')+' · 호출 '+steps.length+'개 · 저장 '+storeCount+'개 · '+top.at(-1).cell+' → '+top.at(-1).result;
@@ -19324,7 +19371,14 @@ const callFinder=(()=>{
           const title=event.c.label+' → '+shortName(graph.id)+' · '+(def?'['+cell.id+'] '+def.name+' → ':'')+shortName(cell.function)+
             (occurrence?.onCompletionOf?' · '+occurrence.onCompletionOf+' 완료 시':'');
           const properties=new Set();
-          function property(id){if(receivers.has(id))properties.add(receivers.get(id))}
+          function property(id){
+            const field=receivers.get(id);
+            if(!field)return;
+            const arg=id===cell.function&&occurrence?.arguments?.__call_target__;
+            const source=arg&&graph.calls.find(c=>c.cell===arg.node)?.id;
+            if(!arg)properties.add(field);
+            else properties.add({...field,supplier:source,route:(arg.input||source||arg.node)+'.'+field.field});
+          }
           property(cell.function);
           const referenced=new Set();
           for(const v of Object.values(cell.pins))visitInputs(v,leaf=>{if(leaf.local)referenced.add(leaf.local)});
@@ -19332,7 +19386,10 @@ const callFinder=(()=>{
           const inside=[],visited=new Set();
           function store(row){
             const s=row?.outputStore;
-            if(s)inside.push((s.pin==='$return'?'반환':s.pin)+' → '+s.route+' · '+s.type+' · 실행 중 쓰기');
+            const v=row?.arguments?.__call_target__;
+            const actual=v?.input||graph.calls.find(c=>c.cell===v?.node)?.id;
+            if(v)inside.push('대상 객체 · '+(actual||v.node));
+            if(s)inside.push((s.pin==='$return'?'반환':s.pin)+' → '+(v?(actual||v.node)+'.'+s.field:s.route)+' · '+s.type+' · 실행 중 쓰기');
           }
           store(occurrence);
           function traceBody(d){
@@ -19347,12 +19404,12 @@ const callFinder=(()=>{
             }
           }
           traceBody(def);
-          for(const r of properties)inside.push(r.list?'목록':r.method?'객체 메서드':'속성 읽기',receiverCaption(r),r.fieldId,r.schema,r.supplier+'_Body',r.method?.signature||'',r.method?.function||'',r.method?.input||'',r.method?.write||'',r.provider||'');
+          for(const r of properties)inside.push(r.list?'목록':r.method?'객체 메서드':'속성 읽기',receiverCaption(r),r.fieldId,r.schema,r.supplier?r.supplier+'_Body':'',r.method?.signature||'',r.method?.function||'',r.method?.input||'',r.method?.write||'',r.provider||'');
           const dispatch=dispatchTrace(functions.get(cell.function));
-          const detail=[graph.body,...dispatch.map(r=>r.caption),...inside,...variables,...(paths.get(cell.id)||[]),cell.id,cell.function,...Object.entries(cell.pins).map(([k,v])=>k+' ← '+callValueCaption(v)),cell.output,event.c.id].join(' · ');
+          const detail=[graph.body,...dispatch.map(r=>r.caption),...inside,...variables,...(paths.get(cell.id)||[]),cell.id,cell.function,...Object.entries(cell.pins).map(([k,v])=>(k==='__call_target__'?'대상 객체':k)+' ← '+callValueCaption(v)),cell.output,event.c.id].join(' · ');
           const hit={...event,title,detail,text:finderFold(title+' '+detail),graph,cell};
           calls.push(hit);
-          for(const id of new Set([event.c.id,graph.id,graph.body,cell.function,...dispatch.flatMap(r=>r.ids),...[...properties].flatMap(r=>[r.owner,r.schema,r.supplier,r.supplier+"_Body",...(r.method?[r.method.function,r.provider]:[])])])){
+          for(const id of new Set([event.c.id,graph.id,graph.body,cell.function,...dispatch.flatMap(r=>r.ids),...[...properties].flatMap(r=>[r.owner,r.schema,...(r.supplier?[r.supplier,r.supplier+"_Body"]:[]),...(r.method?[r.method.function,r.provider]:[])])])){
             if(!present(id))continue;
             if(!byId.has(id))byId.set(id,[]);
             byId.get(id).push(hit);

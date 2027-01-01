@@ -34,7 +34,7 @@ internal sealed partial class FunctionCreation
             if(MarkerName(c.Target) is {} name&&(c.Target==Marker(name)||BlueprintMarker(c.Target)&&(Shape(c.Value,"calls","type")||ValidPanelImports()))&&
                 commit.Changes.Any(row=>row.Target==ImportTarget(name))&&
                 Read(Qualified(name),c.Value,BlueprintMarker(c.Target)) is {Signature:var sig}&&(Primitive(sig.Return)||ArrayReturn(sig))&&
-                sig.Args.All(a=>(a.Mode==null||(BlueprintMarker(c.Target)||commit.WorkerOrigin?.Helper=="local-mcp")&&a.IsOut)&&(Primitive(a.Type)||ValueArrayContract.Supports(a.Type)||!BlueprintMarker(c.Target)&&ExpressionPin(a))))
+                sig.Args.All(a=>(a.Mode==null||(BlueprintMarker(c.Target)||commit.WorkerOrigin?.Helper=="local-mcp")&&a.IsOut)&&(Primitive(a.Type)||ValueArrayContract.Supports(a.Type)||BlueprintMarker(c.Target)&&InformationReferences.IsType(a.Type)||!BlueprintMarker(c.Target)&&ExpressionPin(a))))
             {
                 if(!BlueprintMarker(c.Target)&&!ArrayReturn(sig)&&sig.Args.Any(p=>ValueArrayContract.Supports(p.Type))){
                     arrayFunctions[Qualified(name)]=(name,sig);continue;

@@ -16,7 +16,10 @@ internal sealed partial class FunctionCreation
         NewGraph(t) is {} key&&composed.ContainsKey(Qualified(key))&&value.ValueKind==JsonValueKind.String;
     Definition? Replacement(string id,JsonElement calls,Func<RevisionTarget,bool>? visible=null,Func<RevisionTarget,bool>? writable=null)
     {
-        if(!composed.ContainsKey(id)||!widgetFunctions.TryGetValue(id,out var fn))return null;
+        if(!composed.TryGetValue(id,out var prior)||!widgetFunctions.TryGetValue(id,out var fn))return null;
+        // A formal reference contract cannot silently change beneath a caller.
+        if(fn.Signature.Args.Any(a=>InformationReferences.IsType(a.Type))&&
+            (!LinearCalls(calls)||!JsonElement.DeepEquals(prior[0].GetProperty("parameters"),calls[0].GetProperty("parameters"))))return null;
         var def=Compose(JsonSerializer.SerializeToElement(new{calls,type=fn.Signature.Return}),visible,id,writable);
         return def?.Signature.Format()==fn.Signature.Format()?def:null;
     }
@@ -49,7 +52,8 @@ internal sealed partial class FunctionCreation
         // Keep each call boundary as well as the public ABI, even when a
         // coordinated pair of substitutions could hide a changed inner type.
         static bool Compatible(Callee a,Callee b)=>a.Signature.Return==b.Signature.Return&&
-            a.Signature.Args.Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null)).SequenceEqual(b.Signature.Args.Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null)));
+            a.Signature.Args.Skip(a.Targeted?1:0).Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null))
+                .SequenceEqual(b.Signature.Args.Skip(b.Targeted?1:0).Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null)));
         // Interval input names are part of the public frame contract. A body
         // edit must not silently change a button's pinned cancellation ABI.
         if(before.Chain!.Mode!=after.Chain!.Mode||FrameClause(before.Chain)!=FrameClause(after.Chain))return null;
@@ -162,7 +166,7 @@ internal sealed partial class FunctionCreation
     internal System.Text.Json.Nodes.JsonObject DocumentGraph(System.Text.Json.Nodes.JsonObject graph)
     {
         if(graph["feature"]?.ToString() is not {} id||!composed.TryGetValue(id,out var calls)||
-            !RecipeSteps(calls).Any(s=>s.TryGetProperty("outputStore",out _)))return graph;
+            !RecipeSteps(calls).Any(s=>Targeted(s)||s.TryGetProperty("outputStore",out _)))return graph;
         var copy=graph.DeepClone().AsObject();
         ProjectOutputs(id,copy);
         return copy;
@@ -170,7 +174,7 @@ internal sealed partial class FunctionCreation
     void ProjectOutputs(string id,System.Text.Json.Nodes.JsonObject graph)
     {
         var calls=composed[id];
-        if(!RecipeSteps(calls).Any(s=>s.TryGetProperty("outputStore",out _)))return;
+        if(!RecipeSteps(calls).Any(s=>Targeted(s)||s.TryGetProperty("outputStore",out _)))return;
         var adapters=Replacement(id,calls)!.Chain!.Steps.Where(s=>s.Store!=null)
             .DistinctBy(s=>s.NativeId).ToDictionary(s=>s.NativeId,s=>s.Id);
         foreach(var node in graph["nodes"]!.AsArray())

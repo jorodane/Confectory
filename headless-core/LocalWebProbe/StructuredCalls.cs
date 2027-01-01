@@ -74,6 +74,7 @@ internal sealed partial class FunctionCreation
                 // Inline only a sequential await under the caller's existing
                 // frame lifetime. No detached task or implicit completion edge.
                 if(lib.Resolve(row,keys) is not {} fn||fn.Mode!=anchor.Mode||fn.OnCompletionOf!=null||
+                   fn.Live||fn.Targeted||fn.Signature.Args.Any(a=>InformationReferences.IsType(a.Type))||
                    !ValidSite(row,fn,out var cell,out var args)||!pins.TryAdd(cell,args.Clone()))return false;
                 inner.Add((cell,fn));
             }

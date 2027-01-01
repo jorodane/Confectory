@@ -540,7 +540,7 @@ internal sealed partial class FunctionCreation
             if(!(Shape(arg,"name","type")||Shape(arg,"name","type","mode"))||arg.GetProperty("name").ValueKind!=JsonValueKind.String||
                 arg.GetProperty("type").ValueKind!=JsonValueKind.String)return null;
             string name=arg.GetProperty("name").GetString()!,type=arg.GetProperty("type").GetString()!;
-            if(!(Allowed(type,blueprint)||!blueprint&&ValueArrayContract.Supports(type))||!Regex.IsMatch(name,@"\A[a-z][A-Za-z0-9_]{0,31}\z",RegexOptions.CultureInvariant)||
+            if(!(Allowed(type,blueprint)||!blueprint&&ValueArrayContract.Supports(type)||sequence&&InformationReferences.IsType(type))||!Regex.IsMatch(name,@"\A[a-z][A-Za-z0-9_]{0,31}\z",RegexOptions.CultureInvariant)||
                 args.Any(item=>item.Name==name))return null;
             string? mode=null;
             if(arg.TryGetProperty("mode",out var role))
@@ -587,7 +587,7 @@ internal sealed partial class FunctionCreation
         (definition.Bound is {} call?ModuleImports(call,definition.Signature):"")+
         (definition.Reference?.Slots is {} slots?RunImports(slots):"")+
         (definition.Reference?.Operation=="supply"?"import Confectory.ObjectModel::Create as Create (string, string[], object[]) -> object; ":"")+
-        (definition.Reference?.Port is {} port?ReadImports(port):"")+
+        (definition.Reference?.Port is {} port?ReadImports(port,definition.Signature.Args.Any(a=>a.Name==CallTarget&&InformationReferences.IsType(a.Type))):"")+
         (definition.Chain?.Imports??"")+(definition.Blueprint?$"blueprint common {JsonSerializer.Serialize(FileName(name,".graph.json"))}; }}\n":
             $"body common {JsonSerializer.Serialize(FileName(name,".csbody"))}; }}\n");
     CreatedBlueprint Blueprint(string name,Definition definition)=>CreatedBlueprint.Create(FeatureSource(name,definition.Signature,chain:definition.Chain),

@@ -8,7 +8,7 @@ internal sealed partial class FunctionCreation
 {
     // A creation receipt, not a runtime evaluator. Resolve against the same
     // approved imports as a button. The builder receives native call cells.
-    internal sealed record Callee(string Id,FunctionSignature Signature,string Declaration,FrameProvider? Frame=null,string? OnCompletionOf=null,string? LocalMode=null,ReadPort? Receiver=null,ScopeDispatch? ReceiverScope=null,OutputAdapter? Store=null)
+    internal sealed record Callee(string Id,FunctionSignature Signature,string Declaration,FrameProvider? Frame=null,string? OnCompletionOf=null,string? LocalMode=null,ReadPort? Receiver=null,ScopeDispatch? ReceiverScope=null,OutputAdapter? Store=null,bool Live=false,bool Targeted=false)
     {
         internal string NativeId=>Store?.Id??Id;
         internal string? Mode=>Frame?.Mode??LocalMode;
@@ -162,7 +162,7 @@ internal sealed partial class FunctionCreation
     // Only accepted recipes enter composed. Check their current dependencies,
     // not the historical creation marker or a list supplied by a client.
     // Keep the traversal iterative and visit shared subgraphs once per root.
-    string[]? Dependencies(string root,Func<RevisionTarget,bool>? visible,string? replacing=null,IReadOnlyDictionary<string,JsonElement>? overlay=null,bool provider=false)
+    string[]? Dependencies(string root,Func<RevisionTarget,bool>? visible,string? replacing=null,IReadOnlyDictionary<string,JsonElement>? overlay=null,bool provider=false,Func<RevisionTarget,bool>? writable=null)
     {
         var active=new HashSet<string>(StringComparer.Ordinal);
         var done=new HashSet<string>(StringComparer.Ordinal);
@@ -179,6 +179,7 @@ internal sealed partial class FunctionCreation
             // a nested receiver back into method validation, even on replay.
             if(provider&&(references.ContainsKey(id)||frameFunctions.ContainsKey(id)||
                 referenceCalls.ContainsKey(id)||virtualTables.ContainsKey(id)))return null;
+            if(!provider&&LiveSource(id,visible)!=null)continue;
             if(!provider&&Readable(id,visible,out var read)){
                 done.Add(read.Reference!.Port!.Supplier);
                 if(read.Reference.Port.Method is {} method)work.Push((method.Function,false));
@@ -195,6 +196,8 @@ internal sealed partial class FunctionCreation
             if(!composed.TryGetValue(id,out var calls))continue;
             if(overlay!=null&&overlay.TryGetValue(id,out var edited))calls=edited;
             if(visible?.Invoke(GraphTarget(local.Name))==false)return null;
+            if(LinearCalls(calls))foreach(var param in calls[0].GetProperty("parameters").EnumerateArray())
+                if(StringAt(param,"supplier") is {} witness)work.Push((witness,false));
             foreach(var step in RecipeSteps(calls))
             {
                 if(StringAt(step,"id") is not {} child)return null;
@@ -202,7 +205,13 @@ internal sealed partial class FunctionCreation
                     if(provider&&pack.Frame!=null||step.TryGetProperty("receiverScope",out var dispatch)&&(provider||ResolveDispatch(dispatch,child,visible)==null))return null;
                     if(StringAt(step,"packVersion")!=pack.Version||StringAt(step,"signature")!=pack.Signature.Format()||
                        StringAt(step,"frameContract")!=pack.Frame?.Contract)return null;
-                }else if(!provider&&Readable(child,visible,out var projection)){
+                }else if(!provider&&references.ContainsKey(child)){
+                    var projection=Readable(child,visible,out var field)?field:LiveSource(child,visible);
+                    if(projection==null)return null;
+                    if(writable!=null&&Targeted(step)&&projection.Reference?.Port is {} port){
+                        if(step.TryGetProperty("outputStore",out var store)&&!writable(new(port.Owner,StringAt(store,"field")!))||
+                           port.Method is {Write:not "$none"}&&!writable(new(port.Owner,port.Field)))return null;
+                    }
                     if(step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=projection.Signature.Format())return null;
                 }else if(!widgetFunctions.TryGetValue(child,out var callee)||
                     step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=callee.Signature.Format())return null;
@@ -238,8 +247,8 @@ internal sealed partial class FunctionCreation
         key=StringAt(step,"cell")??"";
         pins=step.GetProperty("arguments");
         return fn.Signature.Args.All(p=>Primitive(p.Type)?p.Mode==null||p.IsOut:
-                p.Mode==null&&fn.Frame==null&&ValueArrayContract.Supports(p.Type))&&
-            (Primitive(fn.Signature.Return)||fn.Frame==null&&ValueArrayContract.Supports(fn.Signature.Return))&&
+                p.Mode==null&&fn.Frame==null&&(ValueArrayContract.Supports(p.Type)||InformationReferences.IsType(p.Type)))&&
+            (fn.Live||Primitive(fn.Signature.Return)||fn.Frame==null&&ValueArrayContract.Supports(fn.Signature.Return))&&
             System.Text.RegularExpressions.Regex.IsMatch(key,@"\Astep_[a-z0-9_]{1,24}\z")&&
             Shape(pins,fn.Signature.Args.Where(p=>!p.IsOut).Select(p=>p.Name).ToArray());
     }
@@ -251,9 +260,12 @@ internal sealed partial class FunctionCreation
     {
         var parameters=header.GetProperty("parameters");
         if(!Primitive(type)&&!(arrays&&ValueArrayContract.Supports(type))||parameters.ValueKind!=JsonValueKind.Array||parameters.GetArrayLength() is <1 or >4||
-           parameters.EnumerateArray().Any(x=>!Shape(x,"name","type")||!Primitive(StringAt(x,"type"))&&(!arrays||!ValueArrayContract.Supports(StringAt(x,"type")))))return null;
+           parameters.EnumerateArray().Any(x=>!(Shape(x,"name","type")&&(Primitive(StringAt(x,"type"))||arrays&&ValueArrayContract.Supports(StringAt(x,"type")))||
+                arrays&&Shape(x,"name","type","supplier")&&StringAt(x,"supplier") is {} id&&
+                LiveSource(id,null) is {} witness&&witness.Signature.Return==StringAt(x,"type"))))return null;
         bool named=header.TryGetProperty("exports",out var exports);
         var args=JsonNode.Parse(parameters.GetRawText())!.AsArray();
+        foreach(var arg in args)arg!.AsObject().Remove("supplier");
         if(named){
             if(exports.ValueKind!=JsonValueKind.Array||exports.GetArrayLength()==0||
                exports.GetArrayLength()+args.Count>4)return null;
@@ -270,7 +282,7 @@ internal sealed partial class FunctionCreation
         return declaration;
     }
 
-    Definition? Sequential(JsonElement steps,string? type,Func<JsonElement,string[],Callee?> lookup)
+    Definition? Sequential(JsonElement steps,string? type,Func<JsonElement,string[],Callee?> lookup,Func<RevisionTarget,bool>? visible)
     {
         var declaration=SequenceSignature(steps[0],type,true);
         if(declaration==null)return null;
@@ -296,6 +308,7 @@ internal sealed partial class FunctionCreation
             maps.Add(key,pins.Clone());
             slots.Add((key,fn));
         }
+        if(!CheckTargets(steps,slots,visible))return null;
         // A declared array needs a typed consumer. CallLayout verifies
         // the exact pin type and execution scope before publishing the graph.
         if(declaration.Signature.Args.Any(p=>ValueArrayContract.Supports(p.Type)&&
@@ -371,6 +384,8 @@ internal sealed partial class FunctionCreation
                     keys.Add("frameMode");
                 }
                 result=lexical;
+            }else if(linear&&LiveSource(id,visible) is {} live){
+                result=new(id,live.Signature,FeatureSource(id.Split("::").Last(),live.Signature),Live:true);
             }else if(linear&&Readable(id,visible,out var projection)){
                 if(replacing!=null&&projection.Reference!.Port!.Method is {} method&&
                    Dependencies(method.Function,visible,replacing,provider:true)==null)return null;
@@ -380,7 +395,12 @@ internal sealed partial class FunctionCreation
                        (store=BindOutput(id,projection,binding,visible,writable))==null)return null;
                     keys.Add("outputStore");
                 }
-                result=new(id,projection.Signature,FeatureSource(store?.Function.Name??id.Split("::").Last(),projection.Signature),Receiver:projection.Reference!.Port,Store:store);
+                bool targeted=Targeted(step);
+                if(targeted&&(step.TryGetProperty("localFunctionId",out _)||
+                   (store=TargetAdapter(id,projection,store,writable))==null))return null;
+                var signature=store?.Function.Definition.Signature??projection.Signature;
+                result=new(id,signature,FeatureSource(store?.Function.Name??id.Split("::").Last(),signature),
+                    Receiver:projection.Reference!.Port,Store:store,Targeted:targeted);
             }else if(packCalls.TryGetValue(id,out var pack)){
                 keys.Add("packVersion");
                 if(referenceCalls.ContainsKey(id)||!linear&&pack.Signature.Args.Any(a=>a.IsOut)||StringAt(step,"packVersion")!=pack.Version||visible?.Invoke(EntryBody)==false)return null;
@@ -403,13 +423,15 @@ internal sealed partial class FunctionCreation
                 }
                 result=new(id,pack.Signature,packDeclarations[id],pack.Frame,StringAt(step,"onCompletionOf"),ReceiverScope:dispatch);
             }else{
-                if(frameFunctions.ContainsKey(id)||!widgetFunctions.TryGetValue(id,out var local)||!linear&&local.Signature.Args.Any(a=>a.IsOut)||Dependencies(id,visible,replacing)==null)return null;
+                if(frameFunctions.ContainsKey(id)||!widgetFunctions.TryGetValue(id,out var local)||!linear&&local.Signature.Args.Any(a=>a.IsOut)||Dependencies(id,visible,replacing,writable:writable)==null)return null;
                 result=new(id,local.Signature,FeatureSource(local.Name,local.Signature));
             }
-            if(!linear&&ValueArrayContract.Supports(result.Signature.Return))return null;
-            return Shape(step,keys.ToArray())&&StringAt(step,"signature")==result.Signature.Format()?result:null;
+            if(!linear&&ValueArrayContract.Supports(result.Signature.Return)||
+               (!linear||step.TryGetProperty("localFunctionId",out _))&&result.Signature.Args.Any(a=>InformationReferences.IsType(a.Type)))return null;
+            var original=result.Targeted?Reference(id)!.Signature:result.Signature;
+            return Shape(step,keys.ToArray())&&StringAt(step,"signature")==original.Format()?result:null;
         }
-        if(linear)return Sequential(steps,StringAt(request,"type"),Lookup);
+        if(linear)return Sequential(steps,StringAt(request,"type"),Lookup,visible);
         if(steps.GetArrayLength()>=4)
         {
             int offset=steps.GetArrayLength()-4;

@@ -3,7 +3,7 @@ using Confectory.Headless.Core;
 
 internal sealed partial class FunctionCreation
 {
-    internal sealed record OutputAdapter(string Id,NewFunction Function,JsonElement Binding);
+    internal sealed record OutputAdapter(string Id,NewFunction Function,JsonElement? Binding);
 
     // Each offer comes from the supplier's initialized, effective fields.
     // Compare the compiler-generated target expression, not just owner or
