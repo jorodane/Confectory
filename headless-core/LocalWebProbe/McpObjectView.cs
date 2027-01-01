@@ -193,11 +193,11 @@ internal sealed partial class LocalMcpBridge
     }
     static object RegisterEditor(Scope s,string client,JsonObject action,bool preview=false)=>
         InstallEditors(s,[PlanEditor(s,client,action)],preview)[0];
-    static object[] OwnerEditors(Scope? s)
+    static int OwnerEditorCount(Scope? s)
     {
-        if(s is null)return [];
+        if(s is null)return 0;
         var live=s.Editors.Values.Select(v=>s.Actions[v.ActionId]).DistinctBy(r=>r.Id).Where(r=>Live(s,r)).Select(r=>r.Id).ToHashSet();
-        return s.Editors.Values.Where(v=>live.Contains(v.ActionId)).Select(v=>v.Describe(s.Actions[v.ActionId].Tool)).ToArray();
+        return s.Editors.Values.Count(v=>live.Contains(v.ActionId));
     }
 
     // Start with an actual object, before the caller knows an Action or View ID.

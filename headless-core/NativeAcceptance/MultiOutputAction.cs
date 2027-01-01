@@ -244,8 +244,8 @@ sealed partial class Scenarios
         var invocation=(await Inspect(actionId))["chat"]!["snapshot"]!["invocation"]!;
         That(invocation["outputs"]==null&&!invocation["value"]!.GetValue<bool>()&&invocation["returnType"].S()=="bool","Unselected chat values");
         await page.Click(Q("#helper-panel-close"));await page.Click(Q("#mcp-toggle"));
-        await page.Wait(Q("[data-helper-mapping]")+"?.textContent.includes('bonus (int) → Count')");
-        await page.Fill(Q("[data-helper-view]"),example);await page.Click(Q("[data-open-helper]"));
+        await VisitDocument(client,scopeId,example);
+        await OpenPrivateDocument(page,example,pointer:true,revealed:true,mapping:"bonus (int) → Count");
         string obj=Q("[data-helper-object='"+example+"']");
         await page.Wait(Inner(obj+"!=null"));
         await page.Fill(Inner(obj+".querySelector('[data-helper-input=delta]')"),"-5");

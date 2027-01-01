@@ -31,6 +31,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
     {
         public TargetCollaborationProbe.ContextChoice? Context {get;init;}
         public TargetCollaborationProbe.ContextChoice[] Additional {get;init;}=[];
+        public DocumentVisit? Visit;
         public bool AllowActions=>ShareStatus&&allowActions;
         public volatile bool Closed;
         public PlatformSuggestion? BuildSuggestion;
@@ -177,9 +178,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
             if(Text(request,"instance",32)!=instance||request["payload"] is not JsonObject payload)throw new InvalidDataException();
             object result;
             lock(gate){Expire();result=Dispatch(Text(request,"operation",32),payload);}
-            if(result is ChannelWait wait)
+            if(result is ChannelWait or DocumentVisit)
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(95));
+                timeout.CancelAfter(TimeSpan.FromSeconds(result is ChannelWait?95:10));
                 using var watch=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                 async Task PeerClosed()
                 {
@@ -189,7 +190,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     if(!watch.IsCancellationRequested)timeout.Cancel();
                 }
                 var closed=PeerClosed();
-                try{result=await AwaitChannel(wait,timeout.Token);}
+                try{result=result is ChannelWait wait?await AwaitChannel(wait,timeout.Token):await WaitForVisit((DocumentVisit)result,timeout.Token);}
                 finally{watch.Cancel();await closed;}
             }
             reply=new(){["ok"]=true,["result"]=JsonSerializer.SerializeToNode(result,Web)};
@@ -224,6 +225,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
     void RevokeLocked()
     {
         if(scope is null)return;
+        scope.Visit?.Done.TrySetResult(false);
         scope.Channel?.LaunchStop?.Cancel();scope.Closed=true;scope.Channel?.Pulse();
         foreach(var action in scope.Actions.Values)action.Disconnect();
         foreach(var item in scope.Workshop.Values)item.Owner.Disconnect();
@@ -253,7 +255,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
     object HostStatusLocked(string project)
     {
         var current=scope?.Project==project?scope:null;
-        return new{instance,buildSuggestion=PendingPlatform(current),mediaRequests=OwnerAccessStatus(current),packUse=OwnerPackStatus(current),helperChannel=current?.Channel!=null,workshop=OwnerWorkshop(current),objectViews=OwnerEditors(current),context=current?.Context,additional=current?.Additional,allowActions=current?.AllowActions??false,
+        return new{instance,buildSuggestion=PendingPlatform(current),mediaRequests=OwnerAccessStatus(current),packUse=OwnerPackStatus(current),helperChannel=current?.Channel!=null,workshop=OwnerWorkshop(current),objectViewCount=OwnerEditorCount(current),context=current?.Context,additional=current?.Additional,allowActions=current?.AllowActions??false,
             invocations=current?.Invocations.Values.Select(item=>item.View(owner:true)).ToArray(),shareStatus=current?.ShareStatus??false,active=current is not null,readOnly=current?.ReadOnly??true,expiresAt=current?.Expires.ToUnixTimeMilliseconds(),scopeVersion,
             proposals=current?.Proposals.Values.Select(p=>new{task=p.Task,count=p.Native?.Changes.Length??p.Deltas.Length,rejected=current.Rejected.Contains(p.Task),
                 confirmedRevision=p.Delta.Projection is null&&p.Native?.Site is null&&p.Native?.Panel is null&&p.Native?.Binding is null&&p.Native?.Kind is not ("script-region" or "script-field" or "script-batch" or "script-pin" or "motion" or "language" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "reference-function" or "widget-call")?null:current.State.McpConfirmed(p),approvedResult=current.Receipts.GetValueOrDefault(p.Task),
@@ -516,6 +518,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
             list.Add(Descriptor("workspace_stage_group_removal","Propose removal of one complete existing native dependency-closed declaration group (at most eight journal changes). Human Review only; no arbitrary subset or execution.",
                 new(){["revision"]=Revision(),["root"]=String(256)},"revision","root"));
         }
+        if(scope.AllowActions&&scope.Channel==null)
+            list.Add(Descriptor("open_semantic_object_editor","Show an existing authorized workspace_list object or function in the active Home editor. Reuse its document without reading drafts, changing data or invoking a tool. Requires owner action access.",
+                new(){["objectId"]=String(512)},"objectId"));
         if(scope.AllowActions)OfferActions(list,scope.Context!=null&&scope.Channel==null);
         if(!scope.ReadOnly)list.Add(Descriptor("workspace_request_build","Suggest a non-export mode from workspace_list(platforms=true), or mode=resolution with display.screens id as screen and one unoccupied display.items size (WIDTHxHEIGHT, pixels) for a display.targets platform. Owner imports a draft only. One pending request. Owner may adopt settings and independently start and approve execution. No command, automatic run or deployment.",
             new(){["proof"]=String(64),["target"]=String(32),["mode"]=String(32),["reason"]=String(160),["screen"]=String(512),["size"]=String(16)},"proof","target","mode","reason"));
@@ -532,6 +537,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
             if(scope is {} active){
                 var client=Text(payload,"clientId",32);
                 if(active.BuildSuggestion?.Client==client)active.BuildSuggestion=null;
+                if(active.Visit?.Client==client)active.Visit.Done.TrySetResult(false);
                 if(active.Channel is {} bound&&bound.Client==client)Detach(active,bound);
                 else{active.Channel?.Pending.Remove(client);active.Channel?.Candidates.Remove(client);ForgetActions(active,client);}
             }
@@ -552,6 +558,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
     {
         switch(name)
         {
+            case "open_semantic_object_editor":
+                Shape(args,"scopeId","projectId","objectId");
+                return RequestVisit(current,call[..32],Text(args,"objectId"));
             case "workspace_list" when args.ContainsKey("wiring"):
                 Shape(args,"scopeId","projectId","wiring","wiringOffset","bindingRevision");
                 return current.State.FindWiring(Text(args,"wiring",128),args["wiringOffset"]?.GetValue<int>()??0,

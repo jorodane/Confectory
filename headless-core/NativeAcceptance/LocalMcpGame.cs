@@ -268,9 +268,18 @@ sealed partial class Scenarios
         var view=await Submit(new{operation="registerView",actionId,example=player,schema=ns+"PlayerSchema",title=privateTitle,
             layout="element-view-card",button="검사",output="Count",controls=new[]{new{name="baseAmount",label="기준",field="Count"}}});
         string viewId=view["viewId"].S();
-        string viewSelector="document.querySelector('[data-helper-view=\""+viewId+"\"]')";
-        await p.Wait("!!"+viewSelector);await p.Fill(viewSelector,player);
-        await p.Click("document.querySelector('[data-open-helper=\""+viewId+"\"]')");
+        That((await client.Names()).Contains(OpenDocumentTool),"No approved navigation");
+        await client.Tool(OpenDocumentTool,new{scopeId,projectId=project,objectId=player,value=0},true);
+        await client.Tool(OpenDocumentTool,new{scopeId,projectId=project,objectId=player+"Missing"},true);
+        await client.Tool(OpenDocumentTool,new{scopeId,projectId="elsewhere",objectId=player},true);
+        await ReviewPanel(p,false);
+        await VisitDocument(client,scopeId,function);
+        await VisitDocument(client,scopeId,player);
+        await VisitDocument(client,scopeId,player);
+        await p.Wait(Inside("windows.has("+J(function)+")&&windows.has("+J(player)+")"));
+        await p.Capture(Path.Combine(tools.Evidence,"revealed.png"));
+        await OpenPrivateDocument(p,player,viewId,pointer:true,revealed:true);
+        Console.WriteLine("DOCUMENT helper opened authored function and object, owner chose private View");
         string panel="document.querySelector('[data-helper-object=\""+player+"\"]')";
         await p.Wait(Inside(panel+"?.textContent.includes('Count 확정값 7')"));
         await p.Click(Inside(panel+".querySelector('[data-helper-run]')"));

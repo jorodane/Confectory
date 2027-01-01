@@ -3213,7 +3213,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     {
         lock(gate)
         {
-            var role=McpRole();var ids=role.Read.Where(id=>(after is null||StringComparer.Ordinal.Compare(id,after)>0)&&CatalogContains(id)&&semantic?.Retired(id)!=true)
+            var role=McpRole();var ids=role.Read.Where(id=>(after is null||StringComparer.Ordinal.Compare(id,after)>0)&&McpDocumentVisible(role,id))
                 .Order(StringComparer.Ordinal).Take(65).ToArray();
             return new{revision=journal.Revision,methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{
                 var e=Describe(role,id);return new{id,kind=e.Kind,name=e.DisplayName??id.Split("::").Last(),sourcePack=e.Owner,
@@ -3226,7 +3226,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     {
         lock(gate)
         {
-            var role=McpRole();if(!role.Read.Contains(id)||!CatalogContains(id)||semantic?.Retired(id)==true)throw new InvalidOperationException("Target unavailable");
+            var role=McpRole();if(!McpDocumentVisible(role,id))throw new InvalidOperationException("Target unavailable");
             var e=Describe(role,id);var schema=creation?.McpReusable(id,journal);
             return new{id,kind=e.Kind,name=e.DisplayName??id.Split("::").Last(),revision=journal.Revision,
                 sourcePack=e.Owner,schemaId=e.Schema,function=e.Document,

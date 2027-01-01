@@ -521,6 +521,8 @@ sealed partial class Scenarios
             await p.Click(UI("mcp-grant"));await p.Wait(model+".mcpState.active");
             async Task<string> Scope()=>(await client.Tool("confectory_status",new{}))["scope"]!["id"].S();
             string scopeId=await Scope();
+            That(!(await client.Names()).Contains(OpenDocumentTool),"Read-only grant offered navigation");
+            await client.Tool(OpenDocumentTool,new{scopeId,projectId=project,objectId=entry},true);
             string stage=widgets?"workspace_stage_widget":"workspace_stage_panel";
             That(!(await client.Names()).Contains("workspace_stage_view_layout")&&!(await client.Names()).Contains("workspace_stage_view_target")&&!(await client.Names()).Contains("workspace_stage_view")&&!(await client.Names()).Contains("workspace_stage_function")&&!(await client.Names()).Contains("workspace_stage_membership")&&!(await client.Names()).Contains("workspace_stage_button")&&!(await client.Names()).Contains("workspace_stage_screen")&&!(await client.Names()).Contains("workspace_stage_state")&&!(await client.Names()).Contains(stage)&&!(await client.Names()).Contains(bind)&&(await client.Tool("workspace_list",new{scopeId,projectId=project}))["blankPanel"]==null,"Read-only grant exposed creation");
             if(projectSlot)That((await client.Tool("workspace_list",new{scopeId,projectId=project}))["methodAuthoring"]==null&&
@@ -925,7 +927,7 @@ sealed partial class Scenarios
                     var available=await fresh.Tool("confectory_instances",new{});
                     await fresh.Tool("confectory_connect",new{instanceId=available["instances"]![0]!["instanceId"].S()});
                     await page.Click(UI("mcp-toggle"));await page.Wait(model+".mcpState!=null");
-                    That(!(await page.Eval(model+".mcpState.active||!!"+model+".mcpState.objectViews.length"))!.GetValue<bool>(),"Restored a grant");
+                    That(!(await page.Eval(model+".mcpState.active||!!"+model+".mcpState.objectViewCount"))!.GetValue<bool>(),"Restored a grant");
                     await page.Click(UI("mcp-readonly"));await page.Click(UI("mcp-share-status"));await page.Click(UI("mcp-actions"));
                     await page.Click(UI("mcp-grant"));await page.Wait(model+".mcpState.allowActions");
                     var newScope=(await fresh.Tool("confectory_status",new{}))["scope"]!["id"].S();
@@ -1563,8 +1565,7 @@ sealed partial class Scenarios
                     var toolId=(await p.Eval(Shelf("pick")+".options[1].value")).S();
                     Console.WriteLine("WIRE stored declaration via Home");
                     await p.Click(UI("helper-panel-close"));await p.Click(UI("mcp-toggle"));
-                    var choose=Query("[data-helper-view='"+viewKey+"']");
-                    await p.Wait(choose+"?.options.length>=1");await p.Fill(choose,example);await p.Click(Query("[data-open-helper='"+viewKey+"']"));
+                    await OpenPrivateDocument(p,example,viewKey);
                     var box=Query("[data-helper-object='"+example+"']");
                     await p.Wait(Inside(box+"?.querySelectorAll('[data-result-input]').length===2"));
                     await p.Click(Inside(box+".querySelector('[data-helper-run]')"));await Job(host,p,"context");
@@ -1715,8 +1716,7 @@ sealed partial class Scenarios
                     await page.Wait(Query("[data-chat-result]")+"?.textContent.includes('결과 19')");
                     await page.Hover(Query("[data-chat-result]"));await page.Capture(Path.Combine(tools.Evidence,"helper-wire-chat.png"));
                     await page.Click(UI("helper-panel-close"));await page.Click(UI("mcp-toggle"));
-                    string select=Query("[data-helper-view='"+newView+"']");
-                    await page.Wait(select+"?.options.length>=1");await page.Fill(select,example);await page.Click(Query("[data-open-helper='"+newView+"']"));
+                    await OpenPrivateDocument(page,example,newView);
                     await page.Wait(Inside(box+"?.querySelectorAll('[data-result-input]').length===2"));
                     await page.Click(Inside(box+".querySelector('[data-helper-run]')"));await Job(restarted,page,"context");
                     await page.Wait(Inside(box+".textContent.includes('반환값 0')"));
@@ -2445,10 +2445,7 @@ sealed partial class Scenarios
                 foreach(var (item,expected) in new[]{("First",4),("Second",7)}){
                     if(!(await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(UI("mcp-toggle"));
                     await p.Click(UI("mcp-refresh"));await p.Wait("!"+model+".mcpSending");
-                    var pick="document.querySelector("+J("[data-helper-view='"+viewId+"']")+")";
-                    await p.Wait(pick+"?.options.length>=2");
-                    await p.Fill(pick,ns+item);
-                    await p.Click("document.querySelector("+J("[data-open-helper='"+viewId+"']")+")");
+                    await OpenPrivateDocument(p,ns+item,viewId);
                     var editor="document.querySelector("+J("[data-helper-object='"+ns+item+"']")+")";
                     await p.Wait(Inside(editor+"?.textContent.includes('Count 확정값 "+expected+"')"));
                     await p.Wait("!"+model+".mcpOpen");
@@ -3062,9 +3059,7 @@ sealed partial class Scenarios
                     JsonNode.DeepEquals(saved["chat"],(await Details())["chat"])&&(await p.Eval(control+".value==='34567'"))!.GetValue<bool>(),"Sibling binding or chat changed");
                 Console.WriteLine("PORTS restored after restart and new Build; wrong type, partial, duplicate, foreign client, stale rejected; explicit input only");
                 await p.Click(UI("helper-toggle"));await p.Click(UI("mcp-toggle"));await p.Click(UI("mcp-refresh"));
-                string pick="document.querySelector("+J("[data-helper-view='"+active+"']")+")";
-                await p.Wait(pick+"?.options.length>=3");await p.Fill(pick,example);
-                await p.Click("document.querySelector("+J("[data-open-helper='"+active+"']")+")");
+                await OpenPrivateDocument(p,example,active);
                 var box="document.querySelector("+J("[data-helper-object='"+example+"']")+")";
                 await p.Wait(Inside(box+"?.textContent.includes('Bonus 확정값 4')"));
                 await p.Click(Inside(box+".querySelector('[data-helper-run]')"));await Job(host,p,"context");

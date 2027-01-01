@@ -157,6 +157,15 @@ sealed partial class Scenarios
         await FlowPointer(p,Frame(obj+".querySelector('[data-helper-apply]')"),"apply reviewed output");
         string count="documents.get("+J(example)+").fields.get('Count')";
         await p.Wait(Frame(count+".dirty&&"+count+".input.value==='9'"));
+        var matches=(await peer.Tool("workspace_list",new{scopeId,projectId,objectName=example.Split("::").Last()}))["matches"]!.AsArray();
+        var destination=matches.Single(row=>row!["id"].S()==example)!["id"].S();
+        await VisitDocument(peer,scopeId,destination);
+        await VisitDocument(peer,scopeId,destination);
+        await p.Wait(Frame("windows.has("+J(example)+")&&"+count+".dirty&&"+count+".input.value==='9'"));
+        That((await p.Eval(Frame("document.querySelectorAll('[data-helper-object=\""+example+"\"]').length"))).I()==1,
+            "Opening a document duplicated the private editor");
+        await p.Capture(Path.Combine(tools.Evidence,"document-draft.png"));
+        Console.WriteLine("DOCUMENT scoped search and return to dirty object, no private editor duplication");
         var cmd=(await peer.Tool("workspace_changes",new{scopeId,projectId,actionId,viewId,example}))["action"]!;
         cmd["inputs"]!["delta"]=-1;
         var call=(await Stage(peer,cmd))["requestId"].S();

@@ -415,8 +415,7 @@ sealed partial class Scenarios
                     }
                     async Task Open(string id){
                         await Panel();
-                        await p.Fill("document.querySelector('[data-helper-view=\""+viewId+"\"]')",id);
-                        await p.Click("document.querySelector('[data-open-helper=\""+viewId+"\"]')");
+                        await OpenPrivateDocument(p,id,viewId);
                         await p.Wait(Inside(Container(id)+"?.textContent.includes('동일 이름 · "+id+"')"));
                         await p.Wait("!"+model+".mcpOpen");
                     }
@@ -625,7 +624,7 @@ sealed partial class Scenarios
                     await p.Click(Button(one,"input"));await p.Click(Button(one,"run"));await Approved(3,22,one);
                     That(!(await p.Eval(Button(two,"input")+".checked"))!.GetValue<bool>(),"Shared control state");
                     await p.Click(Button(two,"input"));await p.Click(Button(two,"run"));await Approved(4,27,two);
-                    var privateRequest=(await p.Eval(Inside("typeof helperSubjects==='function'&&"+Container(two)+".dataset.helperObject"))).S();
+                    var privateRequest=(await p.Eval(Inside(Container(two)+".dataset.helperObject"))).S();
                     That(privateRequest==two&&(await p.Eval(model+".mcpState.invocations.length")).I()==3,"Private View activity exposed as MCP requests");
                     await p.Fill(Element(one,"[data-mirror-field=Count] input"),"81");
                     await p.Click(Button(one,"apply"));await p.Wait(Inside(Container(one)+".textContent.includes('권한이 변경')"));
@@ -664,7 +663,7 @@ sealed partial class Scenarios
                     await p.Click(Mirror(one,"save"));await p.Wait(Inside(Field(one)+".saved.value===3"));
                     That(Frames(store).Count==3&&await Confirmed(one)==3&&await Confirmed(two)==4&&
                         (await p.Eval(Inside(Field(two)+".input.value==='32'&&"+Field(two)+".dirty&&"+draft+".input.value==='private note'")))!.GetValue<bool>(),"Undo or draft isolation failed");
-                    await Panel();await p.Wait(model+".mcpState.objectViews.length===0");
+                    await Panel();await p.Wait(model+".mcpState.objectViewCount===0");
                     Console.WriteLine("View PASS exact schema + same names, cancellation, private controls, headless reuse, scalar Save and explicit restore Save r3, stale rejection");
                 }
                 else
@@ -694,7 +693,7 @@ sealed partial class Scenarios
             await p.Eval(Inside(Page.OpenAction(provider)));await p.Wait(Inside(text+".saved.value==="+J(after)));
             That(!(await p.Eval(model+".mcpState.active"))!.GetValue<bool>(),"Grant survived restart");
             if(views){
-                That((await p.Eval(model+".mcpState.objectViews.length")).I()==0,"View grant survived restart");
+                That((await p.Eval(model+".mcpState.objectViewCount")).I()==0,"View grant survived restart");
                 foreach(var (id,count) in new[]{(Id("Anchorone"),3),(Id("Anchortwo"),4)}){
                     await p.Eval(Inside(Page.OpenAction(id)));await p.Wait(Inside(Page.State(id,"Count")+".saved.value==="+count));
                 }
@@ -770,8 +769,7 @@ sealed partial class Scenarios
                 await p.Wait(UI("tool-library")+".textContent.includes('교체 완료')");
                 await p.Click(UI("mcp-toggle"));
                 var one=Id("Anchorone");
-                await p.Fill("document.querySelector('[data-helper-view=\""+viewId+"\"]')",one);
-                await p.Click("document.querySelector('[data-open-helper=\""+viewId+"\"]')");
+                await OpenPrivateDocument(p,one,viewId);
                 string Part(string part)=>Inside("document.querySelector('[data-helper-object=\""+one+"\"]')?.closest('.window')?.querySelector('[data-helper-"+part+"]')");
                 await p.Click(Part("input"));await p.Click(Part("run"));await Approve(3,22,"object");
                 await p.Click(UI("mcp-toggle"));
@@ -799,7 +797,7 @@ sealed partial class Scenarios
             await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));await p.Wait(model+".helperState?.state==='ready'",120);
             await p.Click(Shelf("open"));await p.Wait(Shelf("pick")+"?.options.length===6");
             await p.Fill(Shelf("pick"),savedId);
-            That((await p.Eval(UI("tool-library")+".textContent.includes('변경한 도구')&&"+model+".jobs.length===0&&"+model+".mcpState.objectViews.length===0"))!.GetValue<bool>(),"Updated declaration or permission boundary lost");
+            That((await p.Eval(UI("tool-library")+".textContent.includes('변경한 도구')&&"+model+".jobs.length===0&&"+model+".mcpState.objectViewCount===0"))!.GetValue<bool>(),"Updated declaration or permission boundary lost");
             var journal=File.ReadAllBytes(Path.Combine(Directory.EnumerateDirectories(instances,"tools-v1-*").Single(),"confirmed.journal"));
             var content=Encoding.UTF8.GetString(journal);
             foreach(var marker in new[]{"private-","chat-still-operates","\"snapshot\"","\"actionId\"","\"invocation\"","\"pairCode\"","\"binding\"","\"requestId\"","\"viewId\"","\"body:common\""})
@@ -900,9 +898,7 @@ sealed partial class Scenarios
             var view=info["views"]!.AsArray().Single()!["viewId"].S();
             var one=Id("Anchorone");
             await p.Click(UI("mcp-toggle"));
-            string pick="document.querySelector('[data-helper-view=\""+view+"\"]')";
-            await p.Wait(pick+"?.options.length>=1");await p.Fill(pick,one);
-            await p.Click("document.querySelector('[data-open-helper=\""+view+"\"]')");
+            await OpenPrivateDocument(p,one,view);
             string Part(string part)=>Inside("document.querySelector('[data-helper-object=\""+one+"\"]')?.closest('.window')?.querySelector('[data-helper-"+part+"]')");
             await p.Click(Part("input"));await p.Click(Part("run"));await Result(25);
             var times=host.ActionTiming();

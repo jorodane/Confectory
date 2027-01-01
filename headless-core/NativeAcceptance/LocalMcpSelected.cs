@@ -404,7 +404,7 @@ sealed partial class Scenarios
                 await p.Wait(Q("[data-chat-result]")+"?.textContent.includes('515')");
                 await p.Click(Q("#helper-panel-close"));await p.Click(Q("#mcp-toggle"));
                 await p.Eval(Inner(Page.OpenAction(two)));await p.Fill(Inner(Page.State(two,"health")+".input"),"90517");
-                await p.Wait(Q("[data-helper-view]"));await p.Fill(Q("[data-helper-view]"),sample);await p.Click(Q("[data-open-helper]"));
+                await OpenPrivateDocument(p,sample);
                 var obj=Q("[data-helper-object='"+sample+"']");
                 await p.Wait(Inner(obj+"?.textContent.includes('[3,1,3]')"));
                 if(chain){
@@ -509,7 +509,7 @@ sealed partial class Scenarios
             await p.Wait(Q("[data-chat-result]")+"?.textContent.includes('20')");
             await p.Click(Q("#helper-panel-close"));await p.Click(Q("#mcp-toggle"));
             await p.Eval(Inner(Page.OpenAction(two)));await p.Fill(Inner(Page.State(two,"health")+".input"),"90517");
-            await p.Wait(Q("[data-helper-view]"));await p.Fill(Q("[data-helper-view]"),one);await p.Click(Q("[data-open-helper]"));
+            await OpenPrivateDocument(p,one);
             var obj=Q("[data-helper-object='"+one+"']");
             await p.Wait(Inner(obj+"!=null"));
             await CheckBoundView(p,Inner,obj,one,"element-view-card");

@@ -16715,8 +16715,9 @@ function referenceLocations(kind,source,hash=null,argument=null){
 }
 
 function privateViewMenu(row,popup){
-  if(!embeddedWorkspace||!connected||!homeActive||!canWrite||row.entry?.kind!=='object')return;
-  const route=window.parent.objectToolAccess?.(window,homeProjectId,row.id);
+  const subject=generalPlacement(row)?row.source:row;
+  if(!embeddedWorkspace||!connected||!homeActive||!canWrite||subject.entry?.kind!=='object')return;
+  const route=window.parent.objectToolAccess?.(window,homeProjectId,subject.id);
   if(!route)return;
   const ticket=session;
   const current=node=>node.isConnected&&popupOwner===row&&session===ticket&&homeActive&&connected&&canWrite&&windows.get(row.id)===row;
@@ -16852,7 +16853,7 @@ function privateViewMenu(row,popup){
         const config=await query('open');
         if(!current(node))return;
         closeWindowPopup();
-        try{await openHelperEditor(row.id,config,query)}catch(e){status(e.message)}
+        try{await openHelperEditor(subject.id,config,query)}catch(e){status(e.message)}
       });
       open.dataset.privateOpen=view.viewId;
       const map=document.createElement('small');
@@ -16861,6 +16862,7 @@ function privateViewMenu(row,popup){
           view.inputs.map(c=>c.name+' ('+c.type+') ← '+(c.field||'직접 입력')).join(' / ')+
           ' · '+(view.resultSource||'반환값')+' ('+view.resultType+') → '+view.output+' 초안';
       for(const p of view.pins||[])map.textContent+=' · '+p.input+' ← 호출 '+p.callNumber+' · '+p.function+'.'+p.source+' (이전 결과)';
+      map.textContent+=window.parent.readoutPorts(view);
       open.setAttribute('aria-description',map.textContent);
       popup.append(map);
       command('입출력 연결 편집',async node=>{
@@ -16897,7 +16899,7 @@ function privateViewMenu(row,popup){
     const views=(await route('')('list')).filter(v=>!v.workshop);
     if(current(node))show(views);
   }
-  command('개인 편집창',list).dataset.privateViews=row.id;
+  command('개인 편집창',list).dataset.privateViews=subject.id;
 }
 function openWindowPopup(row){
   closeWindowPopup();focusPanel(row);popupOwner=row;popupAnchor=row.menu;
@@ -19803,7 +19805,7 @@ function latestLocation(source,accept){
   }
   return best;
 }
-async function visitCatalogItem(id,{accept=()=>true,valid=()=>true}={}){
+async function visitCatalogItem(id,{accept=()=>true,valid=()=>true,beforePresent=null}={}){
   if(!embeddedWorkspace){await openObject(id);return windows.get(id)}
   const active=session,space=currentSpace,tab=documentTab;
   const current=()=>connected&&homeActive&&session===active&&catalogEntries.has(id)&&valid();
@@ -19814,6 +19816,11 @@ async function visitCatalogItem(id,{accept=()=>true,valid=()=>true}={}){
   }
   const source=documents.get(id);
   if(!source||source.deleted||source.reconnectBlocked)return;
+  if(beforePresent){
+    if(document.querySelector('dialog[open]')||!await beforePresent()||!current()||
+       space!==currentSpace||tab!==documentTab||documents.get(id)!==source||source.deleted||
+       source.reconnectBlocked||document.querySelector('dialog[open]'))return;
+  }
   return presentCatalogItem(source,accept);
 }
 function presentCatalogItem(source,accept){
@@ -20544,11 +20551,6 @@ function mountPanelFrame(row){
 }
 // Owner-only renderer for a validated session declaration. No control values
 // or window IDs are posted to the helper. Its Action works without a window.
-// Home uses these exact matches only for the already approved View write
-// contract. Discovering a derived reference never grants a new editor target.
-function helperSubjects(schema){
-  return [...catalogEntries.values()].filter(e=>e.schema===schema&&referenceAvailable(e.id)).map(e=>e.id).sort();
-}
 async function openHelperEditor(id,config,query,menu=null){
   const owner=session,{fields,view,presentation}=config;
   if(presentation?.target!==id||presentation.id!==view.viewId||presentation.renderer!==view.layout||

@@ -642,7 +642,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p>엔진 발견은 프로젝트 권한을 부여하지 않습니다. 이 프로젝트의 현재 확정 데이터만 선택한 시간 동안 명시적으로 허용합니다. 변경은 제안으로만 남으며, 직접 Review와 협업 확인이 필요합니다.</p>
 <p id="mcp-status" role="status"></p><label><input id="mcp-readonly" type="checkbox" checked> 읽기 전용</label>
 <label><input id="mcp-share-status" type="checkbox" disabled> 제안 확정본의 승인 Build/Run 결과 공유 (대상·성공/실패만, 로그 제외)</label>
-<label><input id="mcp-actions" type="checkbox" disabled> 내 제안으로 확정한 함수의 도구 등록·호출 요청 및 반환값 공유 허용 · 호출마다 별도 승인</label><small>비동기 합성 함수의 개인 도구 호출은 Linux 호스트, linux 대상, 명명된 출력이 필요합니다. Windows에서는 지원하지 않습니다.</small>
+<label><input id="mcp-actions" type="checkbox" disabled> 현재 프로젝트 문서 열기와 확정 함수의 도구 등록·호출 요청 및 반환값 공유 허용 · 호출마다 별도 승인</label><small>비동기 합성 함수의 개인 도구 호출은 Linux 호스트, linux 대상, 명명된 출력이 필요합니다. Windows에서는 지원하지 않습니다.</small>
 <div id="mcp-loan" hidden>
 <button type="button" id="mcp-context-list">기존 공개 함수 찾기</button>
 <label id="mcp-filter-label" hidden>공개 함수 검색
@@ -671,7 +671,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p>현재 프로젝트의 이 연결과 확정 버전에서만 사용합니다. Finder에서 같은 유형의 객체를 선택하고 기능 메뉴를 여세요.</p>
 <label>도구 찾기 <input type="search" id="workshop-filter" placeholder="이름, 함수, 스키마, 속성"></label>
 <div id="workshop-list"></div><p role="status" id="workshop-message"></p></section>
-<div id="mcp-object-views"></div>
+<p id="mcp-object-views" hidden></p>
 <div id="mcp-invocations"></div>
 <label>허용 시간 <select id="mcp-minutes"><option value="15">15분</option><option value="1">1분</option></select></label>
 <div id="mcp-platform" hidden></div><button id="mcp-grant">이 프로젝트 범위 허용</button><button id="mcp-revoke">접근 해제</button><button id="mcp-refresh">상태 갱신</button>
@@ -2137,6 +2137,27 @@ function renderJobLog(editor){
     return row;
   }));
 }
+// Navigation belongs to the foreground project, never to a background
+// connection. Return only an acknowledgement after the actual document opens.
+async function visitFromHelper(editor,epoch,visit){
+  if(editor.visiting)return;
+  const {id,frame}=editor,{ticket,scopeVersion,objectId,revision}=visit;
+  const current=()=>selected===id&&editors.get(id)===editor&&statusEpoch===epoch&&
+    editor.ready&&!frame.hidden&&!document.hidden&&!document.querySelector('dialog[open]')&&
+    editor.info.revision===revision&&!editor.mcpSending&&editor.mcpState?.allowActions&&
+    editor.mcpState.scopeVersion===scopeVersion;
+  const answer=opened=>request('/home/mcp/document',{id,ticket,opened});
+  editor.visiting=true;
+  let opened=false;
+  try{
+    if(current())opened=!!await frame.contentWindow.visitCatalogItem(objectId,{valid:current,
+      beforePresent:()=>answer(null)});
+  }catch{/* A revoked grant or changed document must not reopen a window. */}
+  finally{
+    try{await answer(opened)}catch{/* The requesting session has ended. */}
+    editor.visiting=false;
+  }
+}
 async function refreshStatus(id,epoch){
   if(selected!==id||epoch!==statusEpoch)return;
   let statusChecked=false;
@@ -2144,6 +2165,7 @@ async function refreshStatus(id,epoch){
     const editor=editors.get(id),generation=editor.jobEpoch;
     const result=await request('/home/status?id='+encodeURIComponent(id));if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
     statusChecked=true;editor.info=result.info;editor.commitPending=false;recordJobs(editor,result.jobs);
+    if(result.visit)void visitFromHelper(editor,epoch,result.visit);
     $('revision').textContent='확정 r'+editor.info.revision+' · 초안 제외';
     // Publish counters before awaiting log, roster or frame requests.
     showDiagnostics(editor);
@@ -6718,28 +6740,12 @@ function objectToolAccess(frame,project,objectId){
   return viewId=>async(operation,args={})=>{
     check();
     const result=await request('/home/mcp/view',{...args,id:project,viewId,objectId,operation}).catch(error=>{
-      if(error.status===409)throw Error('요청 거부 · 도구 권한과 확정 버전을 확인하세요. 편집창이 교체됐다면 MCP 목록에서 최신 창을 여세요.');
+      if(error.status===409)throw Error('요청 거부 · 도구 권한과 확정 버전을 확인하세요. 편집창이 교체됐다면 객체의 창 메뉴에서 개인 편집창을 다시 여세요.');
       throw error;
     });
     check();
     return result;
   };
-}
-function objectEditorCommand(editor,frame,pick,viewId,label){
-  const open=button(label,async()=>{
-    const objectId=pick.value;
-    open.disabled=pick.disabled=true;
-    try{
-      const query=objectToolAccess(frame,editor.id,objectId)?.(viewId);
-      if(!query)throw Error('현재 세션의 도구 권한을 확인하세요.');
-      const config=await query('open');
-      if(!open.isConnected||pick.value!==objectId||!editor.mcpOpen)return;
-      await frame.openHelperEditor(objectId,config,query);
-      if(editor.mcpOpen&&selected===editor.id)$('mcp-panel-close').click();
-    }catch(e){if(selected===editor.id&&open.isConnected)status('편집창을 열 수 없습니다. '+e.message)}
-    finally{open.disabled=pick.disabled=false}
-  });
-  return open;
 }
 function filterWorkshop(){
   const words=$('workshop-filter').value.normalize().toLowerCase().split(/\s+/);
@@ -6804,38 +6810,11 @@ function showWorkshop(editor,workshop){
       };
       audience.onchange=pair.oninput=sync;sync();row.append(audience,pair,note,approve,decline);
     }else{
-      const frame=editor.frame.contentWindow,pick=document.createElement('select');
-      pick.setAttribute('aria-label','작업실 도구 적용 객체');pick.dataset.workshopObject='';
-      const objects=new Set([item.example,...(frame.helperSubjects?.(spec.schema)||[])]);
-      for(const id of objects)pick.add(new Option(id,id));
-      const feedback=line('small','같은 스키마의 대상 · 열 때 속성과 접근 권한을 확인합니다.');
-      const open=objectEditorCommand(editor,frame,pick,item.key,'선택한 객체에서 열기');
       const withdraw=button('메뉴 해제 및 권한 회수',()=>decide('withdraw'));withdraw.dataset.workshopWithdraw='';
-      row.append(pick,open,withdraw);
+      row.append(withdraw);
     }
   }
   box.replaceChildren(...rows);$('workshop').hidden=!rows.length;filterWorkshop();
-}
-function showObjectEditors(editor,views){
-  const area=$('mcp-object-views'),frame=editor.frame.contentWindow;
-  const options=views.map(v=>v.referencePins?[v.example]:[...new Set([v.example,...(frame.helperSubjects?.(v.schema)||[])])]);
-  const stamp=JSON.stringify([editor.id,views,options]);
-  if(area.dataset.stamp===stamp)return;
-  const prior=new Map([...area.querySelectorAll('select')].map(s=>[s.dataset.helperView,s.value]));
-  area.dataset.stamp=stamp;area.replaceChildren();
-  views.forEach((view,index)=>{
-    const line=document.createElement('section'),label=document.createElement('p'),pick=document.createElement('select');
-    label.textContent='세션 편집창 · '+view.title+' · '+view.schema+' · '+view.function+(view.resultSource?' · '+view.resultSource:'')+' → '+view.output+(view.referencePins||view.inputLinks?selectedSuppliers(view):' · 다른 대상은 Finder에서 연 뒤 선택하세요.');
-    const route=document.createElement('small');
-    route.dataset.helperMapping=view.viewId;
-    route.textContent=view.controls.map(c=>c.label+' · '+c.name+' ('+c.type+') ← '+(c.field||'직접 입력')).join(' / ')+
-        ' · '+(view.resultSource||'반환값')+' ('+view.returnType+') → '+view.output+' 개인 초안'+readoutPorts(view);
-    pick.dataset.helperView=view.viewId;pick.setAttribute('aria-label','편집할 객체 ID');
-    for(const id of options[index])pick.append(new Option(id,id));
-    if(options[index].includes(prior.get(view.viewId)))pick.value=prior.get(view.viewId);
-    const open=objectEditorCommand(editor,frame,pick,view.viewId,'객체 편집창 열기');
-    open.dataset.openHelper=view.viewId;line.append(label,route,pick,open);area.append(line);
-  });
 }
 function resetMedia(){
   $('media-code').value='';$('media-source').replaceChildren();$('media-slot').replaceChildren();$('media-pin').replaceChildren();$('media-permit-pin').disabled=true;
@@ -7120,7 +7099,9 @@ function renderMcpPanel(editor){
   renderMediaRequests(editor,value);
   renderPackUse(editor,value?.packUse);
   showWorkshop(editor,value?.workshop);
-  showObjectEditors(editor,value?.objectViews||[]);
+  const views=$('mcp-object-views');
+  views.hidden=!value?.objectViewCount;
+  views.textContent=views.hidden?'':'개인 편집창 '+value.objectViewCount+'개 · 탐색기에서 객체를 열고 창 메뉴 → 개인 편집창에서 사용하세요.';
   const box=$('mcp-invocations'),calls=value?.invocations||[],stamp=JSON.stringify([editor.id,calls]);
   if(box.dataset.stamp!==stamp){
     box.dataset.stamp=stamp;

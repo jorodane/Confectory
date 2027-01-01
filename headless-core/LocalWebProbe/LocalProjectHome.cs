@@ -1596,7 +1596,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         long? resourceRevision=slot.Unlocked?state.OpenResourceRevision:null;
         // The sidebar needs no policy, invitations, permission graph or audit.
         var contacts=slot.Unlocked&&state.LanAvailable?state.ContactSummaries():null;
-        return Results.Json(new{info=state.HomeInfo(),contacts,resourceRevision,jobs=active.Select(job=>job.Info()).ToArray()});
+        var visit=slot.Unlocked?mcp?.PendingVisit(id,state):null;
+        return Results.Json(new{info=state.HomeInfo(),contacts,resourceRevision,visit,jobs=active.Select(job=>job.Info()).ToArray()});
     }
     static async Task<(string Text,bool Truncated)> ReadFrameOutput(Job job,StreamReader reader,CancellationTokenSource timeout)
     {
@@ -2202,6 +2203,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/agents/turn/cancel",(HttpContext c,AgentConnectionRegistry.TurnCancel request)=>home.AgentAccess(c,registry=>Results.Json(registry.CancelTurn(request))));
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.ProjectStatus(id)));
+        app.MapPost("/home/mcp/document",(HttpContext c,LocalMcpBridge.VisitResponse reply)=>home.McpAccess(c,reply.Id,(bridge,slot,state)=>bridge.AnswerVisit(reply,state)));
         app.MapGet("/home/mcp/status",(HttpContext c,string id)=>home.McpAccess(c,id,(bridge,slot,state)=>bridge.HostStatus(id)));
         app.MapPost("/home/mcp/pack",(HttpContext c,LocalMcpBridge.PackDecision request)=>home.McpAccess(c,request.Id,(bridge,slot,state)=>bridge.OwnerPack(request)));
         app.MapPost("/home/mcp/media",(HttpContext c,LocalMcpBridge.MediaRequest request)=>home.McpAccess(c,request.Id,(bridge,slot,state)=>bridge.OwnerMedia(request)));

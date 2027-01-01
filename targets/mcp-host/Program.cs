@@ -33,7 +33,7 @@ sealed class Adapter(string directory,bool embedded=false)
     string observedScope = "";
     volatile bool initialized, ready;
     static bool EngineTool(string name) => name is "engine_project_options" or "engine_project_propose" or "engine_project_status";
-    static bool WorkspaceStageTool(string name) => name is "workspace_request_build" or "workspace_request_pack" or "workspace_stage_media" or "workspace_helper" or "workspace_stage_assignment" or "workspace_request_proposal" or "workspace_stage" or "workspace_create" or
+    static bool WorkspaceStageTool(string name) => name is "open_semantic_object_editor" or "workspace_request_build" or "workspace_request_pack" or "workspace_stage_media" or "workspace_helper" or "workspace_stage_assignment" or "workspace_request_proposal" or "workspace_stage" or "workspace_create" or
         "workspace_stage_declaration" or "workspace_stage_declaration_group" or "workspace_stage_view_layout" or "workspace_stage_view_target" or "workspace_stage_view" or "workspace_stage_object" or "workspace_stage_field" or
         "workspace_stage_membership" or "workspace_stage_button" or "workspace_stage_screen" or "workspace_stage_state" or "workspace_stage_binding" or "workspace_stage_widget" or "workspace_stage_panel" or "workspace_stage_method" or "workspace_stage_function" or "workspace_stage_relation" or "workspace_stage_group_removal";
     static bool WorkspaceTool(string name) => WorkspaceStageTool(name)||name is "workspace_list" or "workspace_read" or "workspace_inspect" or "workspace_changes";
@@ -194,11 +194,11 @@ sealed class Adapter(string directory,bool embedded=false)
         if (selected is null) return tools;
         var response = await Send(selected, "tools/list", new(), token);
         if (response["ok"]?.GetValue<bool>() != true) return tools;
-        if (response["result"] is not JsonArray definitions || definitions.Count > 28) throw new InvalidDataException();
+        if (response["result"] is not JsonArray definitions || definitions.Count > 29) throw new InvalidDataException();
         var names = definitions.Select(row => Text(row,"name")).ToHashSet(StringComparer.Ordinal);
         // Count only known optional extensions outside the original pack/media bound.
         // A new method or channel declaration must not hide every tool on a valid scope.
-        int previous = definitions.Count - names.Count(name => name is "workspace_request_build" or
+        int previous = definitions.Count - names.Count(name => name is "open_semantic_object_editor" or "workspace_request_build" or
             "workspace_stage_view" or "workspace_stage_view_layout" or "workspace_stage_view_target" or
             "workspace_stage_field" or "workspace_stage_method" or "workspace_helper" or "workspace_stage_assignment");
         if (names.Count != definitions.Count || previous > 20 ||
