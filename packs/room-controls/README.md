@@ -36,28 +36,44 @@ clients and invalidates their continuations. Game state survives until the
 host exits. For persistence or separately provisioned private transport
 use SessionCheckpoint and MultiPlay directly.
 
-## Owner to server calculations
+## Execution location on an authenticated seat
 
 The optional Lobby provider and the owned-seat-v1 policy on ControlBody
-support a cooperative server call from a joined **separate Play**. The seat
+support cooperative calls between a host and a joined **separate Play**. The seat
 belongs to one authenticated socket. A name, a button, a local host seat,
 an editor login or an MCP grant cannot substitute for that socket.
 
-Only an explicit server execution contract on a linked project function
-publishes a dispatch entry. The linker pins the target, typed contract, graph
-and selected dependency bodies. Use the same build on both peers. The sender
-passes only integer arguments. The host supplies the function body and returns
-the integer result and named outputs on that connection. Each invited seat can
-call all such published calculations. Do not use them to expose secrets.
-There is no project object, storage path or recipient parameter. The normal
-frame owner applies the result to its own states.
+A linked function declares one location. The ordinary, unmarked contract
+stays local. The other three locations require explicit asynchronous,
+value-only calculations. Pins and results are integers. Use matching builds
+and target. The linker pins each signature, location, graph and selected
+dependency bodies. The calling frame alone publishes the returned values.
 
-Each connection has a fresh channel and strictly ordered requests. Revocation
-and close use the normal MultiPlay lease checks. Cancellation can discard an
-issued result but cannot retract a calculation already executed by the host.
-There is no automatic retry or local fallback. The host does not push calls
-to clients, replicate objects or broadcast. Opening a room is still explicit.
+* Server runs on the host when called by an authenticated participant.
+* Client runs on the seat owner. A direct guest call runs there after a
+  live lease check. A host call goes to the same seat over its existing
+  connection.
+* Remote runs on the opposite side of this pair.
+
+Client and Remote require the owner-pull-v1 delivery policy. Offer nominates
+a seat for the current open room. Only its authenticated connection can
+receive a host request. Offering a different seat makes the implicit target
+ambiguous for this entire opening, even after a disconnect. Close and reopen
+the room to reset that binding. Each guest can still address the host from
+its own seat. No caller can pass a destination identifier. The policy has
+no replicated project objects, ownerless fallback, broadcast or shared
+object writes. Each invited guest may call published host calculations.
+Treat returned numbers as participant input, never as proof of permission.
+
+A guest with incoming functions checks for one pending calculation over
+the same ordered TLS stream every 100 ms. Both sides must have a matching
+catalog of incoming contracts. Each delivery is bound to the channel and
+its unique pull sequence. An outstanding host call expires after five
+seconds. Closing, leaving or resuming never resends a call. Cancellation
+discards late results and cannot retract work already executed. No new
+listener is opened. Opening a room is still explicit.
 
 The CLI fixture in tests/packs/fixtures/owned-seats exercises two authenticated
 loopback connections and replay, wrong-channel and revocation handling. The
-local-mcp-room acceptance section builds and runs the actual authored graph.
+local-mcp-room and local-mcp-peers sections build and run authored graphs
+in two independent Play processes.

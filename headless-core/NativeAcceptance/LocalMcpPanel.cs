@@ -20,6 +20,7 @@ sealed partial class Scenarios
     public Task LocalMcpNamedBody()=>PanelScenario(false,named:true);
     public Task LocalMcpDeclare()=>PanelScenario(false,firstTool:true);
     public Task LocalMcpRoom()=>PanelScenario(true,roomControls:true);
+    public Task LocalMcpPeers()=>PanelScenario(true,roomControls:true,duplex:true);
     public Task LocalMcpPanel()=>PanelScenario(false);
     public Task LocalMcpEvent()=>PanelScenario(true,editableInput:true,extraPacks:true,eventFlow:true);
     public Task LocalMcpDiscovery()=>PanelScenario(true,editableInput:true,extraPacks:true);
@@ -31,7 +32,7 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false,string? buildTarget=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false,string? buildTarget=null,bool duplex=false,Func<int,int,Task>? pressHost=null)
     {
         const string project="shared",model="editors.get('shared')",field="body:common";
         string ns=consumer?"Local.Other::":"Blank.Panel::",entry=ns+"Entry",
@@ -346,19 +347,39 @@ sealed partial class Scenarios
                 await Join(spentOffer!,"회수");
                 await Join(validOffer!,"참가했습니다");
                 await game.PointerClick(UI("transfer-close"));await game.Wait("document.activeElement===canvas");
-                await game.KeyPress("b","KeyB",66);await State(2,9);
+                async Task Other(int seq,int score){
+                    await pressHost!(seq,score);
+                    await browser.Send("Page.bringToFront",session:session);
+                    await game.Wait("!document.hidden&&!canvas.hidden&&runOutput?.surfaceCursor");
+                    await game.PointerClick(UI(seq==14?"transfer-title":"guide"));
+                    await game.Wait("document.hasFocus()");
+                }
+                await game.KeyPress("b","KeyB",66);await State(2,duplex?14:9);
+                if(duplex){
+                    await Other(13,12);
+                    await State(2,14);
+                }
                 await game.PointerClick(UI("transfer-open"));
                 await game.Capture(Path.Combine(tools.Evidence,"room-joined.png"));
                 await game.PointerClick(UI("transfer-leave"));
                 await game.Wait("!document.getElementById('transfer-resume').hidden");
+                if(duplex)await Other(14,12);
                 await game.PointerClick(UI("transfer-resume"));
                 await game.Wait("!document.getElementById('transfer-leave').hidden");
                 await game.PointerClick(UI("transfer-close"));
                 await game.Wait("document.activeElement===canvas");
                 await game.KeyPress("a","KeyA",65);await State(3,3);
-                await game.KeyPress("b","KeyB",66);await State(4,8);
-                await game.KeyPress("b","KeyB",66);await State(5,13);
-                That(File.ReadAllLines(proofFile).All(x=>int.Parse(x)!=guestPid),"Server body ran on guest");
+                await game.KeyPress("b","KeyB",66);await State(4,duplex?13:8);
+                await game.KeyPress("b","KeyB",66);await State(5,duplex?23:13);
+                if(duplex){
+                    await Other(15,22);
+                    await State(5,23);
+                    // Each function consists of two pack cells. Guest starts
+                    // Client locally and Remote on the host. Host sends both.
+                    var execution=string.Concat(File.ReadAllLines(proofFile).Select(x=>int.Parse(x)==guestPid?"G":"H"));
+                    That(execution=="GGHH"+"GGGG"+"GGHH"+"GGHH"+"GGGG","Wrong peer, duplicate or missing cell "+execution);
+                    Console.WriteLine("PEERS guest 4 -> 14, resume 3 -> 13 -> 23; host 2 -> 12, paused 12, resume 22; "+execution);
+                }else That(File.ReadAllLines(proofFile).All(x=>int.Parse(x)!=guestPid),"Server body ran on guest");
                 await game.Capture(Path.Combine(tools.Evidence,"seat-result.png"));
                 That(!(await game.Eval("document.body.innerText.includes('CF-GAME-1.')||JSON.stringify(job.frame).includes('CF-GAME-1.')"))!.GetValue<bool>(),"Transfer leaked to frame");
                 Console.WriteLine("ROOM joined separate Play, address, scope, pin, withdrawn and expired refused, disconnected, rotated resume, status=3");
@@ -392,16 +413,41 @@ sealed partial class Scenarios
                 }
                 var withdrawn=await CopyInvitation(11,true);
                 var live=await CopyInvitation(12,false);
-                await PanelScenario(true,roomControls:true,hostTarget:player,validOffer:live,spentOffer:withdrawn);
-                await browser.Send("Page.bringToFront",session:session);
-                await game.Eval("(()=>{canvas.focus();return true})()");await game.Wait("document.hasFocus()&&document.activeElement===canvas");
+                async Task ReturnToGame(){
+                    await browser.Send("Page.bringToFront",session:session);
+                    // A hidden Play releases its surface and keyboard focus.
+                    // Traverse the normal header instead of injecting focus or
+                    // issuing a gameplay tap when switching between players.
+                    await game.Wait("!document.hidden&&!canvas.hidden&&runOutput?.surfaceCursor&&job.frame.inputEnabled");
+                    await game.PointerClick(UI("guide"));
+                    await game.Wait("document.hasFocus()");
+                    for(int i=0;i<4&&!(await game.Eval("document.activeElement===canvas"))!.GetValue<bool>();i++)
+                        await game.KeyPress("Tab","Tab",9);
+                    await game.Wait("document.hasFocus()&&document.activeElement===canvas");
+                }
+                async Task CallHost(int seq,int score){
+                    await ReturnToGame();
+                    await game.KeyPress("b","KeyB",66);await State(seq,score);
+                    if(seq==15)await game.Capture(Path.Combine(tools.Evidence,"seat-host.png"));
+                }
+                await PanelScenario(true,roomControls:true,hostTarget:player,validOffer:live,spentOffer:withdrawn,
+                    duplex:duplex,pressHost:duplex?CallHost:null);
+                await ReturnToGame();
                 int hostPid=await host.FrameProcess(playerJob);
                 var invoked=File.ReadAllLines(proofFile);
-                That(invoked.Length==6&&invoked.All(x=>int.Parse(x)==hostPid),"Unexpected executor or duplicate call");
-                await game.KeyPress("b","KeyB",66);await State(13,2);
-                await game.KeyPress("Enter","Enter",13);await State(14,0);
-                That(File.ReadAllLines(proofFile).Length==6,"Host impersonated an owner");
-                Console.WriteLine("SEAT host only: 3 authenticated calls, 6 cells, guest 4 -> 9, resume 3 -> 8 -> 13, direct host refused");
+                if(duplex){
+                    That(invoked.Length==20&&invoked.Count(x=>int.Parse(x)==hostPid)==6,"Host ran owner work");
+                    await game.KeyPress("b","KeyB",66);await State(16,22);
+                    await game.KeyPress("Enter","Enter",13);await State(17,0);
+                    That(File.ReadAllLines(proofFile).Length==20,"Detached receiver fallback");
+                    Console.WriteLine("PEERS host 6 cells, guest 14 cells, paused and disconnected owner refused");
+                }else{
+                    That(invoked.Length==6&&invoked.All(x=>int.Parse(x)==hostPid),"Unexpected executor or duplicate call");
+                    await game.KeyPress("b","KeyB",66);await State(13,2);
+                    await game.KeyPress("Enter","Enter",13);await State(14,0);
+                    That(File.ReadAllLines(proofFile).Length==6,"Host impersonated an owner");
+                    Console.WriteLine("SEAT host only: 3 authenticated calls, 6 cells, guest 4 -> 9, resume 3 -> 8 -> 13, direct host refused");
+                }
                 Console.WriteLine("ROOM Play open, invite, accept, close, reopen, missing ticket, new invitation, restored seat, close");
             }
             else if(paced)await PlayPaced(game,State);
@@ -637,12 +683,14 @@ sealed partial class Scenarios
                 pins[0]!["parameters"]=Parse(J(new[]{new{name="amount",type="int"}}));
                 Task<JsonNode> DeclareSeat(bool fail)=>client.Tool("workspace_stage_function",new{scopeId,projectId=project,
                     site=root,revision=4,name,type="int",calls=pins},fail);
-                pins[0]!["executionTarget"]="server";await DeclareSeat(true);
+                string destination=duplex?"client":"server";
+                if(duplex)That(widgetRoom["compose"]!["linear"]!["ownerCalls"]!.GetValue<bool>(),"Missing owner policy");
+                pins[0]!["executionTarget"]=destination;await DeclareSeat(true);
                 pins[0]!["async"]=true;
-                foreach(string wrong in new[]{"client","remote","multicast","other"}){
+                foreach(string wrong in new[]{"multicast","other"}){
                     pins[0]!["executionTarget"]=wrong;await DeclareSeat(true);
                 }
-                pins[0]!["executionTarget"]="server";
+                pins[0]!["executionTarget"]=destination;
                 if(hostTarget==null){pins[0]!.AsObject().Remove("executionTarget");pins[0]!.AsObject().Remove("async");}
                 await AdoptRoom(await DeclareSeat(false),5);
                 string fn=ns+name;
@@ -654,9 +702,9 @@ sealed partial class Scenarios
                         await p.Wait(ChainInside("callFinder.body("+J(fn+"_Body")+")?.revision")+"==="+model+".info.revision");
                         var edit=ChainInside(body+"?.row.blueprintUI?.containers.get('node:step_1')?.box.querySelector('[data-execution-step]')");
                         await p.Wait(edit);await p.Click(edit);await p.Wait(item);
-                        That((await p.Eval(item+".value")).S()==(r==7?"server":"local"),"Location lost");
+                        That((await p.Eval(item+".value")).S()==(r==7?destination:"local"),"Location lost");
                         if(r==6){
-                            await p.Fill(item,"server");
+                            await p.Fill(item,destination);
                             await p.Wait(LayoutElement("#linear-async")+".checked");
                             await p.Capture(Path.Combine(tools.Evidence,"seat-setting.png"));
                         }
@@ -670,7 +718,26 @@ sealed partial class Scenarios
                 }
                 widgetRoom=await GetRoom();
                 var linked=widgetRoom["outputFunctions"]!.AsArray().Single(x=>x!["id"].S()==fn)!;
-                That(linked["calls"]![0]!["executionTarget"].S()=="server","Server call lost");
+                That(linked["calls"]![0]!["executionTarget"].S()==destination,"Execution target lost");
+                if(duplex){
+                    var remote=linked["calls"]!.DeepClone();
+                    remote[0]!["executionTarget"]="remote";
+                    async Task<JsonNode> AddFlow(string functionName,JsonNode sequence){
+                        await AdoptRoom(await client.Tool("workspace_stage_function",new{scopeId,projectId=project,
+                            site=root,revision=revisionExpected,name=functionName,type="int",calls=sequence}),revisionExpected+1);
+                        widgetRoom=await GetRoom();
+                        return widgetRoom["outputFunctions"]!.AsArray().Single(x=>x!["id"].S()==ns+functionName)!;
+                    }
+                    var across=await AddFlow("Across",remote);
+                    JsonNode Call(int i,JsonNode f,object from)=>Parse(J(new{cell="step_"+i,id=f["id"].S(),
+                        signature=f["signature"].S(),frameContract=f["frame"]!["contract"].S(),arguments=new{amount=from}}));
+                    var pair=new JsonArray(Call(1,linked,new{input="amount"}),Call(2,across,new{node="step_1"}));
+                    pair[0]!["parameters"]=pins[0]!["parameters"]!.DeepClone();
+                    pair[0]!["async"]=true;
+                    linked=await AddFlow("Travel",pair);
+                    fn=linked["id"].S();
+                    Console.WriteLine("PEERS Client then Remote connected in ordinary public frame");
+                }
                 var button=widgetRoom["controls"]!.AsArray().Single(x=>x!["id"].S()==root+"__Compute")!;
                 var invoke=new JsonObject{["$ref"]=fn,["signature"]=linked["signature"].S(),["result"]=root,
                     ["arguments"]=Parse(J(new[]{new{name="amount",source=root}})),["frameContract"]="stale"};

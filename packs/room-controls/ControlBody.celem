@@ -6,6 +6,7 @@ import Confectory.MultiPlay::Connect as Connect (string,string) -> string;
 import Confectory.MultiPlay::Disconnect as Disconnect (string) -> void;
 import Confectory.MultiPlay::Continuation as Resume (string) -> string;
 value executionPolicy = "owned-seat-v1";
+value seatDelivery = "owner-pull-v1";
 value seatContract = "Confectory.MultiPlay::Handle";
 value seatProvider = "Confectory.RoomControls::Lobby";
 import Confectory.MultiPlay::Exchange as Exchange (string,string) -> string;

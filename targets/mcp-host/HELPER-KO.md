@@ -73,6 +73,7 @@ Home 소유자는 Finder나 작업실 검색에 함수 이름, 인자, 변수 �
 ### 실행 위치와 참가자 권한
 
 - 기본 로컬 호출에서는 실행 위치를 생략한다. `widget.compose.linear.serverCalls`가 참이면 승인된 프로젝트의 일반 순차 함수에서 `calls[0].executionTarget`을 `server`로, `calls[0].async`를 `true`로 함께 제안할 수 있다. 팩의 `frameSafe` 계산을 순서대로 연결하고 공개 입력과 이름 있는 출력은 정수로 합계 네 개까지, 반환값도 정수로 지정한다.
+- `widget.compose.linear.ownerCalls`가 참이면 같은 설정의 실행 위치에 `client` 또는 `remote`도 지정할 수 있다. `client`는 인증된 자리 소유자에서 실행하고, `remote`는 호스트와 자리 소유자 중 호출한 쪽의 반대편에서 실행한다. 호스트가 호출할 때는 방을 연 뒤 초대한 자리가 하나뿐이고 그 소유자가 별도 Play에 연결돼 있어야 한다. 대상 ID를 별도로 전달하지 않는다. 연결이 없거나 대상이 모호하면 실행을 거부한다.
 - 기존 호출을 해제한 뒤 위치를 변경한다. 승인 후 `widget.outputFunctions`에서 다시 읽은 `frame.contract`를 Action의 `frameContract`로 쓴다. 이전 계약을 재사용할 수 없다.
 - 서버 호출 권한은 독립 Play의 초대와 참가 연결에서만 생긴다. 편집 승인과 참가 권한은 별개다. 참가자나 대상 객체를 임의로 지정할 수 없다. 실행 중 취소하면 늦게 온 결과를 적용하지 않는다.
 

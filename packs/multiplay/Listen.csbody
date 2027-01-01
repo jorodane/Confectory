@@ -47,6 +47,7 @@ void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
 {
     string participant="",lease="";
     Func<string,string>? seatCall=null;
+    Action? detachSeat=null;
     bool joined=false;
     void Leave()
     {
@@ -104,6 +105,8 @@ void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
                 if(ephemeral is {Length:>3} && ephemeral[3] is Func<string,string,Func<string,string>> bind){
                     string channel=Guid.NewGuid().ToString("N");
                     seatCall=bind(participant,channel);
+                    if(ephemeral.Length>4&&ephemeral[4] is Action<string> detach)
+                        detachSeat=()=>detach(channel);
                     reply=System.Text.Json.JsonSerializer.Serialize(new{state="joined",resume=lease,channel});
                 }else reply=System.Text.Json.JsonSerializer.Serialize(new{state="joined",resume=lease});
             }
@@ -157,6 +160,7 @@ void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
         if(joined){try{Leave();}catch(Exception){ }}
         else if(lease!=""&&authority!=null&&authority("live",participant,lease)==participant)
             authority("drop",participant,lease);
+        try{detachSeat?.Invoke();}catch(Exception){}
         sockets.TryRemove(id,out _);socket.Dispose();
     }
 }

@@ -4,6 +4,11 @@ string key=new string('a',64);
 app.SetData("Confectory.Execution.Server",new System.Collections.Generic.Dictionary<string,Func<int[],int[]>>{
     [key]=pins=>{count++;return new int[]{pins[0]*3};}
 });
+string ownKey=new string('c',64);
+app.SetData("Confectory.Execution.Client",new System.Collections.Generic.Dictionary<string,Func<int[],int[]>>{
+    [ownKey]=pins=>throw new InvalidOperationException("The host must not run a client function.")
+});
+string pull="pull."+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ownKey)));
 void Require(bool ok){if(!ok)throw new InvalidOperationException("Unexpected dispatch");}
 Require(calls.Toggle.Invoke("Session")==1);
 var state=(object[])app.GetData("Confectory.RoomControls.Active")!;
@@ -19,19 +24,62 @@ bool Submit(string client,string identity,int number,int input,string route,bool
     var reply=System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(client,request.ToJsonString()))!;
     return reply["identity"]?.ToString()==identity&&reply["values"]![0]!.GetValue<int>()==input*3;
 }
+var send=(Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>)app.GetData("Confectory.Execution.ToClient")!;
+System.Threading.Tasks.Task<int[]> Call(int n,System.Threading.CancellationToken token=default)=>send(ownKey,new[]{n},token);
+void Refused(System.Threading.Tasks.Task<int[]> task){
+    try{task.GetAwaiter().GetResult();}catch(InvalidOperationException){return;}
+    throw new InvalidOperationException("Accepted without a unique receiver");
+}
+Refused(Call(0));
 var (a,one)=Join("A");
+System.Text.Json.Nodes.JsonNode Message(int number,string route,params int[] pins)
+{
+    string request=System.Text.Json.JsonSerializer.Serialize(new{identity=one,number,route,pins});
+    return System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(a,request))!;
+}
+using var cancel=new System.Threading.CancellationTokenSource();
+var first=Call(7,cancel.Token);
+var offered=Message(1,pull);
+Require(offered["call"]?.ToString()==ownKey&&offered["values"]![0]!.GetValue<int>()==7);
+Refused(Call(9));
+cancel.Cancel();
+try{first.GetAwaiter().GetResult();}catch(OperationCanceledException){}
+Require(first.IsCanceled);
+var second=Call(12);
+Require(!Message(2,"return.1",33)["accepted"]!.GetValue<bool>()&&!second.IsCompleted);
+Require(Message(3,pull)["call"]?.ToString()==ownKey&&Message(4,pull)["call"]==null);
+Require(!Message(5,"return.1",22)["accepted"]!.GetValue<bool>()&&!second.IsCompleted);
+Require(Message(6,"return.3",16)["accepted"]!.GetValue<bool>()&&second.GetAwaiter().GetResult()[0]==16);
+Require(!Message(7,"return.3",17)["accepted"]!.GetValue<bool>());
+var old=Call(14);
+Require(Message(8,pull)["call"]?.ToString()==ownKey);
+string prior=one,proof=calls.Resume.Invoke(a);
+calls.Disconnect.Invoke(a);
+Refused(old);
+a=calls.Connect.Invoke(proof,"A");
+one=(string)((object[])app.GetData("Confectory.MultiPlay.Client."+a)!)[5];
+Require(prior!=one&&!Submit(a,prior,1,4,key));
+var fresh=Call(20);
+Require(!Message(1,"return.8",44)["accepted"]!.GetValue<bool>()&&!fresh.IsCompleted);
+Require(Message(2,pull)["call"]?.ToString()==ownKey&&Message(3,"return.2",25)["accepted"]!.GetValue<bool>());
+Require(fresh.GetAwaiter().GetResult()[0]==25);
+Console.WriteLine("PASS owner cancellation, late reply, replay, disconnect, fresh channel and stale delivery");
+var ambiguous=Call(23);
 var (b,two)=Join("B");
-Require(!Submit(a,two,1,4,key));
-Require(!Submit(a,one,1,4,key,true));
-Require(Submit(a,one,1,4,key));
-Require(!Submit(a,one,1,4,key));
+Refused(ambiguous);
+Refused(Call(23));
+Require(!Submit(a,two,4,4,key));
+Require(!Submit(a,one,4,4,key,true));
+Require(Submit(a,one,4,4,key));
+Require(!Submit(a,one,4,4,key));
 Require(!Submit(b,two,1,5,new string('b',64)));
 Require(Submit(b,two,2,6,key));
 Require(count==2);
 calls.Revoke.Invoke((string)state[1],"A");
 bool ok=false;
-try{ok=Submit(a,one,2,7,key);}catch(Exception){}
+try{ok=Submit(a,one,5,7,key);}catch(Exception){}
 Require(!ok&&Submit(b,two,3,8,key)&&count==3);
+Refused(Call(25));
 Require(calls.Toggle.Invoke("Session")==0);
 Console.WriteLine("PASS two seats, spoof, replay, unknown contract, revocation and surviving seat");
 return 0;

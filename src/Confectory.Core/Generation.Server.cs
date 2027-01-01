@@ -6,7 +6,8 @@ public static partial class Generation
 {
     // Only the selected provider can acquire a transport. No endpoint,
     // participant, implementation name or receiver comes from a value pin.
-    public static bool SupportsSeatCalls(Planner plan)
+    public static bool SupportsSeatCalls(Planner plan)=>SupportsSeatCalls(plan,false);
+    public static bool SupportsSeatCalls(Planner plan,bool duplex)
     {
         // Both sides of an opt-in must be active in this very entry scope.
         // A handler selected for some other owner cannot enable a route.
@@ -14,6 +15,7 @@ public static partial class Generation
             if(node.Owner!=plan.Registry.Project.Entry)continue;
             var policy=plan.Implementations[node.Implementation].Values;
             if(policy.TryGetValue("executionPolicy",out var version)&&version.Value.ToString()=="owned-seat-v1"&&
+               (!duplex||policy.TryGetValue("seatDelivery",out var delivery)&&delivery.Value.ToString()=="owner-pull-v1")&&
                policy.TryGetValue("seatContract",out var contract)&&policy.TryGetValue("seatProvider",out var provider)&&
                plan.Bindings.TryGetValue(new(node.Owner,contract.Value.ToString()),out var actual)&&
                actual.Implementation==provider.Value.ToString()&&
@@ -54,10 +56,18 @@ public static partial class Generation
     static void ServerBinding(Planner plan,StringBuilder lines,StringBuilder routes,Element fn,Element original,
         Binding node,string name,string impl,bool scoped)
     {
-        if(fn.Id!=original.Id||node.Owner!=plan.Registry.Project.Entry||PackPaths.Namespace(fn.Id)!=plan.Registry.Project.Namespace||
-           !SupportsSeatCalls(plan)||BlueprintExecutionBranches.Has(fn))
+        string? target=BlueprintAsync.ExecutionTarget(fn);
+        if(target==null||fn.Id!=original.Id||node.Owner!=plan.Registry.Project.Entry||PackPaths.Namespace(fn.Id)!=plan.Registry.Project.Namespace||
+           !SupportsSeatCalls(plan,target!="server")||BlueprintExecutionBranches.Has(fn))
             throw new BuildError("EXECUTION_OWNER","Server calls require a direct project function and an owned seat policy",fn.Loc);
         string key=ServerKey(plan,node);
+        // The two processes link the same declaration. Only the installed
+        // role may send, and only its opposite may service a Remote request.
+        string sender=target switch {
+            "server"=>"global::System.AppDomain.CurrentDomain.GetData(\"Confectory.Execution.Owner\")",
+            "client"=>"global::System.AppDomain.CurrentDomain.GetData(\"Confectory.Execution.ToClient\")",
+            _=>"(global::System.AppDomain.CurrentDomain.GetData(\"Confectory.Execution.Owner\") ?? global::System.AppDomain.CurrentDomain.GetData(\"Confectory.Execution.ToClient\"))"
+        };
         var sig=fn.Signature!;
         string result=BlueprintAsync.Result(fn),contract=BlueprintAsync.CancelInterface(fn.Id);
         string args=BlueprintAsync.InputArguments(sig),parameters=BlueprintAsync.InputParameters(sig);
@@ -74,7 +84,7 @@ public static partial class Generation
                 InvokeAsync(global::System.Threading.CancellationToken.None,{{args}});
             public async global::System.Threading.Tasks.Task<{{result}}> InvokeAsync({{BlueprintAsync.WithToken(parameters)}})
             {
-                if(global::System.AppDomain.CurrentDomain.GetData("Confectory.Execution.Owner")
+                if({{sender}}
                     is not global::System.Func<string,int[],global::System.Threading.CancellationToken,global::System.Threading.Tasks.Task<int[]>> __send)
                     throw new global::System.InvalidOperationException("An authenticated owning client is required.");
                 var __reply=await __send("{{key}}",new int[]{ {{args}} },{{BlueprintAsync.Token}}).ConfigureAwait(false);
@@ -84,10 +94,11 @@ public static partial class Generation
             }
             }
             """);
-        // Only the authenticated host's dispatch table reaches the body.
-        // A value-only Blueprint must finish inline on the connection worker.
+        // Never register a Client function in the server receive table.
+        // Both directions share the exact same value-only implementation.
+        string table=target=="client"?"__clients":"__routes";
         routes.AppendLine($$"""
-            __routes.Add("{{key}}",pins=>{
+            {{table}}.Add("{{key}}",pins=>{
                 if(pins.Length!={{count}})throw new global::System.ArgumentException();
                 var task=(({{contract}})new {{impl}}(new {{name}}Imports())).InvokeAsync(global::System.Threading.CancellationToken.None,{{inputs}});
                 if(!task.IsCompletedSuccessfully)throw new global::System.InvalidOperationException();
@@ -95,5 +106,6 @@ public static partial class Generation
                 return new int[]{ {{values}} };
             });
             """);
+        if(target=="remote")routes.AppendLine($"__clients.Add(\"{key}\", __routes[\"{key}\"]);");
     }
 }

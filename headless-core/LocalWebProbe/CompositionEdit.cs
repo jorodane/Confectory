@@ -78,7 +78,7 @@ internal sealed partial class FunctionCreation
            !calls[0].TryGetProperty("async",out _))return null;
         if(FrameClause(before.Chain)!=FrameClause(after.Chain)){
             if(before.Chain!.Linear==null||after.Chain!.Linear==null||mapping||provedPermutation||
-               before.Chain.Mode!=null&&after.Chain.Mode!=null&&before.Chain.Server==after.Chain.Server||
+               before.Chain.Mode!=null&&after.Chain.Mode!=null&&before.Chain.ExecutionTarget==after.Chain.ExecutionTarget||
                before.Chain.Layout?.IntervalInputs is {Length:>0}||after.Chain.Layout?.IntervalInputs is {Length:>0}||
                after.Chain.Mode!=null&&!calls[0].TryGetProperty("async",out _)||
                before.Chain.Mode!=null&&!composed[id][0].TryGetProperty("async",out _)||

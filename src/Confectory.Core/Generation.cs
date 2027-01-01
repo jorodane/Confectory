@@ -117,7 +117,7 @@ public static partial class Generation
             string name = BindingSymbol(key), impl = Implementation(node.Implementation), prefix = sig.Return == "void" ? "" : "return ";
             bool execution = BlueprintExecutionBranches.Has(fn);
             var original = plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function");
-            if (BlueprintAsync.Server(fn) || BlueprintAsync.Server(original))
+            if (BlueprintAsync.ExecutionTarget(fn)!=null || BlueprintAsync.ExecutionTarget(original)!=null)
                 ServerBinding(plan, lines, routes, fn, original, node, name, impl, scoped);
             else if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl, plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function"), scoped);
             else {
@@ -139,8 +139,10 @@ public static partial class Generation
         if(routes.Length!=0)prologue += """
 
             var __routes = new global::System.Collections.Generic.Dictionary<string,global::System.Func<int[],int[]>>(global::System.StringComparer.Ordinal);
+            var __clients = new global::System.Collections.Generic.Dictionary<string,global::System.Func<int[],int[]>>(global::System.StringComparer.Ordinal);
             """ + "\n" + routes + """
             global::System.AppDomain.CurrentDomain.SetData("Confectory.Execution.Server", __routes);
+            if(__clients.Count!=0)global::System.AppDomain.CurrentDomain.SetData("Confectory.Execution.Client", __clients);
             """;
         string entry = plan.Registry.Project.Entry!;
         string invocation = $"new {BindingSymbol(new(entry, entry))}().Invoke()";

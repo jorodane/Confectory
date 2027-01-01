@@ -4,6 +4,13 @@ if(participant==null||string.IsNullOrWhiteSpace(room)||room.Length>64||string.Is
 // Prefix is part of the TLS hello checked by the server. Never infer
 // the game room from the editable presentation label in a pasted packet.
 string RoomPrefix()=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(room)))+".";
+var receivers=app.GetData("Confectory.Execution.Client") as System.Collections.Generic.Dictionary<string,Func<int[],int[]>>;
+string Catalog()
+{
+    var keys=new System.Collections.Generic.List<string>(receivers!.Keys);
+    keys.Sort(StringComparer.Ordinal);
+    return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join(".",keys))));
+}
 const string channel="Confectory.FrameControl.PrivateTransfer";
 lock(string.Intern(key))
 {
@@ -22,38 +29,83 @@ lock(string.Intern(key))
             var gate=new object();
             long sequence=0;
             var serial=new System.Threading.SemaphoreSlim(1,1);
-            // Capture ownership before yielding. Never retarget an old call on resume.
-            async System.Threading.Tasks.Task<int[]> Send(string route,int[] pins,System.Threading.CancellationToken token)
+            string Owner()
             {
-                string handle;
+                lock(gate)return state=="joined"?client:throw new InvalidOperationException("An authenticated seat is required.");
+            }
+            // Guest pulls and ordinary calls share a single ordered TLS stream.
+            // Never retarget a queued operation to a new handle on resume.
+            System.Text.Json.Nodes.JsonNode Exchange(string handle,string route,int[] pins)
+            {
+                long number;
                 lock(gate){
-                    if(state!="joined")throw new InvalidOperationException("Join the room before calling the server.");
-                    handle=client;
+                    if(Owner()!=handle)throw new InvalidOperationException();
+                    number=checked(++sequence);
                 }
+                if(app.GetData("Confectory.MultiPlay.Client."+handle) is not object[] {Length:>5} connection||
+                    connection[5] is not string {Length:32} identity)throw new InvalidOperationException();
+                var request=System.Text.Json.JsonSerializer.Serialize(new{route,identity,number,pins});
+                var reply=System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(handle,request))!;
+                if(Owner()!=handle||reply["identity"]?.GetValue<string>()!=identity||
+                   reply["number"]?.GetValue<long>()!=number||reply["route"]?.GetValue<string>()!=route)
+                    throw new InvalidOperationException("No matching seat result.");
+                return reply;
+            }
+            int[] Values(System.Text.Json.Nodes.JsonNode reply)
+            {
+                if(reply["values"] is not System.Text.Json.Nodes.JsonArray {Count:>=1 and <=4} values)
+                    throw new InvalidOperationException("Invalid seat result.");
+                return System.Text.Json.JsonSerializer.Deserialize<int[]>(values.ToJsonString())!;
+            }
+            async System.Threading.Tasks.Task<int[]> Send(string route,int[] pins,System.Threading.CancellationToken token,bool here)
+            {
+                string handle=Owner();
                 await serial.WaitAsync(token).ConfigureAwait(false);
                 try{
                     return await System.Threading.Tasks.Task.Run(()=>{
                         token.ThrowIfCancellationRequested();
-                        long number;
-                        lock(gate){
-                            if(state!="joined"||client!=handle)throw new InvalidOperationException();
-                            number=checked(++sequence);
-                        }
-                        if(app.GetData("Confectory.MultiPlay.Client."+handle) is not object[] {Length:>5} connection||
-                            connection[5] is not string {Length:32} identity)throw new InvalidOperationException();
-                        var request=System.Text.Json.JsonSerializer.Serialize(new{route,identity,number,pins});
-                        // Always drain an issued exchange. Never retry on uncertain completion.
-                        var reply=System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(handle,request))!;
+                        // A direct Client call runs here, but only after this
+                        // lease and contract have been confirmed by the host.
+                        var reply=here?Exchange(handle,"check."+route,Array.Empty<int>()):Exchange(handle,route,pins);
                         token.ThrowIfCancellationRequested();
                         lock(gate){
-                            if(state!="joined"||client!=handle||reply["identity"]?.GetValue<string>()!=identity||
-                               reply["number"]?.GetValue<long>()!=number||reply["route"]?.GetValue<string>()!=route||
-                               reply["values"] is not System.Text.Json.Nodes.JsonArray {Count:>=1 and <=4} values)
-                                throw new InvalidOperationException("No matching server result.");
-                            return System.Text.Json.JsonSerializer.Deserialize<int[]>(values.ToJsonString())!;
+                            if(Owner()!=handle)throw new InvalidOperationException();
+                            if(!here)return Values(reply);
+                            if(reply["live"]?.GetValue<bool>()!=true)throw new InvalidOperationException();
+                            return receivers![route](pins);
                         }
                     },token).ConfigureAwait(false);
                 }finally{serial.Release();}
+            }
+            async System.Threading.Tasks.Task Receive(string handle)
+            {
+                string pull="pull."+Catalog();
+                try{
+                    while(Owner()==handle){
+                        await serial.WaitAsync().ConfigureAwait(false);
+                        try{
+                            var reply=Exchange(handle,pull,Array.Empty<int>());
+                            if(reply["call"]?.GetValue<string>() is string route){
+                                string receipt="return."+reply["number"]!.ToString();
+                                int[] values;
+                                lock(gate){
+                                    if(Owner()!=handle)throw new InvalidOperationException();
+                                    values=receivers![route](Values(reply));
+                                }
+                                Exchange(handle,receipt,values);
+                            }
+                        }finally{serial.Release();}
+                        await System.Threading.Tasks.Task.Delay(100).ConfigureAwait(false);
+                    }
+                }catch(Exception){
+                    // Leave/resume owns its own transition. A stale worker
+                    // cannot alter the state of a replacement connection.
+                    lock(gate){
+                        if(client!=handle||state!="joined")return;
+                        state="unavailable";client="";
+                    }
+                    try{calls.Disconnect.Invoke(handle);}catch(Exception){}
+                }
             }
             int Status(){lock(gate)return state=="joined"?3:state=="busy"?5:4;}
             string Transfer(string op,string data)
@@ -106,11 +158,13 @@ lock(string.Intern(key))
                         catch(System.Net.Sockets.SocketException){result="unavailable";}
                         catch(Exception){result="refused";}
                         lock(gate){client=next;continuation=proof;sequence=0;state=result;}
+                        if(next!=""&&receivers!=null)_=System.Threading.Tasks.Task.Run(()=>Receive(next));
                     });
                     return Report();
                 }
             }
-            app.SetData("Confectory.Execution.Owner",new Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>(Send));
+            app.SetData("Confectory.Execution.Owner",new Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>((r,p,t)=>Send(r,p,t,false)));
+            if(receivers!=null)app.SetData("Confectory.Execution.ToClient",new Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>((r,p,t)=>Send(r,p,t,true)));
             app.SetData(key+".Guest",new object[]{room,participant,new Func<int>(Status)});
             app.SetData(channel,new Func<string,string,string>(Transfer));
             return 4;
@@ -126,10 +180,61 @@ lock(string.Intern(key))
         string routeId=RoomPrefix()+Guid.NewGuid().ToString("N"),slot="Confectory.MultiPlay.Pinned."+routeId,host;
         var identity=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         object[] pinned={leaf,identity,room};
+        Action<string>? nominate=null;
+        Func<string,int[],System.Threading.CancellationToken,System.Threading.Tasks.Task<int[]>>? deliver=null;
         if(app.GetData("Confectory.Execution.Server") is System.Collections.Generic.Dictionary<string,Func<int[],int[]>> table){
+            // The current receiver is the single seat nominated by Offer.
+            // A second distinct seat is ambiguous for the rest of this room
+            // generation. Never choose by arrival order or by wire-supplied ID.
+            object gate=new object();
+            string? nominated=null;
+            string active="";
+            string pull=receivers==null?"":"pull."+Catalog();
+            System.Threading.Tasks.TaskCompletionSource<int[]>? pending=null;
+            string target="";
+            long handedOut=0;
+            System.Threading.CancellationToken cancellation=default;
+            int[] args=Array.Empty<int>();
+            void Release()
+            {
+                active="";
+                pending?.TrySetException(new InvalidOperationException("Seat disconnected."));
+                pending=null;args=Array.Empty<int>();cancellation=default;
+            }
+            void Detached(string channelId)
+            {
+                lock(gate)if(active==channelId)Release();
+            }
+            if(receivers!=null){
+                nominate=seat=>{
+                    lock(gate){
+                        if(seat==""){Release();nominated=null;}
+                        else if(nominated==null)nominated=seat;
+                        else if(nominated!=seat){Release();nominated="";}
+                    }
+                };
+                deliver=async (route,pins,token)=>{
+                    token.ThrowIfCancellationRequested();
+                    var result=new System.Threading.Tasks.TaskCompletionSource<int[]>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+                    string captured;
+                    lock(gate){
+                        if(active==""||pending!=null||!receivers.ContainsKey(route))
+                            throw new InvalidOperationException("One authenticated owner is required.");
+                        captured=active;pending=result;target=route;args=pins;handedOut=0;cancellation=token;
+                    }
+                    try{
+                        var values=await result.Task.WaitAsync(TimeSpan.FromSeconds(5),token).ConfigureAwait(false);
+                        lock(gate)if(active!=captured)throw new InvalidOperationException("Seat changed.");
+                        return values;
+                    }finally{
+                        lock(gate)if(pending==result){pending=null;args=Array.Empty<int>();cancellation=default;}
+                    }
+                };
+            }
             Func<string,string> Bind(string seat,string identity)
             {
                 long last=0;
+                lock(gate)if(receivers!=null&&seat==nominated){Release();active=identity;}
                 // Listen authenticates and rechecks the lease before each dispatch.
                 // No wire field can choose a different seat, object or handler.
                 return request=>{
@@ -138,21 +243,44 @@ lock(string.Intern(key))
                         if(string.IsNullOrEmpty(seat)||System.Text.Json.Nodes.JsonNode.Parse(request) is not System.Text.Json.Nodes.JsonObject {Count:4} call||
                            call["identity"]?.GetValue<string>()!=identity||call["number"]?.GetValue<long>()!=last+1)return refused;
                         long number=++last;
-                        if(call["route"]?.GetValue<string>() is not string {Length:64} route||!table.TryGetValue(route,out var invoke)||
+                        if(call["route"]?.GetValue<string>() is not string route)return refused;
+                        if(receivers!=null&&route.Length!=64){
+                            if(call["pins"] is not System.Text.Json.Nodes.JsonArray {Count:<=4} data)return refused;
+                            lock(gate){
+                                if(route.StartsWith("check.",StringComparison.Ordinal)&&data.Count==0&&receivers.ContainsKey(route.Substring(6)))
+                                    return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,live=true});
+                                if(route==pull&&data.Count==0){
+                                    if(identity==active&&pending!=null&&handedOut==0&&!cancellation.IsCancellationRequested){
+                                        handedOut=number;
+                                        return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,call=target,values=args});
+                                    }
+                                }else if(route.StartsWith("return.",StringComparison.Ordinal)&&data.Count>0){
+                                    // Drain a late delivery after cancel without
+                                    // completing a later call or losing the stream.
+                                    bool accepted=identity==active&&pending!=null&&handedOut>0&&!cancellation.IsCancellationRequested&&
+                                        route=="return."+handedOut.ToString(System.Globalization.CultureInfo.InvariantCulture)&&
+                                        pending.TrySetResult(System.Text.Json.JsonSerializer.Deserialize<int[]>(data.ToJsonString())!);
+                                    return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,accepted});
+                                }else return refused;
+                                return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route});
+                            }
+                        }
+                        if(route.Length!=64||!table.TryGetValue(route,out var invoke)||
                            call["pins"] is not System.Text.Json.Nodes.JsonArray {Count:>=1 and <=4} pins)return refused;
                         var values=invoke(System.Text.Json.JsonSerializer.Deserialize<int[]>(pins.ToJsonString())!);
                         return System.Text.Json.JsonSerializer.Serialize(new{identity,number,route,values});
                     }catch(Exception){return refused;}
                 };
             }
-            pinned=new object[]{leaf,identity,room,new Func<string,string,Func<string,string>>(Bind)};
+            pinned=new object[]{leaf,identity,room,new Func<string,string,Func<string,string>>(Bind),new Action<string>(Detached)};
         }
         app.SetData(slot,pinned);
         try{host=calls.Open.Invoke(routeId,300)[0];}
         catch{leaf.Dispose();throw;}
         finally{app.SetData(slot,null);}
         instance=new object[]{room,host,new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal),
-            new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal)};
+            new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal),nominate!};
+        if(deliver!=null)app.SetData("Confectory.Execution.ToClient",deliver);
         app.SetData(key,instance);
     }
     if((string)instance[0]!=room)return -1;
@@ -165,6 +293,7 @@ lock(string.Intern(key))
     {
         calls.Admission.Invoke(server,open?"close":"open",status["version"]!.GetValue<string>());
         if(!open)return 1;
+        if(instance.Length>4&&instance[4] is Action<string> clear)clear("");
         app.SetData(channel,null);tickets.Clear();
         foreach(var handle in clients.Values)calls.Disconnect.Invoke(handle);
         clients.Clear();
@@ -181,6 +310,7 @@ lock(string.Intern(key))
             try{endpoint=calls.Admission.Invoke(server,"renew",participant);}
             catch(InvalidOperationException){return -1;}
         }
+        if(instance.Length>4&&instance[4] is Action<string> reserve)reserve(participant);
         tickets[participant]=endpoint;
         long until=DateTimeOffset.UtcNow.AddSeconds(300).ToUnixTimeMilliseconds();
         var item=System.Text.Json.Nodes.JsonNode.Parse(endpoint)!;
