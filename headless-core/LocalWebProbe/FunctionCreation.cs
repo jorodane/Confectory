@@ -517,6 +517,11 @@ internal sealed partial class FunctionCreation
             if(!referenceCalls.ContainsKey(pack.Id)&&!virtualTables.ContainsKey(pack.Id)&&linkedPackSites.ContainsKey(pack.Id))
                 contracts.AdmitProvider(pack);
     }
+    // A receiver transform consumes one flat snapshot and produces the same
+    // type. No out/ref parameters, object handles or implicit conversions.
+    static bool ArrayReturn(FunctionSignature signature)=>ValueArrayContract.Supports(signature.Return)&&
+        signature.Args.Count(p=>p.Type==signature.Return)==1&&
+        signature.Args.All(p=>p.Mode==null&&(Primitive(p.Type)||p.Type==signature.Return));
     bool Allowed(string? type,bool blueprint)=>Primitive(type)||(!blueprint&&type is not null&&nominalAllowed?.Invoke(type)==true);
     Definition? Read(string id,JsonElement value,bool blueprint=false,bool sequence=false)
     {
@@ -528,7 +533,7 @@ internal sealed partial class FunctionCreation
             value.GetProperty("returns").ValueKind!=JsonValueKind.String||value.GetProperty("parameters").ValueKind!=JsonValueKind.Array||
             value.GetProperty("parameters").GetArrayLength()>4)return null;
         string source=value.GetProperty("source").GetString()!,returns=value.GetProperty("returns").GetString()!;
-        if(!AuthoredSourceTarget.Valid(source)||!(returns=="void"||Allowed(returns,blueprint)))return null;
+        if(!AuthoredSourceTarget.Valid(source)||!(returns=="void"||Allowed(returns,blueprint)||!blueprint&&ValueArrayContract.Supports(returns)))return null;
         var args=new List<Parameter>();
         foreach(var arg in value.GetProperty("parameters").EnumerateArray())
         {
@@ -548,7 +553,9 @@ internal sealed partial class FunctionCreation
         // The native parser is authoritative for parameter identifiers,
         // reserved names and the contract grammar. No C# body is compiled.
         var signature=new FunctionSignature(args,returns);
-        if(!sequence&&args.Any(a=>ValueArrayContract.Supports(a.Type))&&
+        if(ValueArrayContract.Supports(returns)){
+            if(!ArrayReturn(signature)||!sequence&&!ExpressionBody(signature,source))return null;
+        }else if(!sequence&&args.Any(a=>ValueArrayContract.Supports(a.Type))&&
            (!args.Any(a=>a.IsOut)||!ExpressionBody(signature,source)))return null;
         try
         {

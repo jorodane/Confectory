@@ -3,7 +3,7 @@ using Confectory.Core;
 using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
 
-// A frozen scalar projection of one explicitly initialized field. A project
+// A frozen typed projection of one explicitly initialized field. A project
 // declaration is not a runtime object. Only an approved public supplier may
 // create the receiver. Do not hydrate the instance from journal/draft data.
 internal sealed partial class TypedDataCatalog
@@ -78,13 +78,13 @@ internal sealed partial class FunctionCreation
            StringAt(request,"fieldHash")!=p.FieldHash||StringAt(request,"version")!=p.Version)return null;
         source=source with{Slots=null,Field=rootField};
         if(method)return ProjectMethod(request.GetProperty("method"),source,p,target);
-        // An array must terminate in a typed array consumer. A scalar
-        // projection must never leak the mutable array via its return ABI.
-        if(!Primitive(p.Type))return null;
+        if(!Primitive(p.Type)&&!ValueArrayContract.Supports(p.Type))return null;
         // Same explicit owner, stable field ID and contract hash as a native
         // property node. Project the typed reference's actual live Target once.
         string Q(string s)=>JsonSerializer.Serialize(s);
-        string code=$"var target={target};\nreturn ({p.Type})calls.Read.Invoke(target,{Q(p.Owner)},{Q(p.FieldId)},{Q(p.FieldHash)});";
+        string read=$"({p.Type})calls.Read.Invoke(target,{Q(p.Owner)},{Q(p.FieldId)},{Q(p.FieldHash)})";
+        if(ValueArrayContract.Supports(p.Type))read=$"({p.Type})({read}).Clone()";
+        string code=$"var target={target};\nreturn {read};";
         return new(new([],p.Type),code,Reference:source with{Operation="read",Port=p});
     }
     string ReadImports(ReadPort p)=>

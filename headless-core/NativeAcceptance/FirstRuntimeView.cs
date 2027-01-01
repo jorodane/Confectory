@@ -12,7 +12,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false)
     {
-        int finalRevision=lists?25:live?23:objects?8:typed?7:5;
+        int finalRevision=lists?31:live?23:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -203,7 +203,14 @@ sealed partial class Scenarios
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
             if(live){
-                await WireLive(p,store,client,scopeId,projectId,widget,Review,lists);
+                async Task<string> Renew(){
+                    await p.Click(UI("mcp-revoke"));await p.Wait("!"+model+".mcpState.active");
+                    await client.Tool("workspace_list",new{scopeId,projectId},true);
+                    string fresh=await Grant();
+                    That(fresh!=scopeId,"Revoked scope reused");
+                    return scopeId=fresh;
+                }
+                await WireLive(p,store,client,scopeId,projectId,widget,Review,lists,Renew);
                 var before=await Build();
                 var initial=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
                 await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=finalRevision-1,
@@ -283,7 +290,9 @@ sealed partial class Scenarios
             string job=(await p.Eval(model+".jobs.find(j=>j.state==='awaiting-approval').id")).S();
             var review=await host.Review(job);
             await host.Command("approve "+job+" "+review["approval"].S());
-            await p.Wait(model+".jobs.some(j=>j.state==='running')",120);
+            await p.Wait(model+".jobs.some(j=>j.id==="+J(job)+"&&['running','failed','completed'].includes(j.state))",180);
+            That((await p.Eval(model+".jobs.find(j=>j.id==="+J(job)+").state")).S()=="running",
+                "Play did not enter the frame loop: "+host.FailureReason(job));
             // The job starts before Chromium necessarily publishes the
             // detached player. Observe that page without resending Run.
             string? player=null;
@@ -344,9 +353,9 @@ sealed partial class Scenarios
                     var rect=await game.Eval("canvas.getBoundingClientRect().toJSON()");
                     await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*40/640,rect["y"].D()+rect["height"].D()*104/360);
                 }
-                await Return();await Verify(2,lists?"[Station] = 35":"[Station] = 57");await Painted();
+                await Return();await Verify(2,lists?"[Station] = 130":"[Station] = 57");await Painted();
                 await game.KeyPress("Enter","Enter",13);await game.Wait("job.frame.inputAck===3");
-                await Return();await Verify(4,lists?"[Station] = 89":"[Station] = 259");await Painted();
+                await Return();await Verify(4,lists?"[Station] = 372":"[Station] = 259");await Painted();
             }
             else if(typed){
                 var r=await game.Eval("canvas.getBoundingClientRect().toJSON()");
@@ -375,13 +384,14 @@ sealed partial class Scenarios
     }
 
     async Task WireLive(Page page,string store,NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
-        Func<JsonNode,int,bool,Task> review,bool lists)
+        Func<JsonNode,int,bool,Task> review,bool lists,Func<Task<string>> renew)
     {
         Task<JsonNode> Inspect(string id)=>client.Tool("workspace_inspect",new{scopeId,projectId,id});
         async Task<JsonNode> Widget()=>(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
         string root=widget["root"].S(),ns=root.Split("::")[0]+"::",owner=ns+"Actor",team=ns+"Team",world=ns+"World";
         await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=2,schema="Stats",name="Actor",
-            fieldTypes=new{Count="int"},values=new{Count=91}}),3,true);
+            fieldTypes=lists?(object)new{Count="int",Values="int[]"}:new{Count="int"},
+            values=lists?(object)new{Count=91,Values=new[]{91}}:new{Count=91}}),3,true);
         var target=(await Inspect(owner))["referenceTarget"]!;
         var link=new JsonObject{["$ref"]=owner};
         if(lists)
@@ -397,8 +407,8 @@ sealed partial class Scenarios
         Task<JsonNode> Declare(int revision,string name,object reference,bool refused=false)=>
             client.Tool("workspace_stage_function",new{scopeId,projectId,revision,site,name,reference},refused);
         object Supplier(string id,string schema,object values)=>new{operation="supply",owner=id,schema=ns+schema,lifetime="run",values};
-        await review(await Declare(5,"Alpha",Supplier(owner,"Stats",new{Count=17})),6,true);
-        await review(await Declare(6,"Beta",Supplier(owner,"Stats",new{Count=5})),7,true);
+        await review(await Declare(5,"Alpha",Supplier(owner,"Stats",lists?new{Count=17,Values=new[]{2,7,9}}:new{Count=17})),6,true);
+        await review(await Declare(6,"Beta",Supplier(owner,"Stats",lists?new{Count=5,Values=new[]{11,12,13,14}}:new{Count=5})),7,true);
         var a=new{supplier=ns+"Alpha"};var b=new{supplier=ns+"Beta"};
         await Declare(7,"Party",Supplier(team,"Group",new{Roster=new[]{link}}),true);
         await Declare(7,"Party",Supplier(team,"Group",new{Member=new[]{a}}),true);
@@ -470,11 +480,57 @@ sealed partial class Scenarios
             That(option["writes"]!.AsArray().Count==0&&option["method"]!["input"].S()=="scores","Mutable or untyped array offer");
             var request=new JsonObject{["operation"]="read",["owner"]=world,["schema"]=offers["schema"].S()};
             foreach(string key in new[]{"field","supplier","fieldHash","version","route"})request[key]=port[key]!.DeepClone();
-            await Declare(17,"Total",request,true);
+            var wrong=request.DeepClone();wrong["fieldHash"]="obsolete";
+            await Declare(17,"Total",wrong,true);
             request["operation"]="method";request["method"]=option["method"]!.DeepClone();
             var bad=request.DeepClone();bad["method"]!["write"]="$return";await Declare(17,"Total",bad,true);
             bad=request.DeepClone();bad["method"]!["input"]="seed";await Declare(17,"Total",bad,true);
             await review(await Declare(17,"Total",request),18,true);
+            Task<JsonNode> Transform(string expression,bool refused=true)=>client.Tool("workspace_stage_function",
+                new{scopeId,projectId,revision=18,site=root,name="Reorder",type="int[]",
+                    parameters=new[]{new{name="values",type="int[]"},new{name="total",type="int"}},expression},refused);
+            foreach(var invalid in new[]{"new int[129]","new bool[]{true}","new int[]{values[128]}","values.Reverse()","values.Length"})
+                await Transform(invalid);
+            await review(await Transform("total > 0 && values.Length >= 2 ? new int[] { values[1], values[0], values[1] } : values",false),19,true);
+            // Start the receiver work under a fresh grant. Each scope keeps
+            // at most 24 proposals. The old grant must no longer allow writes.
+            string previousScope=scopeId;
+            scopeId=await renew();
+            await client.Tool("workspace_stage_function",new{scopeId=previousScope,projectId,revision=19,site=root,
+                name="Expired",type="int[]",parameters=new[]{new{name="values",type="int[]"}},expression="values"},true);
+            var functions=(await Widget())["functions"]!.AsArray();
+            string Contract(string name)=>functions.Single(x=>x!["id"].S()==ns+name)!["signature"].S();
+            var arrange=new{scopeId,projectId,revision=19,site=root,name="Resequence",type="int[]",calls=new object[]{
+                new{cell="step_count",id=ns+"Fold",signature=Contract("Fold"),parameters=new[]{new{name="values",type="int[]"}},
+                    layout=new[]{new{group="group_array",children=new[]{"step_count","step_order"}}},
+                    arguments=new{scores=new{input="values"},seed=new{constant=0}}},
+                new{cell="step_order",id=ns+"Reorder",signature=Contract("Reorder"),
+                    arguments=new{values=new{input="values"},total=new{node="step_count"}}}}};
+            // UIOrder already owns the entry alias Arrange.
+            await client.Tool("workspace_stage_function",arrange with{name="Arrange"},true);
+            var incompatible=Parse(J(arrange));
+            incompatible["calls"]![1]!["arguments"]!["values"]=Parse("""{"node":"step_count"}""");
+            await client.Tool("workspace_stage_function",incompatible,true);
+            await review(await client.Tool("workspace_stage_function",arrange),20,true);
+            var stats=await Offers(owner);
+            JsonObject ReadValues(string supplier){
+                var row=stats["receivers"]!.AsArray().Single(x=>x!["supplier"].S()==ns+supplier&&x["field"].S()=="Values")!;
+                var read=new JsonObject{["operation"]="read",["owner"]=owner,["schema"]=stats["schema"].S()};
+                foreach(string key in new[]{"field","supplier","fieldHash","version","route"})read[key]=row[key]!.DeepClone();
+                return read;
+            }
+            var alpha=ReadValues("Alpha");
+            await review(await Declare(20,"Original",alpha),21,true);
+            await review(await Declare(21,"Other",ReadValues("Beta")),22,true);
+            var transform=stats["methods"]!.AsArray().Single(x=>x!["supplier"].S()==ns+"Alpha"&&x["method"]!["function"].S()==ns+"Resequence")!;
+            That(transform["writes"]!.AsArray().Single().S()=="$return","Wrong array destination");
+            alpha["operation"]="method";alpha["method"]=transform["method"]!.DeepClone();
+            bad=alpha.DeepClone();bad["supplier"]=ns+"Beta";await Declare(22,"Preview",bad,true);
+            bad=alpha.DeepClone();bad["method"]!["write"]="values";await Declare(22,"Preview",bad,true);
+            await review(await Declare(22,"Preview",alpha),23,true);
+            alpha["method"]!["write"]="$return";
+            await review(await Declare(23,"Replace",alpha),24,true);
+            Console.WriteLine("INSTANCE checked array contracts, bounds, supplier route, read and write");
         }else{
             // A single ordinary grouped cell body, shared by two instances.
             JsonNode Add(string cell,object amount,object step)=>Parse(J(new{cell,id=offset["id"].S(),
@@ -520,14 +576,23 @@ sealed partial class Scenarios
             // Record returns 2 then 3. Both remove indices are outside the one-item
             // roster. -1 selects the fallback source (Alpha), not a saved data ID.
             var input=new{input="current"};
-            await Chain(18,"Forward",Call("step_record","Record",new{value=input}),
+            await Chain(24,"Forward",Call("step_record","Record",new{value=input}),
                 Call("step_invalid","Drop",new{index=Pin("step_record")}),
                 Call("step_choose","Points",new{index=Pin("step_invalid"),fallback=Number(1)}),
                 Call("step_push","Push",new{source=Pin("step_choose")}));
             // The owner changes the index to 1 (Alpha). Drop then Swap
             // restores Beta at slot zero. Pushing Alpha on the second visit
             // must still give the previous value (2) and Beta must still be 5.
-            await Chain(19,"Backward",Call("step_before","Points",new{index=Number(1),fallback=input}),
+            var options=(await Widget())["functions"]!.AsArray();
+            object Apply(string cell,string name,object arguments){
+                var f=options.Single(x=>x!["id"].S()==ns+name)!;
+                return new{cell,id=f["id"].S(),signature=f["signature"].S(),arguments};
+            }
+            object Fold(string cell,string scores,string seed)=>Apply(cell,"Fold",new{scores=Pin(scores),seed=Pin(seed)});
+            // Fold the snapshot from BEFORE the write, the returned value,
+            // a second transform on the new state and the independent Beta.
+            // First visit: 35 + 18 + 16 + 11 + 50. Next: 279 + 16 + 11 + 16 + 50.
+            await Chain(25,"Backward",Call("step_before","Points",new{index=Number(1),fallback=input}),
                 Call("step_change","Update",new{index=Number(0),value=input}),
                 Call("step_bad","Update",new{index=Pin("step_change"),value=Number(999)}),
                 Call("step_check","Points",new{index=Number(1),fallback=Pin("step_bad")}),
@@ -537,14 +602,19 @@ sealed partial class Scenarios
                 Call("step_saved","Recall",new{index=Number(2),fallback=Pin("step_replace")}),
                 Call("step_fold","Total",new{seed=Pin("step_saved")}),
                 Sum("step_sum","step_before","step_after"),Sum("step_both","step_sum","step_check"),
-                Sum("step_total","step_both","step_fold"));
+                Sum("step_total","step_both","step_fold"),
+                Call("step_old","Original",new{}),Call("step_swap","Preview",new{}),
+                Call("step_new","Original",new{}),Call("step_other","Other",new{}),
+                Apply("step_again","Resequence",new{values=Pin("step_new")}),
+                Fold("step_prior","step_old","step_total"),Fold("step_result","step_swap","step_prior"),
+                Fold("step_next","step_again","step_result"),Fold("step_end","step_other","step_next"));
         }else{
             await Compose(16,"Forward","Other","Grow",true);
             await Compose(17,"Backward","Leader","Follow",false);
             That(!(await Offers(team))["methods"]!.AsArray().Any(x=>x!["method"]!["function"].S()==ns+"Backward"),
                 "Body capturing another instance offered as a provider");
         }
-        int at=lists?20:18;
+        int at=lists?26:18;
         var back=new JsonObject{["$ref"]=root,["navigate"]=true};
         await review(await client.Tool("workspace_stage_screen",new{scopeId,projectId,revision=at,root,id="Detail",title="Detail",initial=12,
             buttons=new[]{new{id="Return",label="Return",key="Enter",binding=back}}}),at+1,true);
@@ -590,6 +660,19 @@ sealed partial class Scenarios
                 await page.Wait(LayoutElement("#chain-save")+".disabled===false");
                 await page.Capture(Path.Combine(tools.Evidence,"property-index.png"));
                 expected[1]!["arguments"]!["index"]!["constant"]=1;
+                var source=LayoutElement("#linear-source-step_result-scores");
+                await page.Wait(source+"?.value==='node:step_swap'");
+                await FlowPointer(page,LayoutElement("[data-source-grip=step_swap]"),"array result");
+                var storeArray=LayoutElement("[data-store-target$='::Replace']");
+                await page.Wait(storeArray);
+                await page.Wait(ChainInside("!document.querySelector('[data-output-create-local]')"));
+                await page.Capture(Path.Combine(tools.Evidence,"property-array.png"));
+                await FlowPointer(page,storeArray,"replace Alpha values");
+                await FlowPointer(page,LayoutElement("[data-source-grip=step_swap]"),"stored array");
+                await FlowPointer(page,LayoutElement("[data-output-store=none]"),"detach array");
+                await FlowPointer(page,LayoutElement("[data-restore-sequence]"),"restore array");
+                await page.Wait(source+"?.value==='node:step_swap'");
+                expected.AsArray().Single(x=>x!["cell"].S()=="step_swap")!["id"]=ns+"Replace";
             }else{
                 const string select="#linear-property-step_change";
                 await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Follow"));
@@ -614,8 +697,10 @@ sealed partial class Scenarios
                 Frames(store).Last().Commit["WorkerOrigin"]==null&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,
                 "Method swap changed unrelated wiring");
             await ReviewPanel(page,true);
-            Console.WriteLine(lists?"INSTANCE dynamic index 1, same receiver, paired Save r24":"INSTANCE grouped Adjust, selected Beta, return write, detach, Undo, paired Save r22");
+            Console.WriteLine(lists?"INSTANCE dynamic index 1, array return, detach, Undo, paired Save r30":"INSTANCE grouped Adjust, selected Beta, return write, detach, Undo, paired Save r22");
         }
+        if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Values"}))["value"]![0].I()==91,
+            "Receiver changed the declaration array");
         if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=team,field="Scores"}))["value"]![0].I()==91,
             "Supply changed the declaration array");
         That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Count"}))["value"].I()==91,

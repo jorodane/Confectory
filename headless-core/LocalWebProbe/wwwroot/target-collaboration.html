@@ -6244,6 +6244,12 @@ function refreshFunctionTypes(field){
   for(const select of [form.returns,...form.parameters.map(row=>row.type)]){
     const selected=select.value;
     for(const option of [...select.options])if(option.dataset.nominal)option.remove();
+    if(!field.publicCall&&!form.pack?.value&&(!form.mode||form.mode.value==='csharp')){
+      for(const type of ['int[]','bool[]','string[]']){
+        const option=new Option(type+' · 같은 타입 배열 입력 1개와 반환',type);
+        option.dataset.nominal='true';select.append(option);
+      }
+    }
     for(const choice of functionTypeChoices){
       const option=new Option(choice.id+' · '+choice.representation,choice.type);option.dataset.nominal='true';
       option.disabled=!!field.publicCall||!!form.pack?.value||['blueprint','module-provider'].includes(form.mode?.value);select.append(option);
@@ -12797,7 +12803,7 @@ function operandEditor({controls,raw,destinations=[],parameters=[],locals=[],nat
     for(const prev of prior)if(prev.result===pin.type)
       select.add(new Option('['+prev.cell+'] '+prev.id,'node:'+prev.cell));
     if(nativeOptions)for(const opt of nativeOptions)select.add(new Option(opt.label,opt.key));
-    else select.add(new Option('고정값','constant'));
+    else if(!pin.type.endsWith('[]'))select.add(new Option('고정값','constant'));
     const literal=document.createElement(pin.type==='bool'?'select':'input');
     if(pin.type==='bool')for(const v of ['','false','true'])literal.add(new Option(v||'불리언 선택',v));
     literal.id='linear-value-'+id;literal.setAttribute('aria-label',label+' 고정값');
@@ -12812,7 +12818,7 @@ function operandEditor({controls,raw,destinations=[],parameters=[],locals=[],nat
       raw.set(k,literal.value);literal.hidden=select.value!=='constant';model[field]=read();check();
     };
     controls.set(k,{read,select,literal});
-    if(depth!==null&&depth<12){
+    if(depth!==null&&depth<12&&!pin.type.endsWith('[]')){
       const add=button('연산 추가',()=>replace({binary:{operator:ops[0],operands:[read(),null]}}));
       add.id='linear-expression-'+id;add.setAttribute('aria-label',label+' 연산 추가');group.append(add);
     }
@@ -13236,7 +13242,7 @@ async function openReceiverEditor(row,slot){
     const detail=line('p','');
     const set=(select,rows)=>select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)));
     set(lifetime,[...(d.fields.length?[['call','호출할 때마다 새로 만들기']]:[]),...(slots.length?[['run','이번 실행 동안 공유']]:[])]);
-    const reads=d.receivers.filter(p=>!p.type.endsWith('[]'));
+    const reads=d.receivers;
     const routes=new Set(d.methods.map(c=>c.route||c.supplier));
     const methods=d.receivers.filter(p=>routes.has(p.route||p.supplier));
     set(op,[['supply','수신자 제공'],...(reads.length?[['read','속성 읽기']]:[]),...(d.methods.length?[['method','메서드 호출']]:[]),...(d.collections.length?[['list','목록']]:[])]);
@@ -13258,7 +13264,7 @@ async function openReceiverEditor(row,slot){
       }
       const c=selected();
       set(write,[['$none','읽기 전용'],...(c?.writes||[]).map(w=>[w,w+' → '+receiver().field])]);
-      detail.textContent=!c?'':receiver().type.endsWith('[]')?'호출 시점의 배열 사본을 순회합니다. 원본은 목록에서 변경합니다.':c.method.packVersion?'팩 v'+c.method.packVersion+' · '+c.implementation+' · '+Object.keys(c.targets).join(', '):'프로젝트 · 공통 구현';
+      detail.textContent=!c?'':receiver().type.endsWith('[]')?'호출 시점의 배열 사본을 사용합니다.'+(c.writes.includes('$return')?' 반환값을 연결하면 이 인스턴스의 배열을 교체합니다.':''):c.method.packVersion?'팩 v'+c.method.packVersion+' · '+c.implementation+' · '+Object.keys(c.targets).join(', '):'프로젝트 · 공통 구현';
     }
     function draw(){
       const supply=op.value==='supply',dispatch=op.value==='method',list=op.value==='list';
@@ -13901,7 +13907,8 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     });
     create.dataset.outputCreateLocal='';create.disabled=full||localCount>=rules.maxLocals;
     if(create.disabled)create.title=full?'현재 실행 경로의 셀 한도에 도달했습니다.':'현재 함수의 지역변수 한도에 도달했습니다.';
-    menu.append(create,search);
+    if(!type.endsWith('[]'))menu.append(create);
+    menu.append(search);
     for(const variable of locals.filter(v=>v.type===type)){
       const choose=button(variable.name+' · '+type,()=>store(variable.id));
       if(writes.some(w=>w.local===variable.id))choose.setAttribute('aria-current','true');
@@ -13929,7 +13936,8 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     const summary=document.createElement('div'),uses=document.createElement('span');
     summary.className='blueprint-edge';summary.dataset.valueSource=key;
     const writable=site&&
-      ['int','bool','string'].includes(site.type)&&!steps.some(s=>s.onCompletionOf===key.split('.')[0]);
+      (['int','bool','string'].includes(site.type)||site.type?.endsWith('[]')&&
+        propertyCalls(steps.find(c=>c.cell===key),true).some(f=>f.receiver.method.write==='$return'))&&!steps.some(s=>s.onCompletionOf===key.split('.')[0]);
     const handle=button('⠿ '+label,()=>writable?outputMenu(handle,key,site,uses):uses.querySelector('button')?.click());
     handle.title=(writable?'저장 대상 선택':'사용 위치로 이동')+' · 입력이나 공개 출력에 끌어 연결';handle.dataset.sourceGrip=key;
     if(writable)handle.setAttribute('aria-haspopup','dialog');
@@ -14787,7 +14795,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     if(localCount>rules.maxLocals||expanded+storeCount+1+exports.length>rules.maxNodes)
       throw Error('저장과 내보내기를 포함해 노드 '+rules.maxNodes+'개, 지역변수 '+rules.maxLocals+'개까지입니다.');
     if(steps.length<rules.minCalls&&!steps[0]?.localFunctionId)throw Error('호출이 두 개 이상 필요합니다.');
-    if(parameters.some(p=>p.type.endsWith('[]')&&!arrays.has(p.name)))throw Error('배열 입력을 순회 원본에 연결하세요.');
+    if(parameters.some(p=>p.type.endsWith('[]')&&!arrays.has(p.name)&&
+        !steps.some(s=>fn(s.id)?.inputs.some(pin=>pin.type===p.type&&controls.get(s.cell+':'+pin.name)?.read()?.input===p.name))))
+      throw Error('배열 입력을 순회 원본이나 같은 타입의 함수 입력에 연결하세요.');
     const calls=steps.map((step,i)=>{
       const f=fn(step.id);
       if(!f)throw Error(step.cell+'의 함수를 선택하세요.');
@@ -14870,7 +14880,10 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     // The ordered call is still required for its effects.
     if(chain?.calls[0].layout||layout.some(t=>typeof t!=='string')||layout.slice(0,-1).some(t=>!consumed.has(t)))
       calls[0].layout=structuredClone(layout);
-    if((signature||seed)&&(signature||seed).result!==top.at(-1).result)throw Error('마지막 반환 타입이 공개 서명과 다릅니다.');
+    const result=top.at(-1).result;
+    if(result?.endsWith('[]')&&(exports.length||parameters.filter(p=>p.type.endsWith('[]')).length!==1||!parameters.some(p=>p.type===result)))
+      throw Error('배열 반환에는 같은 타입의 배열 입력 한 개가 필요합니다. 별도 출력은 연결할 수 없습니다.');
+    if((signature||seed)&&(signature||seed).result!==result)throw Error('마지막 반환 타입이 공개 서명과 다릅니다.');
     return calls;
   }
   function check(){

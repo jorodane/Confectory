@@ -83,7 +83,7 @@ internal sealed partial class FunctionCreation
                 var last=Linear[^1];
                 code["signature"]=FeatureBlueprint.SignatureDocument(new FunctionSignature([new(last.Function.Signature.Return,"value")],last.Function.Signature.Return));
                 code["arguments"]=new JsonObject{["value"]=new JsonObject{["node"]=last.Cell}};
-                // The terminal code cell returns the last scalar. Named export
+                // The terminal code cell returns the last typed result. Named export
                 // cells consume completed call results directly, without rerunning a call.
                 if(Exports is {} exports)
                     foreach(var pin in exports.EnumerateArray()){
@@ -236,7 +236,9 @@ internal sealed partial class FunctionCreation
     {
         key=StringAt(step,"cell")??"";
         pins=step.GetProperty("arguments");
-        return !fn.Signature.Args.Any(p=>!Primitive(p.Type)||p.Mode!=null&&!p.IsOut)&&Primitive(fn.Signature.Return)&&
+        return fn.Signature.Args.All(p=>Primitive(p.Type)?p.Mode==null||p.IsOut:
+                p.Mode==null&&fn.Frame==null&&ValueArrayContract.Supports(p.Type))&&
+            (Primitive(fn.Signature.Return)||fn.Frame==null&&ValueArrayContract.Supports(fn.Signature.Return))&&
             System.Text.RegularExpressions.Regex.IsMatch(key,@"\Astep_[a-z0-9_]{1,24}\z")&&
             Shape(pins,fn.Signature.Args.Where(p=>!p.IsOut).Select(p=>p.Name).ToArray());
     }
@@ -247,7 +249,7 @@ internal sealed partial class FunctionCreation
     Definition? SequenceSignature(JsonElement header,string? type,bool arrays)
     {
         var parameters=header.GetProperty("parameters");
-        if(!Primitive(type)||parameters.ValueKind!=JsonValueKind.Array||parameters.GetArrayLength() is <1 or >4||
+        if(!Primitive(type)&&!(arrays&&ValueArrayContract.Supports(type))||parameters.ValueKind!=JsonValueKind.Array||parameters.GetArrayLength() is <1 or >4||
            parameters.EnumerateArray().Any(x=>!Shape(x,"name","type")||!Primitive(StringAt(x,"type"))&&(!arrays||!ValueArrayContract.Supports(StringAt(x,"type")))))return null;
         bool named=header.TryGetProperty("exports",out var exports);
         var args=JsonNode.Parse(parameters.GetRawText())!.AsArray();
@@ -293,9 +295,11 @@ internal sealed partial class FunctionCreation
             maps.Add(key,pins.Clone());
             slots.Add((key,fn));
         }
-        // Only expose value arrays with an actual typed iteration consumer.
-        if(declaration.Signature.Args.Any(p=>ValueArrayContract.Supports(p.Type)&&(!structured||
-            !ArrayUse(layout,p.Name))))return null;
+        // A declared array needs a typed consumer. CallLayout verifies
+        // the exact pin type and execution scope before publishing the graph.
+        if(declaration.Signature.Args.Any(p=>ValueArrayContract.Supports(p.Type)&&
+            !(structured&&ArrayUse(layout,p.Name))&&!maps.Values.Any(pins=>pins.EnumerateObject()
+                .Any(arg=>Shape(arg.Value,"input")&&StringAt(arg.Value,"input")==p.Name))))return null;
         static bool ArrayUse(JsonElement list,string name,int depth=0)=>depth<=MaxLayoutDepth&&list.ValueKind==JsonValueKind.Array&&
             list.EnumerateArray().Any(t=>t.ValueKind==JsonValueKind.Object&&(
                 (t.TryGetProperty("items",out var a)||t.TryGetProperty("loop",out var lp)&&lp.ValueKind==JsonValueKind.Object&&lp.TryGetProperty("items",out a))&&Shape(a,"input")&&StringAt(a,"input")==name||
@@ -395,6 +399,7 @@ internal sealed partial class FunctionCreation
                 if(frameFunctions.ContainsKey(id)||!widgetFunctions.TryGetValue(id,out var local)||!linear&&local.Signature.Args.Any(a=>a.IsOut)||Dependencies(id,visible,replacing)==null)return null;
                 result=new(id,local.Signature,FeatureSource(local.Name,local.Signature));
             }
+            if(!linear&&ValueArrayContract.Supports(result.Signature.Return))return null;
             return Shape(step,keys.ToArray())&&StringAt(step,"signature")==result.Signature.Format()?result:null;
         }
         if(linear)return Sequential(steps,StringAt(request,"type"),Lookup);

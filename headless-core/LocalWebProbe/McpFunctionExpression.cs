@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-// A single return over declared primitive inputs. Neither an eval service
+// A single return over declared scalar or flat value inputs. Neither an eval service
 // nor a source file writer. Retain the existing compiler and body target.
 internal sealed record McpFunctionExpression(WorkerSourceProof Proof,FunctionSignature Signature)
 {
@@ -29,6 +29,14 @@ internal sealed record McpFunctionExpression(WorkerSourceProof Proof,FunctionSig
             string? Child(ExpressionSyntax n)=>TypeOf(n,depth+1);
             switch(e)
             {
+                // No computed sizes, calls, nested arrays or type inference.
+                // The expression budget also covers each initializer element.
+                case ArrayCreationExpressionSyntax arrayValue when ValueArrayContract.Supports(Signature.Return)&&
+                    arrayValue.Type.ElementType is PredefinedTypeSyntax element&&element.Keyword.Text==Signature.Return[..^2]&&
+                    arrayValue.Type.RankSpecifiers is [var rank]&&rank.Sizes is [OmittedArraySizeExpressionSyntax]&&
+                    arrayValue.Initializer is {} init&&init.IsKind(SyntaxKind.ArrayInitializerExpression)&&
+                    init.Expressions.Count<=ValueArrayContract.Limit&&init.Expressions.All(item=>Child(item)==element.Keyword.Text):
+                    return Signature.Return;
                 case MemberAccessExpressionSyntax member when member.IsKind(SyntaxKind.SimpleMemberAccessExpression)&&
                     member.Name.Identifier.Text=="Length"&&Child(member.Expression) is {} sequence&&
                     (ValueArrayContract.Supports(sequence)||sequence=="string"&&member.Expression is ElementAccessExpressionSyntax):

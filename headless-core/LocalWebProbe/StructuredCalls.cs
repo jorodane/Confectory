@@ -584,7 +584,7 @@ internal sealed partial class FunctionCreation
                 var (id,slot,type)=projections[i];
                 var value=inner.Single(n=>n!["id"]!.ToString()==id)!["arguments"]!["value"]!.DeepClone().AsObject();
                 Operand(value);
-                JsonNode init=type switch{"int"=>JsonValue.Create(0),"bool"=>JsonValue.Create(false),_=>JsonValue.Create("")};
+                JsonNode init=ValueArrayContract.Supports(type)?new JsonArray():type switch{"int"=>JsonValue.Create(0),"bool"=>JsonValue.Create(false),_=>JsonValue.Create("")};
                 values.Add(new JsonObject{["id"]=slot,["name"]=slot,["type"]=type,["initial"]=new JsonObject{["constant"]=init}});
                 var writer=id==CreatedBlueprint.Node?key:Scoped(id);
                 var node=writer==key?terminal.AsObject():new JsonObject{["id"]=writer,["control"]="next",["intent"]="Output "+id};
@@ -651,7 +651,7 @@ internal sealed partial class FunctionCreation
             var values=new JsonArray();if(locals.Count>0)graph["locals"]=values;graph["entry"]=entry;
             foreach(var (key,type) in locals){
                 if(declared.TryGetValue(key,out var row)){values.Add(row.DeepClone());continue;}
-                JsonNode init=type switch{"int"=>JsonValue.Create(0),"bool"=>JsonValue.Create(false),_=>JsonValue.Create("")};
+                JsonNode init=ValueArrayContract.Supports(type)?new JsonArray():type switch{"int"=>JsonValue.Create(0),"bool"=>JsonValue.Create(false),_=>JsonValue.Create("")};
                 values.Add(new JsonObject{["id"]=key,["name"]=key,["type"]=type,["initial"]=new JsonObject{["constant"]=init}});
             }
             var calls=nodes.Where(n=>n!["kind"]!.ToString()=="call").Select(n=>n!["id"]!.ToString()).ToHashSet();

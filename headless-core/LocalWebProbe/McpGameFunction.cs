@@ -214,7 +214,7 @@ internal sealed partial class FunctionCreation
         }
         // Exact reviewed project expression, including a body-only revision.
         if(journal.FindWorker(worker) is {WorkerOrigin.Helper:"local-mcp",Changes:var rows}&&
-           TryExpression(function,out var direct)&&(rows.Length is 1 or 4||
+           TryExpression(function,out var direct)&&!ArrayReturn(direct.Signature)&&(rows.Length is 1 or 4||
             PublishedGraphs(rows)&&rows.Skip(4).All(c=>journal.Contains(c.Target)&&journal.Get(c.Target).Version==c.BaseVersion+1&&
                 JsonElement.DeepEquals(journal.Get(c.Target).Value,c.Value))||
             rows.Length>4&&rows.Skip(4).All(e=>e.Target.FieldId=="Action"&&StringAt(e.Value,"$ref")==function&&

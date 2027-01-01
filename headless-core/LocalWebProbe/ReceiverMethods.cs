@@ -58,11 +58,12 @@ internal sealed partial class FunctionCreation
     {
         if(DispatchSignature(method,visible) is not {} signature||signature.Format()!=method.Signature)return false;
         var args=signature.Args;
-        // Only the selected input may be a flat value array. The checked
-        // composition already proves a matching iteration consumer.
+        // Only the selected input may be a flat snapshot. A scalar fold
+        // cannot write it back. No unverified pack may supply an array.
         bool array=ValueArrayContract.Supports(port.Type);
-        if(array&&(method.Write!="$none"||!composed.ContainsKey(method.Function)))return false;
-        if(!Primitive(signature.Return)||args.Any(a=>a.IsRef||a.Name.StartsWith("__cf",StringComparison.Ordinal)||
+        bool transform=array&&ArrayReturn(signature)&&widgetFunctions.ContainsKey(method.Function);
+        if(array&&!transform&&!composed.ContainsKey(method.Function))return false;
+        if(!transform&&!Primitive(signature.Return)||args.Any(a=>a.IsRef||a.Name.StartsWith("__cf",StringComparison.Ordinal)||
            !Primitive(a.Type)&&!(array&&!a.IsOut&&a.Name==method.Input&&a.Type==port.Type))||
            !args.Any(a=>!a.IsOut&&a.Type==port.Type&&a.Name==method.Input))return false;
         return method.Write=="$none"||referenceTypes?.HasPropertySetter==true&&
@@ -103,6 +104,14 @@ internal sealed partial class FunctionCreation
         if(ValueArrayContract.Supports(port.Type))read=$"({port.Type})({read}).Clone()";
         string args=string.Join(",",fn.Args.Select(a=>a.Name==input?read:a.IsOut?"out @"+a.Name:"@"+a.Name));
         string body=$"var __cfTarget={receiver};\nvar __cfResult=calls.Dispatch.Invoke({args});\n";
+        if(ValueArrayContract.Supports(fn.Return)){
+            body+=$"if (__cfResult == null || __cfResult.Length > {ValueArrayContract.Limit}) throw new System.InvalidOperationException();\n";
+            if(fn.Return=="string[]")
+                body+=$"foreach (var __cfItem in __cfResult) if (__cfItem == null || __cfItem.Length > {ValueArrayContract.StringLimit}) throw new System.InvalidOperationException();\n";
+            // A provider can return a previously retained array. Never give
+            // the live instance or a downstream caller that same reference.
+            body+=$"__cfResult=({fn.Return})__cfResult.Clone();\n";
+        }
         if(write!="$none")
         {
             string value=write=="$return"?"__cfResult":"@"+write;

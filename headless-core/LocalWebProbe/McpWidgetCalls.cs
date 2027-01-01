@@ -33,10 +33,10 @@ internal sealed partial class FunctionCreation
         foreach(var c in commit.Changes)
             if(MarkerName(c.Target) is {} name&&(c.Target==Marker(name)||BlueprintMarker(c.Target)&&(Shape(c.Value,"calls","type")||ValidPanelImports()))&&
                 commit.Changes.Any(row=>row.Target==ImportTarget(name))&&
-                Read(Qualified(name),c.Value,BlueprintMarker(c.Target)) is {Signature:var sig}&&Primitive(sig.Return)&&
+                Read(Qualified(name),c.Value,BlueprintMarker(c.Target)) is {Signature:var sig}&&(Primitive(sig.Return)||ArrayReturn(sig))&&
                 sig.Args.All(a=>(a.Mode==null||(BlueprintMarker(c.Target)||commit.WorkerOrigin?.Helper=="local-mcp")&&a.IsOut)&&(Primitive(a.Type)||ValueArrayContract.Supports(a.Type)||!BlueprintMarker(c.Target)&&ExpressionPin(a))))
             {
-                if(!BlueprintMarker(c.Target)&&sig.Args.Any(p=>ValueArrayContract.Supports(p.Type))){
+                if(!BlueprintMarker(c.Target)&&!ArrayReturn(sig)&&sig.Args.Any(p=>ValueArrayContract.Supports(p.Type))){
                     arrayFunctions[Qualified(name)]=(name,sig);continue;
                 }
                 widgetFunctions[Qualified(name)]=(name,sig);
@@ -61,7 +61,7 @@ internal sealed partial class FunctionCreation
             return installed!=null&&Compose(value,visible)!=null&&Plan(target,value,contains) is {Length:5} chain?chain:null;
         if(MarkerName(target) is not {} name||target!=Marker(name)||
             Read(Qualified(name),value) is not {} def||def.Signature.Args.Count is <1 or >4||
-            !Primitive(def.Signature.Return)||def.Signature.Args.Any(a=>a.Mode!=null&&!a.IsOut||!(Primitive(a.Type)||ExpressionPin(a))||
+            !(Primitive(def.Signature.Return)||ArrayReturn(def.Signature))||def.Signature.Args.Any(a=>a.Mode!=null&&!a.IsOut||!(Primitive(a.Type)||ExpressionPin(a))||
                 a.Name=="calls"||!Microsoft.CodeAnalysis.CSharp.SyntaxFacts.IsValidIdentifier(a.Name))||
             !ExpressionBody(def.Signature,def.Text))return null;
         return Plan(target,value,contains) is {Length:4} plan?plan:null;
@@ -215,7 +215,7 @@ internal sealed partial class FunctionCreation
                     ",Format="+JsonSerializer.Serialize(r.Format)+"}");
             }
             else if(ValueArrayContract.Supports(a.Type)){
-                if(!composed.ContainsKey(id)&&!packCalls.ContainsKey(id))return null;
+                if(!composed.ContainsKey(id)&&!packCalls.ContainsKey(id)&&!ArrayReturn(f.Signature))return null;
                 // A pack cannot mutate the caller's state through an input alias.
                 if(Shape(row,"name","source")&&variable(StringAt(row,"source"),a.Type) is {} snapshot){
                     inputs.Add("("+a.Type+")state_"+snapshot+".Clone()");
@@ -283,10 +283,10 @@ internal sealed partial class TargetCollaborationProbe
 
     object? DeclarationSpec(Role role)=>IndependentDeclaration(role)?
         new{operation="workspace_stage_function",site=functions!.Anchor,name="[A-Z][a-z0-9]{0,31}",
-            parameters="1-4 distinct {name,type} inputs. int/bool, or direct value arrays with named scalar outputs.",
+            parameters="1-4 distinct {name,type} inputs. int/bool, or direct value arrays with named scalar outputs or one same-type array return.",
             arrays=new{types=new[]{"int[]","bool[]","string[]"},targets=CurrentHomeTargets().Where(ValueArrayContract.Target).ToArray(),
                 elementLimit=ValueArrayContract.Limit,stringLimit=ValueArrayContract.StringLimit,contextByteLimit=16384,
-                rule="Value snapshots only. Explicit [] is empty. Missing, null and references rejected. Order and duplicates retained. Use .Length or [0] through [127]. Guard indexes with ?: for short arrays. Named output required."},outputs="Optional trailing outputs [{name,type,expression}], 4 total parameters including inputs. Each expression reads inputs only. For edits inspect the function ID.",type="int or bool",
+                rule="Value snapshots only. Explicit [] is empty. Missing, null and references rejected. Order and duplicates retained. Use .Length or [0] through [127]. Guard indexes with ?: for short arrays. For one array input, return that type using the input or an explicit initializer such as new int[] { values[0] }. Otherwise supply named outputs."},outputs="Optional trailing outputs [{name,type,expression}], 4 total parameters including inputs. Each expression reads inputs only. For edits inspect the function ID.",type="int, bool or the input array type",
             expression="Single return expression without return or semicolon. Named inputs, decimal int, true/false, (), + - * comparisons ! && || ?:, up to 512 characters.",
             effect="Public declaration, common implementation and import only. No call, screen, entry body change or execution. Owner review required."}:null;
 
@@ -294,13 +294,13 @@ internal sealed partial class TargetCollaborationProbe
     {
         lock(gate){
             if(functions==null||!McpName(name)||root!=(functions.WidgetRoot??functions.Anchor)||expression.Any(char.IsControl)||
-                functions.WidgetRoot==null&&(type is not ("int" or "bool")||parameters.ValueKind!=JsonValueKind.Array||
+                functions.WidgetRoot==null&&(type is not ("int" or "bool")&&!ValueArrayContract.Supports(type)||parameters.ValueKind!=JsonValueKind.Array||
                     parameters.EnumerateArray().Any(p=>p.GetProperty("type").GetString() is not ("int" or "bool")&&!ValueArrayContract.Supports(p.GetProperty("type").GetString()))))
                 throw new InvalidOperationException("Confirmed widget and typed expression required");
             var spec=FunctionCreation.Expressions(parameters,outputs,expression);
             if(parameters.EnumerateArray().Any(p=>ValueArrayContract.Supports(p.GetProperty("type").GetString()))&&
-               (outputs is null||!CurrentHomeTargets().Any(ValueArrayContract.Target)))
-                throw new InvalidOperationException("Named outputs and a compatible target required");
+               (outputs is null&&!ValueArrayContract.Supports(type)||!CurrentHomeTargets().Any(ValueArrayContract.Target)))
+                throw new InvalidOperationException("Named outputs or matching array return and a compatible target required");
             var declaration=JsonSerializer.SerializeToElement(new{parameters=spec.Parameters,returns=type,source=spec.Body});
             return CaptureNativeMcp("widget-function",functions.Marker(name),adopt==null?declaration:
                 JsonSerializer.SerializeToElement(new{declaration,adopt}),revision);

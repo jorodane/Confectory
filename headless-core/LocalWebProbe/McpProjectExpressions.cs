@@ -56,7 +56,7 @@ internal sealed partial class FunctionCreation
            f.Name!=name||composed.ContainsKey(Qualified(name))||get(Marker(name)) is not {Version:1}||
            get(ContractTarget(name)) is not {Version:1} contract||contract.Value.GetString()!=f.Signature.Format()||
            get(ImportTarget(name)) is not {Version:1} import||import.Value.GetString()!=ImportText(name,f.Signature)||
-           f.Signature.Return is not ("int" or "bool")||f.Signature.Args.Any(a=>!ExpressionPin(a)||a.Name=="calls")||
+           f.Signature.Return is not ("int" or "bool")&&!ArrayReturn(f.Signature)||f.Signature.Args.Any(a=>!ExpressionPin(a)||a.Name=="calls")||
            get(t) is not {} body||!ExpressionBody(f.Signature,body.Value.GetString()!))return null;
         return f.Signature;
     }
