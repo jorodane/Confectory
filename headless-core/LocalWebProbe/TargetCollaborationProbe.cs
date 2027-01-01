@@ -2529,7 +2529,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             .Order(StringComparer.Ordinal).ToArray():[];
         return Results.Json(new{revision=journal.Revision,links,uiDocuments,newParents,
             gameCalls=choose&&functions!=null&&selected.Any(functions.IsGameRoot)?
-                functions.BindingSpec(journal,t=>McpTargetVisible(session.Role,t),true,owner:true,siteVisible:t=>FlowVisible(session.Role,t)):null,
+                functions.BindingSpec(journal,t=>McpTargetVisible(session.Role,t),true,owner:true,siteVisible:t=>FlowVisible(session.Role,t),writable:t=>MayWrite(session,t)):null,
             buttonActions=choose&&creation?.FixedView(WidgetLayouts.Button,journal)!=null?
                 Widgets!.ButtonActions.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             buttonParents=choose?Widgets!.ButtonParents.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
@@ -3215,7 +3215,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {
             var role=McpRole();var ids=role.Read.Where(id=>(after is null||StringComparer.Ordinal.Compare(id,after)>0)&&McpDocumentVisible(role,id))
                 .Order(StringComparer.Ordinal).Take(65).ToArray();
-            return new{revision=journal.Revision,methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{
+            return new{revision=journal.Revision,methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t),writable:t=>MayWrite(new Session("",role),t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{
                 var e=Describe(role,id);return new{id,kind=e.Kind,name=e.DisplayName??id.Split("::").Last(),sourcePack=e.Owner,
                     canPropose=!readOnly&&(journal.Targets(id).Any(target=>McpTargetVisible(role,target)&&McpProposalKind(target) is not null)||
                         e.Kind=="schema"&&creation?.McpReusable(id,journal) is not null)};
@@ -4441,7 +4441,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         else if(p.Awaiting.Count==0)Ready(p);
         return Results.Ok();
     }
-    object? Graph(RevisionTarget target, JsonElement value) =>blueprints.Graph(target,journal) is { } graph?presentation.ProjectGraph(target.ObjectId,graph,journal):null;
+    object? Graph(RevisionTarget target, JsonElement value) =>blueprints.Graph(target,journal) is { } graph?presentation.ProjectGraph(target.ObjectId,functions?.DocumentGraph(graph)??graph,journal):null;
     long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
     bool Valid(RevisionTarget target,JsonElement value) =>
@@ -5065,7 +5065,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
            (p.WorkerReview==null||FunctionCreation.LinearCalls(sequence))&&
            ((p.WorkerReview==null&&(!FunctionCreation.LinearCalls(sequence)||input.LinearRevision!=journal.Revision))||!WidgetOwner(author.Role)||
             functions!.GameWidgets!=Widgets||functions.BindingSpec(journal,t=>McpTargetVisible(author.Role,t),true)==null||
-            functions.WidgetFunctionPlan(target,stored,journal.Contains,t=>McpTargetVisible(author.Role,t))==null))
+            functions.WidgetFunctionPlan(target,stored,journal.Contains,t=>McpTargetVisible(author.Role,t),t=>MayWrite(author,t))==null))
         {Cancel(p);return Results.Conflict(new{error="순차 함수의 입력·호출 또는 권한이 바뀌었습니다. 다시 확인하세요."});}
         var providerName=functions?.ProviderMarker(target);
         var semanticMarker=semantic?.Marker(target);

@@ -186,7 +186,7 @@ internal sealed partial class TargetCollaborationProbe
                 if(functions is null||(functions.WidgetRoot==null
                     ?!IndependentDeclaration(role)
                     :!WidgetOwner(role)||functions.GameWidgets!=Widgets||functions.BindingSpec(journal,t=>McpTargetVisible(role,t),true)==null)||
-                    functions.WidgetFunctionPlan(target,value,journal.Contains,t=>McpTargetVisible(role,t)) is not {} declaration||
+                    functions.WidgetFunctionPlan(target,value,journal.Contains,t=>McpTargetVisible(role,t),t=>MayWrite(author,t)) is not {} declaration||
                     !MayWrite(author,target)||!reservations.Available(target,journal.Contains))return null;
                 changes=declaration;targets=[BasisOf(changes[0])];basis=Basis(target);affected=Affected(target);
                 subject=changes[1].Target.ObjectId;

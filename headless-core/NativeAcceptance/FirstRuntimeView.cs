@@ -355,7 +355,7 @@ sealed partial class Scenarios
                 }
                 await Return();await Verify(2,lists?"[Station] = 130":"[Station] = 57");await Painted();
                 await game.KeyPress("Enter","Enter",13);await game.Wait("job.frame.inputAck===3");
-                await Return();await Verify(4,lists?"[Station] = 372":"[Station] = 259");await Painted();
+                await Return();await Verify(4,lists?"[Station] = 374":"[Station] = 259");await Painted();
             }
             else if(typed){
                 var r=await game.Eval("canvas.getBoundingClientRect().toJSON()");
@@ -390,8 +390,8 @@ sealed partial class Scenarios
         async Task<JsonNode> Widget()=>(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
         string root=widget["root"].S(),ns=root.Split("::")[0]+"::",owner=ns+"Actor",team=ns+"Team",world=ns+"World";
         await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=2,schema="Stats",name="Actor",
-            fieldTypes=lists?(object)new{Count="int",Values="int[]"}:new{Count="int"},
-            values=lists?(object)new{Count=91,Values=new[]{91}}:new{Count=91}}),3,true);
+            fieldTypes=lists?(object)new{Count="int",Values="int[]",Mirror="int[]"}:new{Count="int"},
+            values=lists?(object)new{Count=91,Values=new[]{91},Mirror=new[]{93}}:new{Count=91}}),3,true);
         var target=(await Inspect(owner))["referenceTarget"]!;
         var link=new JsonObject{["$ref"]=owner};
         if(lists)
@@ -407,8 +407,8 @@ sealed partial class Scenarios
         Task<JsonNode> Declare(int revision,string name,object reference,bool refused=false)=>
             client.Tool("workspace_stage_function",new{scopeId,projectId,revision,site,name,reference},refused);
         object Supplier(string id,string schema,object values)=>new{operation="supply",owner=id,schema=ns+schema,lifetime="run",values};
-        await review(await Declare(5,"Alpha",Supplier(owner,"Stats",lists?new{Count=17,Values=new[]{2,7,9}}:new{Count=17})),6,true);
-        await review(await Declare(6,"Beta",Supplier(owner,"Stats",lists?new{Count=5,Values=new[]{11,12,13,14}}:new{Count=5})),7,true);
+        await review(await Declare(5,"Alpha",Supplier(owner,"Stats",lists?new{Count=17,Values=new[]{2,7,9},Mirror=new[]{88}}:new{Count=17})),6,true);
+        await review(await Declare(6,"Beta",Supplier(owner,"Stats",lists?new{Count=5,Values=new[]{11,12,13,14},Mirror=new[]{99}}:new{Count=5})),7,true);
         var a=new{supplier=ns+"Alpha"};var b=new{supplier=ns+"Beta"};
         await Declare(7,"Party",Supplier(team,"Group",new{Roster=new[]{link}}),true);
         await Declare(7,"Party",Supplier(team,"Group",new{Member=new[]{a}}),true);
@@ -513,8 +513,8 @@ sealed partial class Scenarios
             await client.Tool("workspace_stage_function",incompatible,true);
             await review(await client.Tool("workspace_stage_function",arrange),20,true);
             var stats=await Offers(owner);
-            JsonObject ReadValues(string supplier){
-                var row=stats["receivers"]!.AsArray().Single(x=>x!["supplier"].S()==ns+supplier&&x["field"].S()=="Values")!;
+            JsonObject ReadValues(string supplier,string field="Values"){
+                var row=stats["receivers"]!.AsArray().Single(x=>x!["supplier"].S()==ns+supplier&&x["field"].S()==field)!;
                 var read=new JsonObject{["operation"]="read",["owner"]=owner,["schema"]=stats["schema"].S()};
                 foreach(string key in new[]{"field","supplier","fieldHash","version","route"})read[key]=row[key]!.DeepClone();
                 return read;
@@ -522,14 +522,13 @@ sealed partial class Scenarios
             var alpha=ReadValues("Alpha");
             await review(await Declare(20,"Original",alpha),21,true);
             await review(await Declare(21,"Other",ReadValues("Beta")),22,true);
-            var transform=stats["methods"]!.AsArray().Single(x=>x!["supplier"].S()==ns+"Alpha"&&x["method"]!["function"].S()==ns+"Resequence")!;
+            var transform=stats["methods"]!.AsArray().Single(x=>x!["supplier"].S()==ns+"Alpha"&&x["route"].S()==alpha["route"].S()&&x["method"]!["function"].S()==ns+"Resequence")!;
             That(transform["writes"]!.AsArray().Single().S()=="$return","Wrong array destination");
             alpha["operation"]="method";alpha["method"]=transform["method"]!.DeepClone();
             bad=alpha.DeepClone();bad["supplier"]=ns+"Beta";await Declare(22,"Preview",bad,true);
             bad=alpha.DeepClone();bad["method"]!["write"]="values";await Declare(22,"Preview",bad,true);
             await review(await Declare(22,"Preview",alpha),23,true);
-            alpha["method"]!["write"]="$return";
-            await review(await Declare(23,"Replace",alpha),24,true);
+            await review(await Declare(23,"Stored",ReadValues("Alpha","Mirror")),24,true);
             Console.WriteLine("INSTANCE checked array contracts, bounds, supplier route, read and write");
         }else{
             // A single ordinary grouped cell body, shared by two instances.
@@ -589,9 +588,14 @@ sealed partial class Scenarios
                 return new{cell,id=f["id"].S(),signature=f["signature"].S(),arguments};
             }
             object Fold(string cell,string scores,string seed)=>Apply(cell,"Fold",new{scores=Pin(scores),seed=Pin(seed)});
+            var stores=readers.Single(x=>x!["id"].S()==ns+"Preview")!["stores"]!.AsArray();
+            That(stores.Count==2&&stores.All(p=>p!["supplier"].S()==ns+"Alpha"&&p["pin"].S()=="$return"&&p["type"].S()=="int[]"),
+                "Extra instance, wrong field type or missing store");
+            var preview=Parse(J(Call("step_swap","Preview",new{})));
+            preview["outputStore"]=stores.Single(p=>p!["field"].S()=="Values")!.DeepClone();
             // Fold the snapshot from BEFORE the write, the returned value,
             // a second transform on the new state and the independent Beta.
-            // First visit: 35 + 18 + 16 + 11 + 50. Next: 279 + 16 + 11 + 16 + 50.
+            // First visit: 35 + 18 + 16 + 11 + 50. Next: 279 + 18 + 16 + 11 + 50. Alpha.Values stays unchanged.
             await Chain(25,"Backward",Call("step_before","Points",new{index=Number(1),fallback=input}),
                 Call("step_change","Update",new{index=Number(0),value=input}),
                 Call("step_bad","Update",new{index=Pin("step_change"),value=Number(999)}),
@@ -603,8 +607,8 @@ sealed partial class Scenarios
                 Call("step_fold","Total",new{seed=Pin("step_saved")}),
                 Sum("step_sum","step_before","step_after"),Sum("step_both","step_sum","step_check"),
                 Sum("step_total","step_both","step_fold"),
-                Call("step_old","Original",new{}),Call("step_swap","Preview",new{}),
-                Call("step_new","Original",new{}),Call("step_other","Other",new{}),
+                Call("step_old","Original",new{}),preview,
+                Call("step_new","Stored",new{}),Call("step_other","Other",new{}),
                 Apply("step_again","Resequence",new{values=Pin("step_new")}),
                 Fold("step_prior","step_old","step_total"),Fold("step_result","step_swap","step_prior"),
                 Fold("step_next","step_again","step_result"),Fold("step_end","step_other","step_next"));
@@ -633,6 +637,18 @@ sealed partial class Scenarios
             JsonNode Chain(JsonNode data,string name)=>data["compositions"]!.AsArray().Single(x=>x!["id"].S()==ns+name)!;
             var data=await Widget();var chain=Chain(data,"Backward");
             var control=data["controls"]!.AsArray().Single(c=>c!["screen"].S()!=root)!;
+            if(lists){
+                var binding=chain["calls"]!.AsArray().Single(c=>c!["cell"].S()=="step_swap")!["outputStore"]!;
+                foreach(var (key,value) in new[]{("supplier",ns+"Beta"),("route",ns+"Beta.Values"),("owner",team),
+                    ("fieldHash","stale"),("field","Count"),("pin","values"),("type","bool[]"),("version","0")}){
+                    var altered=chain["calls"]!.DeepClone().AsArray();
+                    altered.Single(c=>c!["cell"].S()=="step_swap")!["outputStore"]![key]=value;
+                    await client.Tool("workspace_stage_function",new{scopeId,projectId,site=root,revision=29,name="Backward",
+                        function=ns+"Backward",signature=chain["signature"].S(),type="int",calls=altered},true);
+                }
+                That(binding["field"].S()=="Values","Lost approved output");
+                Console.WriteLine("INSTANCE rejected supplier, route, owner, hash, field, pin, type and version mismatches");
+            }
             if(!lists)foreach(var receiver in new[]{"Leader","Raise"}){
                 var provider=Chain(data,"Adjust");
                 var altered=provider["calls"]!.DeepClone().AsArray();
@@ -663,7 +679,10 @@ sealed partial class Scenarios
                 var source=LayoutElement("#linear-source-step_result-scores");
                 await page.Wait(source+"?.value==='node:step_swap'");
                 await FlowPointer(page,LayoutElement("[data-source-grip=step_swap]"),"array result");
-                var storeArray=LayoutElement("[data-store-target$='::Replace']");
+                var storeArray=LayoutElement("[data-store-target$='/field:Mirror']");
+                await page.Wait(LayoutElement("[data-store-target$='/field:Values'][aria-current=true]"));
+                await page.Fill(LayoutElement("[aria-label='저장 대상 검색']"),"Mirror");
+                await page.Wait(ChainInside("document.querySelectorAll('[data-store-target]:not([hidden])').length===1"));
                 await page.Wait(storeArray);
                 await page.Wait(ChainInside("!document.querySelector('[data-output-create-local]')"));
                 await page.Capture(Path.Combine(tools.Evidence,"property-array.png"));
@@ -672,22 +691,27 @@ sealed partial class Scenarios
                 await FlowPointer(page,LayoutElement("[data-output-store=none]"),"detach array");
                 await FlowPointer(page,LayoutElement("[data-restore-sequence]"),"restore array");
                 await page.Wait(source+"?.value==='node:step_swap'");
-                expected.AsArray().Single(x=>x!["cell"].S()=="step_swap")!["id"]=ns+"Replace";
+                expected.AsArray().Single(x=>x!["cell"].S()=="step_swap")!["outputStore"]=
+                    readers.Single(x=>x!["id"].S()==ns+"Preview")!["stores"]!.AsArray().Single(p=>p!["field"].S()=="Mirror")!.DeepClone();
             }else{
                 const string select="#linear-property-step_change";
                 await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Follow"));
                 await page.Fill(LayoutElement(select),ns+"Preview");
                 async Task Output()=>await FlowPointer(page,LayoutElement("[data-source-grip=step_change]"),"return");
                 await Output();
-                await page.Wait(LayoutElement("[data-store-target$='::Raise']"));
+                await page.Wait(LayoutElement("[data-store-target$='/field:Count']"));
                 await page.Capture(Path.Combine(tools.Evidence,"property-output.png"));
-                await FlowPointer(page,LayoutElement("[data-store-target$='::Raise']"),"write Beta");
+                await FlowPointer(page,LayoutElement("[data-store-target$='/field:Count']"),"write Beta");
                 await Output();
                 await FlowPointer(page,LayoutElement("[data-output-store=none]"),"detach");
                 await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Preview"));
                 await FlowPointer(page,LayoutElement("[data-restore-sequence]"),"restore method");
-                await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Raise"));
-                expected[1]!["id"]=ns+"Raise";
+                await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Preview"));
+                var stores=readers.Single(x=>x!["id"].S()==ns+"Preview")!["stores"]!.AsArray();
+                That(stores.Single()!["route"].S().Contains(".Roster[1]")&&stores.Single()!["route"].S().EndsWith("Beta.Count"),
+                    "Same owner sibling accepted");
+                expected[1]!["id"]=ns+"Preview";
+                expected[1]!["outputStore"]=stores.Single()!.DeepClone();
             }
             int beforeSave=at+3;
             That(Frames(store).Count==beforeSave&&JsonNode.DeepEquals(chain["calls"],Chain(await Widget(),"Backward")["calls"]),"Draft escaped");
@@ -699,7 +723,8 @@ sealed partial class Scenarios
             await ReviewPanel(page,true);
             Console.WriteLine(lists?"INSTANCE dynamic index 1, array return, detach, Undo, paired Save r30":"INSTANCE grouped Adjust, selected Beta, return write, detach, Undo, paired Save r22");
         }
-        if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Values"}))["value"]![0].I()==91,
+        if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Values"}))["value"]![0].I()==91&&
+            (await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Mirror"}))["value"]![0].I()==93,
             "Receiver changed the declaration array");
         if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=team,field="Scores"}))["value"]![0].I()==91,
             "Supply changed the declaration array");

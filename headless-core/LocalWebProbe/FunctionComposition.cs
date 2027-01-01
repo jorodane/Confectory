@@ -8,8 +8,9 @@ internal sealed partial class FunctionCreation
 {
     // A creation receipt, not a runtime evaluator. Resolve against the same
     // approved imports as a button. The builder receives native call cells.
-    internal sealed record Callee(string Id,FunctionSignature Signature,string Declaration,FrameProvider? Frame=null,string? OnCompletionOf=null,string? LocalMode=null,ReadPort? Receiver=null,ScopeDispatch? ReceiverScope=null)
+    internal sealed record Callee(string Id,FunctionSignature Signature,string Declaration,FrameProvider? Frame=null,string? OnCompletionOf=null,string? LocalMode=null,ReadPort? Receiver=null,ScopeDispatch? ReceiverScope=null,OutputAdapter? Store=null)
     {
+        internal string NativeId=>Store?.Id??Id;
         internal string? Mode=>Frame?.Mode??LocalMode;
     }
     internal sealed record Composition(Callee First,Callee Second,string? Input,Callee? Join=null,
@@ -35,15 +36,15 @@ internal sealed partial class FunctionCreation
         }
         internal string? Mode=>First.Mode;
         internal IEnumerable<Callee> Steps=>Sites.Select(s=>s.Function).Concat(Layout?.Imports??[]);
-        IEnumerable<Callee> Declarations=>Steps.Where(x=>!x.Id.StartsWith("$local:",StringComparison.Ordinal)).DistinctBy(s=>s.Id,StringComparer.Ordinal);
-        internal Dictionary<string,string> Contracts=>Declarations.ToDictionary(s=>s.Id,s=>s.Declaration,StringComparer.Ordinal);
+        IEnumerable<Callee> Declarations=>Steps.Where(x=>!x.Id.StartsWith("$local:",StringComparison.Ordinal)).DistinctBy(s=>s.NativeId,StringComparer.Ordinal);
+        internal Dictionary<string,string> Contracts=>Declarations.ToDictionary(s=>s.NativeId,s=>s.Declaration,StringComparer.Ordinal);
         internal IReadOnlyDictionary<string,string> ReceiverBindings=>Declarations.Where(c=>c.ReceiverScope!=null).ToDictionary(c=>c.Id,c=>c.ReceiverScope!.Owner,StringComparer.Ordinal);
         internal string Imports=>string.Concat(Declarations.Select(c=>
-            $"import {c.Id} as {FeatureBlueprint.ImportAlias(c.Id)} {c.Signature.Format(false)}{(c.ReceiverScope is {} scope?" in "+scope.Owner:"")}; "));
+            $"import {c.NativeId} as {FeatureBlueprint.ImportAlias(c.NativeId)} {c.Signature.Format(false)}{(c.ReceiverScope is {} scope?" in "+scope.Owner:"")}; "));
         internal object[] Review()=>Sites.Select(site=>(object)new{
             localFunctions=site.Cell==Linear?.First().Cell?Layout?.LocalFunctions:null,
             localFunctionId=Layout?.LocalCalls.TryGetValue(site.Cell,out var def)==true?StringAt(def,"id"):null,
-            cell=site.Cell,locals=site.Cell==Linear?.First().Cell?Layout?.Declarations:null,layout=site.Cell==Linear?.First().Cell?Layout?.Document:null,site.Function.Id,site.Function.Receiver,site.Function.ReceiverScope,site.Function.OnCompletionOf,frameMode=site.Function.Mode,signature=site.Function.Signature.Format(),
+            cell=site.Cell,locals=site.Cell==Linear?.First().Cell?Layout?.Declarations:null,layout=site.Cell==Linear?.First().Cell?Layout?.Document:null,site.Function.Id,site.Function.Receiver,outputStore=site.Function.Store?.Binding,site.Function.ReceiverScope,site.Function.OnCompletionOf,frameMode=site.Function.Mode,signature=site.Function.Signature.Format(),
             // A group or merge result has no call occurrence of its own.
             // Keep these additional bindings on the layout's first record.
             blockExports=Layout!=null&&site.Cell==Linear![0].Cell?
@@ -73,7 +74,7 @@ internal sealed partial class FunctionCreation
                         id=="second"&&p.Name==Input?new JsonObject{["node"]="first"}:
                         new JsonObject{["input"]=(id=="guard"?"g":id=="first"||Guard!=null?"a":"b")+index++};
                 nodes.Insert(0,new JsonObject{["id"]=id,["kind"]="call",["control"]="next",
-                    ["intent"]="Call "+call.Id,["feature"]=call.Id,
+                    ["intent"]="Call "+call.Id,["feature"]=call.NativeId,
                     ["signature"]=FeatureBlueprint.SignatureDocument(call.Signature),["arguments"]=args});
                 edges.Insert(0,new JsonObject{["from"]=id,["port"]="next",["to"]=next});
             }
@@ -324,7 +325,7 @@ internal sealed partial class FunctionCreation
             Bindings:maps,Linear:slots,Exports:named?exports.Clone():null,Layout:lower?tree:null));
     }
 
-    Definition? Compose(JsonElement request,Func<RevisionTarget,bool>? visible=null,string? replacing=null)
+    Definition? Compose(JsonElement request,Func<RevisionTarget,bool>? visible=null,string? replacing=null,Func<RevisionTarget,bool>? writable=null)
     {
         if(installed==null||!ProjectWidgetScope||!Shape(request,"calls","type")||
             request.GetProperty("calls") is not {ValueKind:JsonValueKind.Array} steps||steps.GetArrayLength() is <1 or >MaxCalls)return null;
@@ -373,7 +374,13 @@ internal sealed partial class FunctionCreation
             }else if(linear&&Readable(id,visible,out var projection)){
                 if(replacing!=null&&projection.Reference!.Port!.Method is {} method&&
                    Dependencies(method.Function,visible,replacing,provider:true)==null)return null;
-                result=new(id,projection.Signature,FeatureSource(id.Split("::").Last(),projection.Signature),Receiver:projection.Reference!.Port);
+                OutputAdapter? store=null;
+                if(step.TryGetProperty("outputStore",out var binding)){
+                    if(step.TryGetProperty("localFunctionId",out _)||
+                       (store=BindOutput(id,projection,binding,visible,writable))==null)return null;
+                    keys.Add("outputStore");
+                }
+                result=new(id,projection.Signature,FeatureSource(store?.Function.Name??id.Split("::").Last(),projection.Signature),Receiver:projection.Reference!.Port,Store:store);
             }else if(packCalls.TryGetValue(id,out var pack)){
                 keys.Add("packVersion");
                 if(referenceCalls.ContainsKey(id)||!linear&&pack.Signature.Args.Any(a=>a.IsOut)||StringAt(step,"packVersion")!=pack.Version||visible?.Invoke(EntryBody)==false)return null;

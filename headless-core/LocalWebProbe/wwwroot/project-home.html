@@ -7415,7 +7415,7 @@ $('mcp-review-open').onclick=()=>{
 };
 function reviewValue(value){return typeof value==='string'?value:typeof value==='boolean'?(value?'참 (true)':'거짓 (false)'):JSON.stringify(value)}
 function appendCallLayout(parent,calls,definition=null){
-  const layout=calls?.[0]?.layout??(definition||calls?.[0]?.locals||calls?.[0]?.localFunctions||calls?.some?.(c=>c.receiverScope)?calls.map(x=>x.cell):null);
+  const layout=calls?.[0]?.layout??(definition||calls?.[0]?.locals||calls?.[0]?.localFunctions||calls?.some?.(c=>c.receiverScope||c.outputStore)?calls.map(x=>x.cell):null);
   if(!Array.isArray(layout))return;
   const steps=new Map(calls.map(x=>[x.cell,x]));
   const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';
@@ -7435,6 +7435,10 @@ function appendCallLayout(parent,calls,definition=null){
     if(c.localFunctionId)lines.push(indent+'  지역 함수 '+c.localFunctionId);
     if(c.onCompletionOf)lines.push(indent+'  완료 시 · '+c.onCompletionOf);
     lines.push(indent+'['+id+'] '+c.id+' '+c.signature+(c.packVersion?' · 팩 '+c.packVersion:''));
+    if(c.outputStore){
+      const s=c.outputStore;
+      lines.push(indent+'  '+(s.pin==='$return'?'반환':s.pin)+' → '+s.route+' · '+s.type+' · 실행 중 쓰기');
+    }
     if(c.receiverScope){
       const r=c.receiverScope;
       lines.push(indent+'  수신자 '+r.owner+' · '+(r.owner===r.origin?'직접 제공':'상속 '+r.origin)+' → '+r.implementation);

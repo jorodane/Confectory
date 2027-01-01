@@ -84,7 +84,7 @@ internal sealed partial class FunctionCreation
             if(writable?.Invoke(key)==false||(get(key)?.Version??0)!=v||
                MapGraph(current,row.GetProperty("uses"),id,next) is not {} calls)return null;
             var command=JsonSerializer.SerializeToElement(new{revision,signature=StringAt(row,"signature"),calls});
-            if(projection.PlanRewire(key,command,revision,get,visible==null?null:Access,true) is not [var edit,var graph])return null;
+            if(projection.PlanRewire(key,command,revision,get,visible==null?null:Access,true,writable) is not [var edit,var graph])return null;
             result.Add(edit with{Value=JsonSerializer.SerializeToElement(new{revision,signature=StringAt(row,"signature"),calls,adopt=row})});
             result.Add(graph);
         }

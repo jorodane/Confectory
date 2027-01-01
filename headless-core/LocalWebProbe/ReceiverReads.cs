@@ -102,7 +102,7 @@ internal sealed partial class FunctionCreation
     // One callable projection for object editors, discovery and composition.
     // The confirmed receiver owns the method. An ordinary referenced object,
     // its container and the provider pack do not acquire one by association.
-    internal object[] Readers(Func<RevisionTarget,bool> visible,string? owner=null)=>references.Keys
+    internal object[] Readers(Func<RevisionTarget,bool> visible,string? owner=null,Func<RevisionTarget,bool>? writable=null)=>references.Keys
         .Where(id=>(owner==null||references[id].Reference?.Owner==owner)&&Readable(id,visible,out _))
         .Order(StringComparer.Ordinal).Select(id=>{
             var d=references[id];
@@ -112,7 +112,8 @@ internal sealed partial class FunctionCreation
             var dependencies=method!=null&&composed.ContainsKey(method.Function)?
                 Dependencies(method.Function,visible,provider:true)!.Append(method.Function).ToArray():null;
             var port=d.Reference.Port;
-            return (object)new{id,provider,dependencies,sources=port.List?.SelectsSource==true?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
+            return (object)new{id,provider,dependencies,stores=writable==null?null:
+                OutputStores(d,visible,writable).Select(s=>s.Binding).ToArray(),sources=port.List?.SelectsSource==true?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
                 inputs=d.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
                 outputs=d.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),receiver=d.Reference!.Port};
         }).ToArray();

@@ -13836,6 +13836,12 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         n.write===m.write;
     });
   }
+  // Only a run-bound method has a current receiver. Its projection
+  // supplies the exact readable, writable fields for this output.
+  function propertyStores(cell,pin){
+    if(!cell||cell.localFunctionId)return [];
+    return (fn(cell.id)?.stores||[]).filter(p=>p.pin===pin);
+  }
   function propertyLabel(f){
     const p=f.receiver;
     return (p.route||p.supplier+' · '+p.field)+' · '+p.type+' · '+f.id.split('::').at(-1);
@@ -13851,12 +13857,15 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     const writes=[];
     for(let i=index+1;list[i]?.set;i++)if(list[i].value?.node===key)writes.push(list[i]);
     const [id,pin='$return']=key.split('.'),cell=list[index]===id&&steps.find(c=>c.cell===id);
-    const variants=propertyCalls(cell,true),bound=variants.find(f=>f.id===cell?.id)?.receiver.method.write;
-    const linked=bound===pin,detach=variants.find(f=>f.receiver.method.write==='$none');
-    function chooseProperty(f){
+    const variants=propertyCalls(cell,true),bound=cell?.outputStore?.pin??variants.find(f=>f.id===cell?.id)?.receiver.method.write;
+    const linked=bound===pin,detach=cell?.outputStore?fn(cell.id):variants.find(f=>f.receiver.method.write==='$none');
+    function chooseProperty(f,target){
       if(!handle.isConnected||!menu.matches(':popover-open'))return;
       close();
-      if(cell.id!==f.id)mutate(()=>{cell.id=f.id});
+      if(cell.id!==f.id||JSON.stringify(cell.outputStore)!==JSON.stringify(target))mutate(()=>{
+        cell.id=f.id;
+        if(target)cell.outputStore=structuredClone(target);else delete cell.outputStore;
+      });
       $('linear-property-'+id)?.focus({preventScroll:true});
     }
     const current=writes.length===1?writes[0]:null;
@@ -13916,11 +13925,23 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       choose.dataset.storeTarget=variable.id;menu.append(choose);
     }
     // Changing the write of another pin would silently detach it.
-    if(linked||bound==='$none')for(const f of variants.filter(f=>f.receiver.method.write===pin)){
-      const choose=button('이 객체의 속성 · '+propertyLabel(f),()=>chooseProperty(f));
-      choose.dataset.storeTarget=f.id;
-      if(f.id===cell.id)choose.setAttribute('aria-current','true');
-      menu.append(choose);
+    if(linked||bound==='$none'){
+      const reader=bound==='$none'?fn(cell.id):detach;
+      const fields=reader?propertyStores({id:reader.id},pin):[];
+      for(const field of fields){
+        const choose=button('이 객체의 속성 · '+field.field+' · '+field.type+' · '+field.route,()=>chooseProperty(reader,field));
+        choose.dataset.storeTarget=field.fieldId;
+        if(linked&&(cell.outputStore?.fieldId??fn(cell.id).receiver.fieldId)===field.fieldId)choose.setAttribute('aria-current','true');
+        menu.append(choose);
+      }
+      // Fresh receivers and old declarations with a built-in write
+      // have no editable per-occurrence store. Retain their exact ABI.
+      if(!fields.length)for(const f of variants.filter(f=>f.receiver.method.write===pin)){
+        const choose=button('이 객체의 속성 · '+propertyLabel(f),()=>chooseProperty(f));
+        choose.dataset.storeTarget=f.id;
+        if(f.id===cell.id)choose.setAttribute('aria-current','true');
+        menu.append(choose);
+      }
     }
     if(uses.querySelector('button'))menu.append(button('사용 위치로 이동',()=>{close();uses.querySelector('button')?.click()}));
     function place(){
@@ -13937,7 +13958,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     summary.className='blueprint-edge';summary.dataset.valueSource=key;
     const writable=site&&
       (['int','bool','string'].includes(site.type)||site.type?.endsWith('[]')&&
-        propertyCalls(steps.find(c=>c.cell===key),true).some(f=>f.receiver.method.write==='$return'))&&!steps.some(s=>s.onCompletionOf===key.split('.')[0]);
+        (propertyStores(steps.find(c=>c.cell===key),'$return').length||propertyCalls(steps.find(c=>c.cell===key),true).some(f=>f.receiver.method.write==='$return')))&&!steps.some(s=>s.onCompletionOf===key.split('.')[0]);
     const handle=button('⠿ '+label,()=>writable?outputMenu(handle,key,site,uses):uses.querySelector('button')?.click());
     handle.title=(writable?'저장 대상 선택':'사용 위치로 이동')+' · 입력이나 공개 출력에 끌어 연결';handle.dataset.sourceGrip=key;
     if(writable)handle.setAttribute('aria-haspopup','dialog');
@@ -14566,7 +14587,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         // downstream reference. Input names may differ, ordinals may not.
         const preserve=prior&&next&&prior.inputs.length===next.inputs.length&&
           prior.inputs.every((p,i)=>p.type===next.inputs[i].type&&c.arguments[p.name]);
-        delete c.receiverScope;c.id=pick.value;
+        delete c.receiverScope;
+        if(c.id!==pick.value)delete c.outputStore;
+        c.id=pick.value;
         if(!sameMethod)c.arguments=preserve?Object.fromEntries(next.inputs.map((p,i)=>[p.name,c.arguments[prior.inputs[i].name]])):{};
         delete c.localFunctionId;
         if(fn(c.id)?.local)c.localFunctionId=fn(c.id).local;
@@ -14622,13 +14645,13 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
           property.onchange=()=>{pick.value=property.value;if(pick.value)pick.onchange()};
         }
         info.dataset.receiver=key;
-        info.textContent=receiverCaption(r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
+        info.textContent=receiverCaption(c.outputStore?{...r,method:null}:r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
           (r.list?' · '+listHint(r.list.action,active.sources,r.list.member?.field):r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
-            (r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
+            (c.outputStore?(c.outputStore.pin==='$return'?'반환':c.outputStore.pin)+' → '+c.outputStore.route+' · 실행 중 쓰기':r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
             ' 프로젝트나 초안에는 쓰지 않습니다.':' · 수신자의 초기화된 속성을 읽습니다. 프로젝트 값은 변경하지 않습니다.');
         group.append(info);
       }
-      if(active&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
+      if(active&&!c.outputStore&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
         const local=picker(group,'linear-local-'+key,'지역 함수');
         if(!active.local)local.add(new Option('공개 함수 직접 호출',''));
         for(const d of library.filter(d=>contract(d).feature===c.id)){
@@ -14821,7 +14844,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         throw Error(step.cell+' · 지역 함수의 서명과 실행 방식을 확인하세요. 반복할 때는 복합 셀 본문에 넣으세요.');
       if(step.receiverScope&&!(data.receiverScopes||[]).some(r=>r.function===f.id&&r.receiverScope.binding===step.receiverScope.binding))
         throw Error(step.cell+' · 수신자의 공개 계약을 다시 선택하세요.');
-      return {cell:step.cell,id:f.id,signature:f.signature,...(step.receiverScope?{receiverScope:step.receiverScope}:{}),...(step.localFunctionId?{localFunctionId:step.localFunctionId}:{}),...(f.frame?f.local?{frameMode:f.frame.mode}:{frameContract:f.frame.contract}:{}),
+      if(step.outputStore&&!propertyStores(step,step.outputStore.pin).some(p=>Object.keys(p).every(k=>p[k]===step.outputStore[k])))
+        throw Error(step.cell+' · 현재 수신자의 쓰기 가능한 속성을 다시 선택하세요.');
+      return {cell:step.cell,id:f.id,signature:f.signature,...(step.outputStore?{outputStore:step.outputStore}:{}),...(step.receiverScope?{receiverScope:step.receiverScope}:{}),...(step.localFunctionId?{localFunctionId:step.localFunctionId}:{}),...(f.frame?f.local?{frameMode:f.frame.mode}:{frameContract:f.frame.contract}:{}),
         ...(step.onCompletionOf?{onCompletionOf:step.onCompletionOf}:{}),...(f.packVersion?{packVersion:f.packVersion}:{}),...(i?{}:{parameters}),arguments:args};
     });
     if(exports.length){
@@ -14891,7 +14916,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     try{
       const calls=checkedCalls();
       const same=chain&&JSON.stringify(calls[0].localFunctions)===JSON.stringify(chain.calls[0].localFunctions)&&JSON.stringify(calls[0].locals)===JSON.stringify(chain.calls[0].locals)&&JSON.stringify(calls[0].layout)===JSON.stringify(chain.calls[0].layout)&&exports.every((p,i)=>p.node===chain.calls[0].exports[i].node)&&calls.length===chain.calls.length&&calls.every((c,i)=>{
-        const old=chain.calls[i];return old.receiverScope?.binding===c.receiverScope?.binding&&old.localFunctionId===c.localFunctionId&&old.cell===c.cell&&old.id===c.id&&old.onCompletionOf===c.onCompletionOf&&Object.keys(c.arguments).every(k=>JSON.stringify(c.arguments[k])===JSON.stringify(old.arguments[k]));
+        const old=chain.calls[i];return JSON.stringify(old.outputStore)===JSON.stringify(c.outputStore)&&old.receiverScope?.binding===c.receiverScope?.binding&&old.localFunctionId===c.localFunctionId&&old.cell===c.cell&&old.id===c.id&&old.onCompletionOf===c.onCompletionOf&&Object.keys(c.arguments).every(k=>JSON.stringify(c.arguments[k])===JSON.stringify(old.arguments[k]));
       });
       save.disabled=!!same||!!workerGroup;
       status.textContent=(same?'변경 없음':'저장 전')+' · 호출 '+steps.length+'개 · 저장 '+storeCount+'개 · '+top.at(-1).cell+' → '+top.at(-1).result;
@@ -19305,13 +19330,18 @@ const callFinder=(()=>{
           for(const v of Object.values(cell.pins))visitInputs(v,leaf=>{if(leaf.local)referenced.add(leaf.local)});
           const variables=(graph.calls[0]?.locals||[]).filter(v=>referenced.has(v.id)).map(v=>v.name+' ['+v.id+'] 초기값 '+callValueCaption(v.initial));
           const inside=[],visited=new Set();
+          function store(row){
+            const s=row?.outputStore;
+            if(s)inside.push((s.pin==='$return'?'반환':s.pin)+' → '+s.route+' · '+s.type+' · 실행 중 쓰기');
+          }
+          store(occurrence);
           function traceBody(d){
             if(!d||visited.has(d.id))return;
             visited.add(d.id);inside.push(d.name,d.id,d.frameMode||'동기');
             for(const p of d.parameters||[])inside.push(p.type+' '+p.name);
             for(const p of d.exports||[])inside.push(p.type+' '+p.name+' ← '+p.node);
             for(const c of d.calls||[]){
-              property(c.id);
+              property(c.id);store(c);
               inside.push(c.cell,c.id,...Object.entries(c.arguments).map(([pin,value])=>pin+' ← '+callValueCaption(value)));
               traceBody(graph.calls[0].localFunctions.find(f=>f.id===c.localFunctionId));
             }

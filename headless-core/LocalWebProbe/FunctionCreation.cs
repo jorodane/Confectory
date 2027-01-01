@@ -930,13 +930,20 @@ internal sealed partial class FunctionCreation
         string callerPath=dest(anchorPath);
         byte[] callerPrior=files[callerPath];
         string caller=LegacyRead.Decode(callerPrior);
-        foreach(var item in functions)
+        // Compiler-only specializations have no entry import, declaration
+        // target or context action. Emit only those in the confirmed graphs.
+        var adapters=functions.SelectMany(f=>f.Definition.Chain?.Steps??[])
+            .Select(s=>s.Store).OfType<OutputAdapter>().DistinctBy(a=>a.Id,StringComparer.Ordinal)
+            .OrderBy(a=>a.Id,StringComparer.Ordinal).Select(a=>a.Function);
+        foreach(var item in functions)MaterializeFunction(item,false);
+        foreach(var item in adapters)MaterializeFunction(item,true);
+        void MaterializeFunction(NewFunction item,bool adapter)
         {
             string name=item.Name,id=Qualified(name),impl=Qualified(name+"_Body");
             var signature=item.Definition.Signature;
             if(item.Definition.Bound!=null&&item.Text!=item.Definition.Text)
                 throw new InvalidDataException("Changed module receiver link");
-            if(item.Definition.Reference is {} link)
+            if(!adapter&&item.Definition.Reference is {} link)
             {
                 if(!item.Unbound||item.Text!=Reference(id)?.Text||signature.Format()!=Reference(id)?.Signature.Format())
                     throw new InvalidDataException("Changed reference implementation");

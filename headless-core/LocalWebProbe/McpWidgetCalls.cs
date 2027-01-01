@@ -55,10 +55,10 @@ internal sealed partial class FunctionCreation
             }
     }
 
-    internal RevisionChange[]? WidgetFunctionPlan(RevisionTarget target,JsonElement value,Func<RevisionTarget,bool> contains,Func<RevisionTarget,bool>? visible=null)
+    internal RevisionChange[]? WidgetFunctionPlan(RevisionTarget target,JsonElement value,Func<RevisionTarget,bool> contains,Func<RevisionTarget,bool>? visible=null,Func<RevisionTarget,bool>? writable=null)
     {
         if(BlueprintMarker(target))
-            return installed!=null&&Compose(value,visible)!=null&&Plan(target,value,contains) is {Length:5} chain?chain:null;
+            return installed!=null&&Compose(value,visible,writable:writable)!=null&&Plan(target,value,contains) is {Length:5} chain?chain:null;
         if(MarkerName(target) is not {} name||target!=Marker(name)||
             Read(Qualified(name),value) is not {} def||def.Signature.Args.Count is <1 or >4||
             !(Primitive(def.Signature.Return)||ArrayReturn(def.Signature))||def.Signature.Args.Any(a=>a.Mode!=null&&!a.IsOut||!(Primitive(a.Type)||ExpressionPin(a))||

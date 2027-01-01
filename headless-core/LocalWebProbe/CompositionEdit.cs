@@ -14,18 +14,18 @@ internal sealed partial class FunctionCreation
         IsRewire(t)&&(Shape(value,"revision","signature","calls","adopt")||Shape(value,"revision","signature","calls")||
             Shape(value,"revision","signature","localEdit")||Shape(value,"revision","signature","localEdit","calls"))||
         NewGraph(t) is {} key&&composed.ContainsKey(Qualified(key))&&value.ValueKind==JsonValueKind.String;
-    Definition? Replacement(string id,JsonElement calls,Func<RevisionTarget,bool>? visible=null)
+    Definition? Replacement(string id,JsonElement calls,Func<RevisionTarget,bool>? visible=null,Func<RevisionTarget,bool>? writable=null)
     {
         if(!composed.ContainsKey(id)||!widgetFunctions.TryGetValue(id,out var fn))return null;
-        var def=Compose(JsonSerializer.SerializeToElement(new{calls,type=fn.Signature.Return}),visible,id);
+        var def=Compose(JsonSerializer.SerializeToElement(new{calls,type=fn.Signature.Return}),visible,id,writable);
         return def?.Signature.Format()==fn.Signature.Format()?def:null;
     }
     internal RevisionChange[]? RewirePlan(RevisionTarget t,JsonElement request,long revision,
-        Func<RevisionTarget,RevisionValue?> get,Func<RevisionTarget,bool>? visible=null)=>
-        PlanRewire(t,request,revision,get,visible,false);
+        Func<RevisionTarget,RevisionValue?> get,Func<RevisionTarget,bool>? visible=null,Func<RevisionTarget,bool>? writable=null)=>
+        PlanRewire(t,request,revision,get,visible,false,writable);
 
     RevisionChange[]? PlanRewire(RevisionTarget t,JsonElement request,long revision,
-        Func<RevisionTarget,RevisionValue?> get,Func<RevisionTarget,bool>? visible,bool provedPermutation)
+        Func<RevisionTarget,RevisionValue?> get,Func<RevisionTarget,bool>? visible,bool provedPermutation,Func<RevisionTarget,bool>? writable=null)
     {
         if(!IsRewire(t)||!ChainField(t,request)||request.TryGetProperty("adopt",out _)||request.GetProperty("revision") is not {ValueKind:JsonValueKind.Number} rev||
             !rev.TryGetInt64(out var at)||at!=revision)return null;
@@ -45,7 +45,7 @@ internal sealed partial class FunctionCreation
         if(StringAt(request,"signature")!=fn.Signature.Format()||get(contract)?.Value.GetString()!=fn.Signature.Format()||
            get(graph) is not {} old||visible?.Invoke(contract)==false||visible?.Invoke(graph)==false||
            visible?.Invoke(NodeTarget(fn.Name))==false||get(NodeTarget(fn.Name))==null||
-           Replacement(id,composed[id],visible) is not {} before||Replacement(id,calls,visible) is not {} after)return null;
+           Replacement(id,composed[id],visible) is not {} before||Replacement(id,calls,visible,writable) is not {} after)return null;
         // Keep each call boundary as well as the public ABI, even when a
         // coordinated pair of substitutions could hide a changed inner type.
         static bool Compatible(Callee a,Callee b)=>a.Signature.Return==b.Signature.Return&&
@@ -157,6 +157,25 @@ internal sealed partial class FunctionCreation
                 new Parser(ImplementationSource(name,def),"<confirmed-recipe>").ParseElement());
         }
     }
+    // Present the same confirmed declaration in the document and caller
+    // index. Keep native imports private to the immutable build graph.
+    internal System.Text.Json.Nodes.JsonObject DocumentGraph(System.Text.Json.Nodes.JsonObject graph)
+    {
+        if(graph["feature"]?.ToString() is not {} id||!composed.TryGetValue(id,out var calls)||
+            !RecipeSteps(calls).Any(s=>s.TryGetProperty("outputStore",out _)))return graph;
+        var copy=graph.DeepClone().AsObject();
+        ProjectOutputs(id,copy);
+        return copy;
+    }
+    void ProjectOutputs(string id,System.Text.Json.Nodes.JsonObject graph)
+    {
+        var calls=composed[id];
+        if(!RecipeSteps(calls).Any(s=>s.TryGetProperty("outputStore",out _)))return;
+        var adapters=Replacement(id,calls)!.Chain!.Steps.Where(s=>s.Store!=null)
+            .DistinctBy(s=>s.NativeId).ToDictionary(s=>s.NativeId,s=>s.Id);
+        foreach(var node in graph["nodes"]!.AsArray())
+            if(node?["feature"]?.ToString() is {} key&&adapters.TryGetValue(key,out var original))node["feature"]=original;
+    }
     internal object[] Connections(RevisionJournal journal,Func<RevisionTarget,bool> visible,string? single=null)
     {
         // Use a single confirmed graph per permitted implementation for the
@@ -164,6 +183,7 @@ internal sealed partial class FunctionCreation
         var readable=composed.Keys.Where(id=>(single==null||single==id)&&CanUseFunction(id,visible)&&visible(GraphTarget(widgetFunctions[id].Name)))
             .ToDictionary(id=>id,id=>ObservedBlueprint.ParseObject(System.Text.Encoding.UTF8.GetBytes(
                 journal.Get(GraphTarget(widgetFunctions[id].Name)).Value.GetString()!)),StringComparer.Ordinal);
+        foreach(var (key,graph) in readable)ProjectOutputs(key,graph);
         var callers=readable.Keys.SelectMany(id=>{
             var nodes=readable[id]["nodes"]!.AsArray();
             // Index each confirmed use by occurrence, not by function name.
@@ -261,14 +281,14 @@ internal sealed partial class TargetCollaborationProbe
     RevisionChange[]? PlanChain(Session author,RevisionTarget t,JsonElement request)=>
         author.Role.Participant?PeerPlan(author,t,request):WidgetOwner(author.Role)&&functions!=null&&functions.GameWidgets==Widgets&&MayWrite(author,t)&&
         functions.HasWidgetScope(journal,k=>McpTargetVisible(author.Role,k))?
-        functions.RewirePlan(t,request,journal.Revision,k=>journal.Contains(k)?journal.Get(k):null,k=>McpTargetVisible(author.Role,k)):null;
+        functions.RewirePlan(t,request,journal.Revision,k=>journal.Contains(k)?journal.Get(k):null,k=>McpTargetVisible(author.Role,k),k=>MayWrite(author,k)):null;
     IResult ChainEditor(Session author,string? requested)
     {
         if(author.Role.Participant)return requested!=null&&SharedFlow(author.Role,requested) is {} id&&
             functions!.SharedRecipe(journal,id,t=>FlowVisible(author.Role,t)) is {} limited?Results.Json(limited):Results.StatusCode(403);
         var role=author.Role;
         return WidgetOwner(role)&&functions!=null&&functions.GameWidgets==Widgets&&
-            functions.BindingSpec(journal,k=>McpTargetVisible(role,k),true,siteVisible:t=>FlowVisible(role,t)) is {} spec?
+            functions.BindingSpec(journal,k=>McpTargetVisible(role,k),true,siteVisible:t=>FlowVisible(role,t),writable:t=>MayWrite(author,t)) is {} spec?
             Results.Json(spec):Results.StatusCode(403);
     }
 }

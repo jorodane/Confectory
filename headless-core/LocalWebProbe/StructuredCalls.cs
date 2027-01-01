@@ -529,7 +529,7 @@ internal sealed partial class FunctionCreation
             var inner=new JsonArray(new JsonObject{["id"]=CreatedBlueprint.Node,["kind"]="code",["arguments"]=new JsonObject()});
             foreach(var (cell,fn) in body.Sites)
                 inner.Add(new JsonObject{["id"]=cell,["kind"]="call",["control"]="next",["intent"]="Call "+fn.Id,
-                    ["feature"]=fn.Id,["signature"]=FeatureBlueprint.SignatureDocument(fn.Signature),
+                    ["feature"]=fn.NativeId,["signature"]=FeatureBlueprint.SignatureDocument(fn.Signature),
                     ["arguments"]=JsonNode.Parse(body.Pins[cell].GetRawText())});
             bool independent=returned.ContainsKey(key);
             var projections=new List<(string Node,string Slot,string Type)>();

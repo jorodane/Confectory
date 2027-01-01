@@ -96,12 +96,23 @@ internal sealed partial class FunctionCreation
         if(external!=packCalls.ContainsKey(id))return null;
         var m=new MethodBinding(id,signature,input,write,external?StringAt(data,"packVersion"):null,external?StringAt(data,"binding"):null);
         if(!MethodAllowed(port,m,null))return null;
+        return MethodBody(source,port,receiver,m,m.Write=="$none"?null:port);
+    }
+
+    // Both declared writes and a call site's output binding use this one
+    // invocation. Capture the live target once, even for a nested receiver.
+    Definition? MethodBody(ReferenceLink source,ReadPort port,string receiver,MethodBinding m,ReadPort? destination)
+    {
+        string input=m.Input,write=m.Write;
         var fn=DispatchSignature(m,null)!;
         var api=new FunctionSignature(fn.Args.Where(a=>a.Name!=input).ToList(),fn.Return);
         string Q(string value)=>JsonSerializer.Serialize(value);
-        string target=$"__cfTarget,{Q(port.Owner)},{Q(port.FieldId)},{Q(port.FieldHash)}";
-        string read=$"({port.Type})calls.Read.Invoke({target})";
-        if(ValueArrayContract.Supports(port.Type))read=$"({port.Type})({read}).Clone()";
+        string Target(ReadPort p)=>$"__cfTarget,{Q(p.Owner)},{Q(p.FieldId)},{Q(p.FieldHash)}";
+        string ReadField(ReadPort p){
+            string expr=$"({p.Type})calls.Read.Invoke({Target(p)})";
+            return ValueArrayContract.Supports(p.Type)?$"({p.Type})({expr}).Clone()":expr;
+        }
+        string read=ReadField(port);
         string args=string.Join(",",fn.Args.Select(a=>a.Name==input?read:a.IsOut?"out @"+a.Name:"@"+a.Name));
         string body=$"var __cfTarget={receiver};\nvar __cfResult=calls.Dispatch.Invoke({args});\n";
         if(ValueArrayContract.Supports(fn.Return)){
@@ -112,10 +123,10 @@ internal sealed partial class FunctionCreation
             // the live instance or a downstream caller that same reference.
             body+=$"__cfResult=({fn.Return})__cfResult.Clone();\n";
         }
-        if(write!="$none")
+        if(destination is {} output)
         {
             string value=write=="$return"?"__cfResult":"@"+write;
-            body+=$"calls.CommitValue.Invoke({target},{value});\n{value}={read};\n";
+            body+=$"calls.CommitValue.Invoke({Target(output)},{value});\n{value}={ReadField(output)};\n";
         }
         body+="return __cfResult;";
         return AuthoredSourceTarget.Valid(body)?new(api,body,Reference:source with{Operation="method",Port=port with{Method=m}}):null;
