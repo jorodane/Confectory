@@ -2398,7 +2398,7 @@ sealed partial class Scenarios
                 await Play(host,p,0);
                 await Offline(true);
                 await EditInputs(p,client,scopeId,store,text,Review,extraPacks);
-                if(eventFlow)await AuthorEvent(p,client,scopeId,store,text);
+                if(eventFlow)await AuthorEvent(p,client,scopeId,store,text,!blocks);
                 if(blocks)await EditBlocks(p,client,scopeId,store,text,Review);
                 if(extractFlow)await ExtractFlow(p,client,scopeId,store,text,Review);
                 revisionExpected=extractFlow?19:blocks?12:eventFlow?8:6;

@@ -6,7 +6,7 @@ using Confectory.Headless.Core;
 internal sealed partial class TargetCollaborationProbe
 {
     sealed record ScriptPin(string Id,string Field,string Caller,string Cell,string Function,string Name,
-        string Type,string Kind,long Version,JsonElement Value,string[] Related,string[] Sources);
+        string Type,string Kind,long Version,JsonElement Value,string[] Related,string[] Sources,string? LocalName);
     bool PinScope(Role role,BlueprintScopeIndex.Scope scope)=>
         MenuOwner(role)&&scope.Insertion is {PrivateStructure:false}&&!scope.ReadOnlyTopology&&scope.Observed?.ScopedProviderProof!=true&&
         ActiveEntry(role,scope.Id)&&CanReceive(role,scope.ViewTarget)&&blueprints.TargetGraphs.ActiveScope(scope.Id)&&
@@ -60,7 +60,7 @@ internal sealed partial class TargetCollaborationProbe
         foreach(var id in new[]{scope.Id,caller,function}.Where(id=>id!=""&&ActiveEntry(role,id)))
             if(Describe(role,id).DisplayName is {Length:>0} label)related.Add(label);
         return new(scope.Id,t.FieldId,caller,cell,function==""?b.Owner?.Local?.Id??"":function,b.Name,
-            b.ValueType,kind,saved.Version,saved.Value.Clone(),related.ToArray(),sources.ToArray());
+            b.ValueType,kind,saved.Version,saved.Value.Clone(),related.ToArray(),sources.ToArray(),b.LocalId==null?null:insertion.LocalLabel(b.LocalId));
     }
     IEnumerable<ScriptPin> ScriptPins(Role role)
     {

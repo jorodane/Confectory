@@ -803,7 +803,7 @@ internal sealed partial class BlueprintScopeIndex
     public IEnumerable<BlueprintInsertion.SourceRecord> InnerRecords()=>Scopes.SelectMany(scope=>scope.Routes?.InnerRecords()??[]);
     public bool IsRoute(RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.Find(target) is not null;
     public bool IsLocalCreation(RevisionTarget target)=>Insertion(target)?.IsLocalCreation(target)==true;
-    public bool IsLocalPresence(RevisionTarget target)=>Insertion(target)?.IsLocalPresence(target)==true;
+    public bool IsLocalMetadata(RevisionTarget target)=>Insertion(target)?.IsLocalMetadata(target)==true;
     public bool IsSerialGroup(RevisionTarget target)=>Insertion(target)?.SerialGroup==target;
     public IEnumerable<BlueprintInsertion.Slot> Slots(string id,RevisionJournal journal)=>FindScope(id)?.Insertion?.VisibleSlots(id,journal)??[];
     public RevisionTarget? SerialGroup(string id)=>FindScope(id)?.Insertion?.SerialGroup;

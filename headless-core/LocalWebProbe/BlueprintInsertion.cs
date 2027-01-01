@@ -25,8 +25,33 @@ internal sealed partial class BlueprintInsertion
     bool PrivateCall(string id)=>!PrivateStructure||privateCalls.Contains(id)||privateNewCall?.Invoke(id)==true;
     readonly HashSet<string> fixedPrivateCompounds=new(StringComparer.Ordinal);
     readonly HashSet<string> privateCalls=new(StringComparer.Ordinal);
-    public bool SupportsLocalCreation=>!copiedBindingsOnly&&serial is not null&&expanded["profile"]?.ToString() is FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile
+    public bool SupportsLocalCreation=>!copiedBindingsOnly&&(serial is not null||compound is not null)&&expanded["profile"]?.ToString() is FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile
         or FeatureBlueprint.ExternalRefsProfile or FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile;
+    // Only the native, single-return root frame can name its result storage.
+    // A nested arm owns a different frame, even when node IDs are identical.
+    public SlotOutput[] LocalOutputs(RevisionJournal journal)
+    {
+        if(!SupportsLocalCreation||Relocation.Active||expanded["profile"]?.ToString() is not
+            (FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile))return [];
+        RevisionValue? Get(RevisionTarget key)=>journal.Contains(key)?journal.Get(key):null;
+        return SerialPrefix(ProjectView(expanded,CompoundPresent(Get),Get),"exit:return",false)
+            .SelectMany(n=>NativeOutputs(n).Where(p=>Primitive(p.Type)).Select(p=>
+                new SlotOutput(OutputKey(n["id"]!.ToString(),p.Name),p.Type,p.Name))).ToArray();
+    }
+    const string TitlePrefix="$local-title:";
+    RevisionTarget LocalTitle(string id)=>new(observed.ScopeId,TitlePrefix+id);
+    string? TitleId(RevisionTarget target)=>SupportsLocalCreation&&target.ObjectId==observed.ScopeId&&
+        target.FieldId.StartsWith(TitlePrefix,StringComparison.Ordinal)&&
+        bindings.GetValueOrDefault(new(target.ObjectId,"$local-binding:"+target.FieldId[TitlePrefix.Length..])) is {LocalId:{} id}?id:null;
+    public bool IsLocalMetadata(RevisionTarget target)=>IsLocalPresence(target)||TitleId(target)!=null;
+    public IEnumerable<RevisionTarget> LocalMetadata()=>LocalPresenceTargets().SelectMany(key=>
+        new[]{key,LocalTitle(key.FieldId[LocalPresencePrefix.Length..])});
+    public RevisionValue MetadataValue(RevisionTarget target,RevisionJournal journal)=>TitleId(target) is {} id?
+        journal.Contains(target)?journal.Get(target):new(0,JsonSerializer.SerializeToElement(LocalLabel(id))):LocalPresenceValue(target,journal);
+    bool UniqueTitle(string id,string name,Func<RevisionTarget,RevisionValue?> get)=>!bindings.Values.Any(other=>
+        other.LocalId is {} key&&key!=id&&LocalPresent(other,get)&&StringComparer.OrdinalIgnoreCase.Equals(LocalLabel(key).Trim(),name.Trim()));
+    bool RenameAllowed(string id,string name,Func<RevisionTarget,RevisionValue?> get)=>
+        name.Length is >0 and <=256&&name.Trim()==name&&name!=LocalLabel(id)&&UniqueTitle(id,name,get);
     RevisionTarget LocalCreation(string id)=>new(observed.ScopeId,LocalPrefix+id);
     RevisionTarget LocalPresence(string id)=>new(observed.ScopeId,LocalPresencePrefix+id);
     string? LocalName(RevisionTarget target)=>SupportsLocalCreation&&target.ObjectId==observed.ScopeId&&target.FieldId.StartsWith(LocalPrefix,StringComparison.Ordinal)&&
@@ -588,7 +613,7 @@ internal sealed partial class BlueprintInsertion
         return result;
     }
     public bool RelocationStructural(RevisionTarget target)=>target==serialGroup||slots.ContainsKey(target)||cells.ContainsKey(target)||
-        bindings.ContainsKey(target)||IsLocalCreation(target)||IsLocalPresence(target)||
+        bindings.ContainsKey(target)||IsLocalCreation(target)||IsLocalMetadata(target)||
         compound is not null&&target==new RevisionTarget(compound.ObjectId,compound.TargetCell);
     public RevisionTarget[] RelocationDependencies(RevisionJournal journal)=>
         observed.Sources.Keys.Select(key=>new RevisionTarget(observed.ScopeId,"node:"+key))
@@ -597,7 +622,7 @@ internal sealed partial class BlueprintInsertion
             .Where(journal.Contains)
             .Concat(ordered.Where(slot=>!journal.Contains(slot.Target)).Select(slot=>slot.Target))
             .Concat(VisibleCells(observed.ScopeId,journal).Select(cell=>cell.Presence))
-            .Concat(bindings.Keys).Concat(LocalPresenceTargets())
+            .Concat(bindings.Keys).Concat(LocalMetadata())
             .Concat(serialGroup is null?[]:[serialGroup])
             .Concat(compound is null?[]:[new RevisionTarget(compound.ObjectId,compound.TargetCell)]).Distinct().ToArray();
     public bool SupportsRelocation=>!copiedBindingsOnly||PrivateStructure||Relocation.SequencesOnly;
@@ -762,7 +787,7 @@ internal sealed partial class BlueprintInsertion
         }
         nodes.Insert(nodes.IndexOf(source)+1,node);
     }
-    public long StructuralRevision(RevisionJournal journal)=>new[]{Relocation.Target}.Concat(slots.Keys).Concat(cells.Keys).Concat(bindings.Keys).Concat(retiredBindingTargets).Concat(LocalPresenceTargets()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
+    public long StructuralRevision(RevisionJournal journal)=>new[]{Relocation.Target}.Concat(slots.Keys).Concat(cells.Keys).Concat(bindings.Keys).Concat(retiredBindingTargets).Concat(LocalMetadata()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
         .Distinct().Where(journal.Contains).Sum(target=>journal.Get(target).Version);
     public IEnumerable<Slot> Slots(string objectId)=>ordered.Where(slot=>slot.Target.ObjectId==objectId);
     public IEnumerable<Slot> VisibleSlots(string objectId,RevisionJournal journal)=>Slots(objectId);
@@ -877,13 +902,19 @@ internal sealed partial class BlueprintInsertion
         if(Producer(binding,name) is not { } producer)return true; // mandatory original node
         return Present(producer,get)&&(producer.Inserted is null||GroupPresent(get)&&ParentPresent(producer.Inserted,get));
     }
+    bool InScope(LocalChoice local,Binding consumer,RevisionJournal journal)
+    {
+        if(!local.Alias)return true;
+        var source=BindingValue(bindings[new(observed.ScopeId,"$local-binding:"+local.Id)],journal).Value;
+        return ReadOutputKey(source) is not {} key||PriorOutputs(consumer).Contains(key,StringComparer.Ordinal);
+    }
     public BindingOption[] BindingOptions(Binding binding,RevisionJournal journal)
     {
         RevisionValue? Get(RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
         if(binding.LocalId is not null&&!binding.Alias)return [new("constant","호출별 초기값")];
         return (Primitive(binding.ValueType)&&binding.Mode!="ref"&&!binding.Alias?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
-            .Concat(binding.LocalId is null&&RootStorage(binding)?LocalChoices(journal).Where(local=>local.Type==binding.ValueType)
-                .Select(local=>new BindingOption("local:"+local.Id,(local.Alias?"별칭 저장소: ":"로컬 저장소: ")+local.Id)):[])
+            .Concat(binding.LocalId is null&&RootStorage(binding)?LocalChoices(journal).Where(local=>local.Type==binding.ValueType&&InScope(local,binding,journal))
+                .Select(local=>new BindingOption("local:"+local.Id,"지역변수 · "+LocalLabel(local.Id))):[])
             .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
                 CallerInputs().Where(input=>input.Type==binding.ValueType).Select(input=>new BindingOption("input:"+input.Name,"함수 입력: "+input.Name)):[])
             .Concat(PriorOutputs(binding).Where(name=>ProducerVisible(binding,name,Get))
@@ -976,7 +1007,10 @@ internal sealed partial class BlueprintInsertion
                     AddLocal(graph,expanded["locals"]!.AsArray().Single(item=>item?["id"]?.ToString()==local)!.AsObject());
                     row=graph["locals"]!.AsArray().Last();
                 }
-                if(LocalPresent(binding,get))row![binding.Alias?"source":"initial"]=value;
+                if(LocalPresent(binding,get)){
+                    if(get(LocalTitle(local)) is {} title)row!["name"]=title.Value.GetString();
+                    row![binding.Alias?"source":"initial"]=value;
+                }
                 else graph["locals"]!.AsArray().Remove(row);
             }
             else if(binding.ValueNode is { } export)nodes[export]["arguments"]![binding.ArgumentPort??"value"]=value;
@@ -1022,8 +1056,9 @@ internal sealed partial class BlueprintInsertion
     {
         if(target==serialGroup)return ordered.SelectMany(slot=>SlotFields(slot,contains))
             .Concat(bindings.Values.Where(binding=>binding.Owner is null&&ProducerGuards(binding).Any()).Select(binding=>binding.Target)).Distinct().ToArray();
+        if(TitleId(target) is {} title)return [LocalPresence(title)];
         if(IsLocalPresence(target)&&LocalForPresence(target) is { } local)
-            return new[]{local.Target}.Concat(bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==local.ValueType).Select(other=>other.Target))
+            return new[]{local.Target,LocalTitle(local.LocalId!)}.Concat(bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==local.ValueType).Select(other=>other.Target))
                 .Concat(ProducerGuards(local)).Distinct().ToArray();
         if(bindings.TryGetValue(target,out var binding))
             return BindingGuards(binding).Concat(binding.Owner is {IsCall:true} or {KindConstant.Read:not null}?new[]{binding.Owner.Target}:[]).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
@@ -1060,6 +1095,7 @@ internal sealed partial class BlueprintInsertion
         if(Relocation.Active&&RelocationStructural(target))return false;
         if(target==serialGroup)return HasPresentCell(get);
         if(IsLocalCreation(target))return LocalName(target) is { } name&&expanded["locals"]?.AsArray().Any(row=>row?["id"]?.ToString()==name)!=true&&!Has(target);
+        if(TitleId(target) is {} title)return get(LocalPresence(title))?.Value.GetBoolean()!=false;
         if(IsLocalPresence(target))return true;
         if(bindings.TryGetValue(target,out var binding))return LocalPresent(binding,get)&&(binding.Owner is null||
             GroupPresent(get)&&ParentPresent(binding.Owner,get)&&get(PresenceTarget(binding.Owner))?.Value.GetBoolean()!=false);
@@ -1259,6 +1295,7 @@ internal sealed partial class BlueprintInsertion
     bool PrivateOriginalLeaf(RevisionTarget target)=>PrivateStructure&&target.ObjectId==observed.ScopeId&&target.FieldId.StartsWith("node:",StringComparison.Ordinal)&&observed.Sources.ContainsKey(target.FieldId[5..]);
     public bool Valid(RevisionTarget target,JsonElement value)=>target==Relocation.Target||Relocation.CopyCandidate(target)?Relocation.Valid(target,value):
         IsLocalCreation(target)?LocalDeclaration(target,value) is not null:
+        TitleId(target)!=null?value.ValueKind==JsonValueKind.String:
         IsLocalPresence(target)?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
@@ -1270,9 +1307,13 @@ internal sealed partial class BlueprintInsertion
         if(!Valid(target,value)||!Available(target,journal)||AuthoredAfter(value))return null;
         if(target==Relocation.Target)return RelocationAllowed(journal)?Relocation.Plan(value,key=>journal.Contains(key)?journal.Get(key):null,reserved):null;
         RevisionValue? Get(RevisionTarget key)=>journal.Contains(key)?journal.Get(key):null;
-        if(IsLocalCreation(target))return LocalDeclaration(target,value) is { } declaration&&VerifyLocalCreation(declaration,Get)?[new(target,0,value)]:null;
+        if(IsLocalCreation(target))return LocalDeclaration(target,value) is { } declaration&&
+            UniqueTitle(LocalName(target)!,value.GetProperty("name").GetString()!,Get)&&VerifyLocalCreation(declaration,Get)?[new(target,0,value)]:null;
+        if(TitleId(target) is {} title)return RenameAllowed(title,value.GetString()!,Get)?
+            [new(target,MetadataValue(target,journal).Version,value)]:null;
         if(IsLocalPresence(target))
         {
+            if(value.GetBoolean()&&LocalForPresence(target)?.LocalId is {} id&&!UniqueTitle(id,LocalLabel(id),Get))return null;
             var prior=LocalPresenceValue(target,journal);var change=new RevisionChange(target,prior.Version,value);
             return value.GetBoolean()!=prior.Value.GetBoolean()&&VerifyLocalPresence(change,Get)?[change]:null;
         }
@@ -1464,9 +1505,10 @@ internal sealed partial class BlueprintInsertion
         if(commit.Changes.Any(change=>change.Target==Relocation.Target))return SupportsRelocation&&Relocation.ValidateCommit(commit,Get,reserved);
         if(commit.Changes.Any(change=>Relocation.CopyCandidate(change.Target)&&!observed.Sources.ContainsKey(change.Target.FieldId[5..])&&!active.SelectMany(slot=>slot.Records).Any(record=>record.Target==change.Target)&&(!Relocation.IsCopy(change.Target)||!Relocation.CopyVisible(change.Target))))return false;
         if(Relocation.Active&&commit.Changes.Any(change=>RelocationStructural(change.Target)))return false;
-        if(commit.Changes.Any(change=>IsLocalCreation(change.Target)||IsLocalPresence(change.Target)))
+        if(commit.Changes.Any(change=>IsLocalCreation(change.Target)||IsLocalMetadata(change.Target)))
         {
             if(commit.Changes is not [var change]||!Valid(change.Target,change.Value)||!Available(change.Target,Get))return false;
+            if(TitleId(change.Target) is {} id)return RenameAllowed(id,change.Value.GetString()!,Get);
             if(IsLocalCreation(change.Target))
             {
                 if(change.BaseVersion!=0||LocalDeclaration(change.Target,change.Value) is not { } declaration||!VerifyLocalCreation(declaration,Get))return false;
@@ -1569,6 +1611,10 @@ internal sealed partial class BlueprintInsertion
     {
         ObserveDocumentCall(commit);
         if(commit.Changes[0].Target==Relocation.Target)return Relocation.ObserveApplied(commit);
+        if(commit.Changes is [var title]&&TitleId(title.Target) is {} id){
+            expanded["locals"]!.AsArray().Single(row=>row!["id"]!.ToString()==id)!["name"]=title.Value.GetString();
+            return [];
+        }
         if(preparedLocal is { } local&&local.Commit==commit.Id)
         {preparedLocal=null;AddLocal(expanded,local.Declaration);InstallLocal(local.Declaration);priorOutputIndex.Clear();dependentIndex.Clear();return [];}
         if(pendingRelink is { } link&&link.Commit==commit.Id)

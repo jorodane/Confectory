@@ -108,7 +108,7 @@ sealed partial class Scenarios
         }
         await Pin("linear-source-step_2-amount","node:merge_step_3.points");
         await p.Wait(ChainInside("document.querySelector('[data-value-source=\"merge_step_3.points\"] button')"));
-        await p.Click(ChainInside("document.querySelector('[data-value-source=\"merge_step_3.points\"] button')"));
+        await p.Click(LayoutElement("[data-value-source='merge_step_3.points'] span button"));
         await p.Wait(ChainInside("document.activeElement===$('linear-source-step_2-amount')"));
         await Pin("port-name-step_3-outputs-1","points");
         That((await p.Eval(Element("port-name-step_3-outputs-1")+".value")).S()=="ready","Duplicate name rewired a different output");
@@ -124,7 +124,15 @@ sealed partial class Scenarios
         await p.Click(Element("linear-remove-step_3"));await p.Click(ChainInside(back));
         await p.Click(ChainInside("document.querySelector('[data-redo-sequence]')"));
         That((await p.Eval(ChainInside("!$('linear-fn-step_4')&&$('chain-save').disabled")))!.GetValue<bool>(),"Redo failed");
-        await p.Click(ChainInside(back));await Commit(9);
+        await p.Click(ChainInside(back));
+        await FlowPointer(p,LayoutElement("[data-source-grip='merge_step_3.ready']"),"typed branch result");
+        await FlowPointer(p,LayoutElement("[data-output-create-local]"),"new local after join");
+        await p.Fill(LayoutElement("[data-output-local-name]"),"Branch ready");
+        await p.KeyPress("Enter","Enter",13);
+        await p.Wait(Element("linear-source-write_1-value")+"?.value==='node:merge_step_3.ready'&&"+
+            Element("linear-type-var_1")+".value==='bool'&&"+Element("linear-initial-var_1")+".value==='false'");
+        await p.Capture(Path.Combine(tools.Evidence,"output-branch.png"));
+        await Commit(9);
         var saved=Plan(await Read());var calls=saved["calls"]!.DeepClone().AsArray();
         That(calls[0]!["layout"]![0]!["group"].S()=="group_1"&&calls[0]!["layout"]![1]!["guard"].S()=="step_3","Missing layout");
         Console.WriteLine("BLOCKS Home event composition: wrap, insert branch, move, delete, draft Undo/Redo, direct Save r9");
@@ -168,7 +176,7 @@ sealed partial class Scenarios
             block["outputs"]![1]![arm]=Prior(cell+".active");
         }
         calls[9]!["arguments"]!["step"]!["constant"]=0;
-        calls.Add(Call("Test.Numeric::Finish","step_11",new(){["n"]=Prior("step_2"),["ready"]=Prior("merge_step_3.ready")}));
+        calls.Add(Call("Test.Numeric::Finish","step_11",new(){["n"]=Prior("step_2"),["ready"]=new JsonObject{["local"]="var_1"}}));
         tree.Add("step_11");
         foreach(string bad in new[]{"step_9.active","step_10.bonus","step_9.missing","step_2"}){
             var invalid=calls.DeepClone().AsArray();invalid[0]!["layout"]![1]!["outputs"]![0]!["yes"]=Prior(bad);await Stage(invalid);
@@ -204,7 +212,7 @@ sealed partial class Scenarios
         // Author a typed write, using the same layout that is later inspected
         // by the owner. Hidden branch outputs cannot be smuggled into a local.
         That(spec["compose"]!["linear"]!["locals"].S().Contains("write_"),"Missing assignment contract");
-        declared[0]!["locals"]=JsonNode.Parse("""[{"id":"var_extra","name":"추가","type":"int","initial":{"constant":1}}]""");
+        declared[0]!["locals"]!.AsArray().Add(JsonNode.Parse("""{"id":"var_extra","name":"추가","type":"int","initial":{"constant":1}}"""));
         var rows=declared[0]!["layout"]!.AsArray();
         var at=rows.IndexOf(rows.Single(n=>n is JsonValue&&n.S()=="step_2"));
         var write=new JsonObject{["set"]="write_delta",["local"]="var_extra",["value"]=Prior("step_9.bonus")};

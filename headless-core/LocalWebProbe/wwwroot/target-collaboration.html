@@ -2218,9 +2218,10 @@ function available(field){
   }
   if(field.type==='source'&&field.name.startsWith('node:')&&actionOwner(actionGroup(field.row,field.name.slice(5)),field.name.slice(5)))return false;
   if(field.row.relocationActive&&field.name!=='$cell-relocate'&&
-     (['insert-code','cell-presence','compound','local-create','local-presence','call-binding'].includes(field.type)))return false;
+     (['insert-code','cell-presence','compound','local-create','local-presence','local-title','call-binding'].includes(field.type)))return false;
   if(field.reconnectBlocked||field.row.reconnectBlocked)return false;
   if(field.row.semanticRetired&&!['$semantic-presence','$view-presence'].includes(field.name))return false;
+  if(field.type==='local-title')return !field.removed&&field.row.fields.get('$local-presence:'+field.name.slice(13))?.saved.value===true;
   if(field.type==='local-presence')return !field.removed;
   if(field.type==='insert-code'&&installedCall(field.saved.value))
     return field.canRelink&&!field.removed&&relatedFields(field).every(f=>!['compound','cell-presence'].includes(f.type)||f.saved.value===true);
@@ -6536,7 +6537,12 @@ function mountLocalCreation(field,label){
   form.append(caption('지역변수명',name),caption('자료형',type),valueLabel,identity);
   summary.textContent='고급 · 기존 선언 및 별칭 JSON';
   section.prepend(form,feedback,advanced);advanced.append(summary,label);
-  let initial,visit=null,raw=false;
+  let initial,visit=null,raw=false,output=null;
+  const sourceLabel=document.createElement('small');
+  form.append(sourceLabel);identity.hidden=true;
+  function currentOutput(){
+    return output&&row.localOutputs?.find(item=>item.name===output.name&&item.type===output.type);
+  }
   function resetValue(){
     initial=document.createElement(type.value==='bool'?'select':type.value==='string'?'textarea':'input');
     if(type.value==='bool')initial.append(new Option('거짓','false'),new Option('참','true'));
@@ -6546,7 +6552,7 @@ function mountLocalCreation(field,label){
   function edit(event){
     raw=false;
     if(!identity.textContent)identity.textContent='local_'+crypto.randomUUID().replaceAll('-','');
-    input.value=JSON.stringify({id:identity.textContent,name:name.value.trim(),type:type.value,initial:localConstant(type.value,initial.value)});
+    input.value=JSON.stringify({id:identity.textContent,name:name.value.trim(),type:type.value,...(output?{source:nodeBinding("node:"+output.name)}:{initial:localConstant(type.value,initial.value)})});
     input.oninput(event);
   }
   name.oninput=edit;type.oninput=event=>{resetValue();edit(event)};resetValue();
@@ -6562,11 +6568,12 @@ function mountLocalCreation(field,label){
   function issue(){
     if(visit&&!sameEdge(visit))return '원래 실행선이나 입력이 바뀌었습니다. 취소 후 위치를 다시 선택하세요.';
     if(raw)return '';
+    if(output&&!currentOutput())return '이 출력을 사용할 수 없습니다. 원래 셀과 자료형을 확인하세요.';
     const title=name.value.trim();
     if(!title||title.length>256)return '이름을 1~256자로 입력하세요.';
     const locals=graphField(row)?.saved.graph?.locals||[];
     if(locals.some(item=>item.name?.trim().toLocaleLowerCase()===title.toLocaleLowerCase()))return '같은 범위에 이미 있는 이름입니다.';
-    if(!localConstant(type.value,initial.value))return type.value==='int'?'32비트 정수를 입력하세요.':'문자열은 4096자까지 입력하세요.';
+    if(!output&&!localConstant(type.value,initial.value))return type.value==='int'?'32비트 정수를 입력하세요.':'문자열은 4096자까지 입력하세요.';
     return '';
   }
   function back(origin){
@@ -6603,7 +6610,14 @@ function mountLocalCreation(field,label){
   field.localCreation={name,issue,
     native(){raw=true;advanced.open=true},
     refreshOrigin(slot){if(visit?.slot===slot)render(field)},
-    reset(){name.value=identity.textContent='';type.value='int';resetValue();raw=advanced.open=false},
+    reset(){output=null;name.value=identity.textContent='';type.value='int';resetValue();raw=advanced.open=false},
+    canBind(){return !visit&&!field.dirty&&!field.input.disabled&&!field.incoming&&!field.pending&&available(field)},
+    bind(port,title,caption){
+      if(!this.canBind()||!row.localOutputs?.includes(port))return;
+      output=port;type.value=port.type;name.value=title;
+      sourceLabel.textContent=caption;
+      edit();revealBlueprintField(field);
+    },
     open(slot){
       const edge=slot.section.closest('[data-edge-scope]'),f=slot.compoundForm,target=setTarget(slot);
       if(!edge||edge.dataset.edgeScope||!f.callInput||field.input.disabled||slot.input.disabled||field.dirty||visit||
@@ -6621,10 +6635,12 @@ function mountLocalCreation(field,label){
     render(){
       const locked=input.disabled||!!visit?.created;
       name.disabled=initial.disabled=locked||raw;type.disabled=name.disabled||!!visit?.locked;
+      sourceLabel.hidden=!output;valueLabel.hidden=!!output;
+      if(output)type.disabled=true;
       advanced.hidden=!!visit||field.dirty&&!raw;
       if(visit&&!locked)field.reset.disabled=false;
       const error=field.dirty||visit?issue():'';
-      feedback.textContent=error||(visit?'선언 저장 후 원래 실행선으로 돌아갑니다. 대입은 별도 저장입니다.':'현재 함수 · 최상위 지역변수');
+      feedback.textContent=error||(output?'저장하면 선언과 출력이 함께 연결됩니다.':visit?'선언 저장 후 원래 실행선으로 돌아갑니다. 대입은 별도 저장입니다.':'현재 함수 · 최상위 지역변수');
       if(error||visit?.created)field.save.disabled=true;
       if(visit?.created&&!input.disabled&&(row.projectionWait??0)<=(row.lastEventCursor??0)){
         const origin=visit;
@@ -7679,7 +7695,7 @@ function* callArgumentChoices(field,arg){
   const form=field.compoundForm;
   if(arg.mode!=='ref'&&['int','bool','string'].includes(arg.type))yield ['상수','constant'];
   if(form.callInput)for(const local of (field.row.localChoices||[]).filter(item=>item.type===arg.type))
-    yield [(local.alias?'별칭 저장소: ':'로컬 저장소: ')+local.id,'local:'+local.id];
+    yield ['지역변수 · '+(graphField(field.row)?.saved.graph?.locals?.find(l=>l.id===local.id)?.name||local.id),'local:'+local.id];
   if(form.callInput)for(const input of field.row.callInputs.filter(item=>item.type===arg.type))
     yield ['함수 입력: '+input.name,'input:'+input.name];
   for(const output of form.slotOutputs.filter(item=>item.type===arg.type))
@@ -9733,6 +9749,7 @@ function addField(row,name,saved){
     label.textContent=name==='$scope-transfer'?'루트 / 분기 이동 / 그룹 Undo':name==='$cell-relocate'?'셀 이동 / 복사 / 그룹 Undo':name.startsWith('$property-binding:')?'속성 입력 연결 · '+name.slice('$property-binding:'.length):name.startsWith('$property-consumer:')?'속성 출력 연결 · '+name.slice('$property-consumer:'.length):name.startsWith('$property-insert:')?'속성 셀 생성 / 삭제 / Undo · '+name.slice('$property-insert:'.length):name.startsWith('$property-presence:')?'속성 셀 삭제 / Undo · '+name.slice('$property-presence:'.length):'실행 연결 · '+name.slice('$route:'.length);
     for(const destination of saved.choices||[])input.append(new Option(flowChoiceLabel(name,destination,saved.choiceLabels),destination));
   }
+  if(saved.type==='local-title'){label.textContent='지역변수명';input.maxLength=256;input.dataset.localTitle=name.slice(13)}
   if(saved.type==='local-presence'){label.textContent='로컬 저장소 · '+name.slice('$local-presence:'.length);input.append(new Option('포함 / Undo','true'),new Option('삭제','false'))}
   else if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
   else if(saved.type==='compound')input.append(new Option(name==='$serial-group'?'부수 효과 셀 포함 / Undo':'복합 셀 포함 / Undo','true'),new Option(name==='$serial-group'?'부수 효과 셀 그룹 삭제':'복합 셀과 자식 삭제','false'));
@@ -11410,7 +11427,7 @@ function showFunctionSection(row){
         entry.dataset.localOrigin=identity;entry.append(' ',back);
       }
       if(!path){
-        jump('$local-binding:'+id,'초기값 연결');jump('$local-presence:'+id,'포함 / 되돌리기');
+        jump('$local-title:'+id,'이름 변경');jump('$local-binding:'+id,local.source?'원본 연결':'초기값 연결');jump('$local-presence:'+id,'포함 / 되돌리기');
       }
     }
     for(const local of locals.values())variable(graph,'',local);
@@ -11662,7 +11679,10 @@ function refreshOutputPopup(row){
       choices.push({field,key,label,disabled:(field.bindingForm?.choice||field.input).disabled});
     }
   }
-  const signature=JSON.stringify(choices.map(({field,key,label,disabled})=>[field.name,key,label,disabled]));
+  const creator=row.fields.get('$local-new')?.localCreation;
+  const outputKey=sourceCell+(sourcePort==='return'?'':':'+sourcePort);
+  const port=creator&&row.localOutputs?.find(item=>item.name===outputKey);
+  const signature=JSON.stringify([port?.type,creator?.canBind(),choices.map(({field,key,label,disabled})=>[field.name,key,label,disabled])]);
   if(state.signature===signature)return;state.signature=signature;
   const active=document.activeElement?.dataset.bindingField,anchor=popupAnchor;
   const uses=button('입력 사용처 보기 · 확정본',()=>{
@@ -11672,7 +11692,22 @@ function refreshOutputPopup(row){
   });
   uses.dataset.inputUses='';uses.setAttribute('role','menuitem');uses.setAttribute('aria-haspopup','dialog');
   const items=[uses],searching=document.activeElement===state.search;
-  if(choices.length){
+  if(port&&row.fields.get('$local-new').canWrite){
+    const create=button('새 지역변수 만들기…',()=>{
+      const current=row.localOutputs.find(item=>item.name===outputKey&&item.type===port.type);
+      if(popupBinding!==state||!anchor.isConnected||!current||!creator.canBind())return;
+      const title=state.search?.value.trim()||'';
+      const cell=row.blueprintUI.containers.get('node:'+sourceCell);
+      const caption=(cell?.select.textContent||'셀')+' · '+anchor.textContent;
+      closeWindowPopup();
+      creator.bind(current,title,caption);
+    });
+    create.dataset.outputCreateLocal='';create.setAttribute('role','menuitem');
+    create.disabled=!creator.canBind();
+    if(create.disabled)create.title='작성 중인 지역변수를 먼저 저장하거나 취소하세요.';
+    items.unshift(create);
+  }
+  if(choices.length||port){
     const counts=new Map();
     for(const choice of choices)counts.set(choice.label,(counts.get(choice.label)||0)+1);
     for(const choice of choices)if(counts.get(choice.label)>1&&choice.field.bindingOwner)
@@ -11695,11 +11730,11 @@ function refreshOutputPopup(row){
     });item.setAttribute('role','menuitem');item.dataset.bindingField=field.name;item.disabled=disabled;
     if(disabled)item.title='현재 확정 대기 또는 입력 잠금';items.push(item);
   }
-  if(!choices.length){const item=button('현재 연결 가능한 입력 없음',()=>{});item.disabled=true;items.push(item)}
+  if(!choices.length&&!port){const item=button('현재 연결 가능한 입력 없음',()=>{});item.disabled=true;items.push(item)}
   const cancel=button('닫기',()=>closeWindowPopup(true));cancel.setAttribute('role','menuitem');items.push(cancel);
   popup.replaceChildren(...items);
   state.search?.oninput();
-  if(searching&&choices.length)state.search.focus({preventScroll:true});
+  if(searching&&(choices.length||port))state.search.focus({preventScroll:true});
   else if(active)items.find(item=>item.dataset.bindingField===active&&!item.disabled&&!item.hidden)?.focus({preventScroll:true});
 }
 function showOutputBindingChoices(row,anchor,sourceCell,sourcePort){
@@ -12004,6 +12039,7 @@ function directInputUses(graph,{sourceCell,sourcePort}){
 // value read. Only inspect this graph's bindings, never descend into a peer.
 function renderLocalSites(ui,{flow,path,local},list,visit){
   const writes=[],stored=[],reads=[];
+  if(local.source?.node)stored.push({key:path+local.source.node,port:local.source.output||'return'});
   for(const node of flow.nodes){
     const key=path+node.id;
     if(node.kind==='set'){
@@ -13734,11 +13770,78 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     for(const id of ids.keys())taken.add(id);
   }
   let localCount=0,storeCount=0;
-  function exposed(host,key,label){
+  function declareLocal(name,type,initial){
+    let n=1;while(allocated.has('var_'+n))n++;
+    const id='var_'+n;allocated.add(id);
+    locals.push({id,name:name||'변수 '+n,type,initial});
+    return id;
+  }
+  function insertWrite(list,index,local,value){
+    let n=1;while(taken.has('write_'+n)||parameters.some(p=>p.name==='write_'+n))n++;
+    const set='write_'+n;taken.add(set);
+    list.splice(index,0,{set,local,value});
+    return set;
+  }
+  // A write needs a continuation in this exact list. Never lift a branch
+  // result into the enclosing sequence or change the implicit return.
+  function outputMenu(handle,key,{list,index,type},uses){
+    const menu=document.createElement('div');
+    menu.popover='auto';menu.className='blueprint-cell';menu.style.cssText='margin:0;position:fixed;inset:auto;max-width:min(24rem,90vw);max-height:60vh;overflow:auto;padding:10px';
+    menu.setAttribute('role','dialog');menu.setAttribute('aria-label','저장 대상');
+    const search=pinDestinationSearch('저장 대상 검색',query=>{
+      for(const el of menu.querySelectorAll('[data-store-target]'))el.hidden=!finderFold(el.textContent).includes(query);
+    });
+    function close(){menu.hidePopover();handle.focus({preventScroll:true})}
+    function store(local,name){
+      if(!handle.isConnected||!menu.matches(':popover-open'))return;
+      close();
+      let set;
+      mutate(()=>{
+        if(!local)local=declareLocal(name,type,{constant:type==='int'?0:type==='bool'?false:''});
+        set=insertWrite(list,index+1,local,{node:key});
+      });
+      const target=$('linear-write-target-'+set);
+      target?.scrollIntoView({block:'nearest'});target?.focus({preventScroll:true});
+    }
+    const create=button('새 지역변수 만들기…',()=>{
+      const input=document.createElement('input'),error=document.createElement('small');
+      input.dataset.outputLocalName='';input.maxLength=256;input.value=search.value.trim();
+      input.setAttribute('aria-label','지역변수명');error.setAttribute('role','alert');
+      const save=()=>{
+        const name=input.value.trim();
+        if(!name||locals.some(v=>finderFold(v.name.trim())===finderFold(name))){
+          error.textContent='같은 범위에 없는 이름을 입력하세요.';input.focus();return;
+        }
+        store(null,name);
+      };
+      input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save()}};
+      menu.replaceChildren('지역변수명 · '+type,input,error,button('만들기',save),button('취소',close));place();input.focus();
+    });
+    create.dataset.outputCreateLocal='';create.disabled=localCount>=rules.maxLocals;
+    if(create.disabled)create.title='현재 함수의 지역변수 한도에 도달했습니다.';
+    menu.append(create,search);
+    for(const variable of locals.filter(v=>v.type===type)){
+      const choose=button(variable.name+' · '+type,()=>store(variable.id));
+      choose.dataset.storeTarget=variable.id;menu.append(choose);
+    }
+    if(uses.querySelector('button'))menu.append(button('사용 위치로 이동',()=>{close();uses.querySelector('button')?.click()}));
+    function place(){
+      const r=handle.getBoundingClientRect();
+      menu.style.left=Math.max(4,Math.min(r.left,innerWidth-menu.offsetWidth-4))+'px';
+      menu.style.top=Math.max(4,Math.min(r.bottom,innerHeight-menu.offsetHeight-4))+'px';
+    }
+    menu.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close()}};
+    menu.addEventListener('toggle',()=>{if(!menu.matches(':popover-open'))menu.remove()});
+    handle.parentNode.append(menu);menu.showPopover();place();search.focus({preventScroll:true});
+  }
+  function exposed(host,key,label,site){
     const summary=document.createElement('div'),uses=document.createElement('span');
     summary.className='blueprint-edge';summary.dataset.valueSource=key;
-    const handle=button('⠿ '+label,()=>{uses.querySelector('button')?.click()});
-    handle.title='사용 위치로 이동 · 입력이나 공개 출력에 끌어 연결';handle.dataset.sourceGrip=key;
+    const writable=site&&site.index+1<site.list.length&&site.list.length<rules.maxCalls&&
+      ['int','bool','string'].includes(site.type)&&!steps.some(s=>s.onCompletionOf===key);
+    const handle=button('⠿ '+label,()=>writable?outputMenu(handle,key,site,uses):uses.querySelector('button')?.click());
+    handle.title=(writable?'저장 대상 선택':'사용 위치로 이동')+' · 입력이나 공개 출력에 끌어 연결';handle.dataset.sourceGrip=key;
+    if(writable)handle.setAttribute('aria-haspopup','dialog');
     grip(handle,key);summary.append(handle,uses);host.append(summary);sources.set(key,{summary,uses});
   }
   function jump(host,label,element){
@@ -13770,7 +13873,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   }
 
   const {binding,connect}=operandEditor({controls,raw,destinations,parameters,locals,capture,mutate,check});
-  function ports(frame,item,side,left,right){
+  function ports(frame,item,side,left,right,site){
     const input=side==='inputs',owner=idOf(item),prefix=input?'in_'+owner:outputOf(item);
     const label=input?'외부 입력':right?'분기 합류 출력':'외부 출력';
     const list=item[side]||[],pins=[],names=new Set();
@@ -13826,7 +13929,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
           problem=slot+' · 같은 형식의 다른 누적 입력을 선택하세요.';
         else row.append(' → 다음 회차 '+seed.value+' · 0회면 초기값');
       }
-      exposed(row,slot,pin.name+' · '+pin.type);
+      exposed(row,slot,pin.name+' · '+pin.type,site&&{...site,type:pin.type});
       const remove=button('연결점 삭제',()=>mutate(()=>{
         list.splice(i,1);if(!list.length)delete item[side];
         for(const key of [...raw.keys()])if(key.startsWith(slot+':'))raw.delete(key);
@@ -14025,11 +14128,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     }
     action('add','아래에 삽입',()=>list.splice(i+1,0,addStep()),steps.length>=rules.maxCalls);
     action('above','위에 삽입',()=>list.splice(i,0,addStep()),steps.length>=rules.maxCalls);
-    action('write','앞에 변수 저장',()=>{
-      let n=1;while(taken.has('write_'+n)||parameters.some(p=>p.name==='write_'+n))n++;
-      const set='write_'+n;taken.add(set);
-      list.splice(i,0,{set,local:locals[0].id,value:null});
-    },!locals.length||list.length>=rules.maxCalls);
+    action('write','앞에 변수 저장',()=>insertWrite(list,i,locals[0].id,null),!locals.length||list.length>=rules.maxCalls);
     if(!locals.length)host.lastChild.title='지역 변수를 먼저 선언하세요.';
     const insert=pos=>list.splice(pos,0,{guard:addStep(),yes:[addStep()],no:[addStep()]});
     action('if','아래에 조건 분기',()=>insert(i+1),depth>=rules.maxDepth||steps.length+3>rules.maxCalls);
@@ -14151,7 +14250,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         }
         if(!compound){
           const c=byId.get(key);
-          rows.set(key,{frame,prior:[...scope],branch,previous:typeof list[i-1]==='string'?list[i-1]:null});
+          rows.set(key,{frame,prior:[...scope],site:{list,index:i},branch,previous:typeof list[i-1]==='string'?list[i-1]:null});
           order.push(c);frame.dataset.executionDraft=key;
           last={cell:key,id:c.id,result:fn(c.id)?.result};
         }
@@ -14179,7 +14278,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
           if(branch){
             const test=last.result;
             const yes=child('참',t.yes),no=child('거짓',t.no);
-            scope.push(...ports(frame,t,'outputs',yes.scope,no.scope));
+            scope.push(...ports(frame,t,'outputs',yes.scope,no.scope,{list,index:i}));
             if(test!=='bool')problem=key+' 조건에는 bool 반환 함수가 필요합니다.';
             else if(!yes.last.result||yes.last.result!==no.last.result)problem=key+' 두 분기의 마지막 반환 타입이 일치해야 합니다.';
             result=yes.last.result===no.last.result?yes.last.result:null;
@@ -14189,10 +14288,10 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
               if(!result||!t.inputs?.some(p=>p.name===t.loop.carry&&p.type===result))
                 problem=key+' · 본문 반환과 타입이 같은 외부 입력을 추가하고 누적 입력으로 선택하세요.';
             }
-            scope.push(...ports(frame,t,'outputs',nested.scope));
+            scope.push(...ports(frame,t,'outputs',nested.scope,null,{list,index:i}));
           }
           last={cell:outputOf(t),result,id:compound?'복합 셀':'합류'};
-          exposed(frame,last.cell,last.id+' 반환 · '+last.cell+' · '+(result||'…'));
+          exposed(frame,last.cell,last.id+' 반환 · '+last.cell+' · '+(result||'…'),{list,index:i,type:result});
         }else{
           for(const pin of fn(last.id)?.outputs||[])scope.push({cell:last.cell+'.'+pin.name,id:pin.name,result:pin.type});
         }
@@ -14233,7 +14332,13 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       const row=document.createElement('div'),input=document.createElement('input');
       const id=local.id;row.dataset.localId=id;declarations.append(row);
       input.value=local.name;input.maxLength=256;input.setAttribute('aria-label',id+' 변수 이름');
-      input.onchange=()=>mutate(()=>{local.name=input.value});
+      input.onchange=()=>{
+        const title=input.value.trim();
+        if(!title||locals.some(other=>other!==local&&finderFold(other.name.trim())===finderFold(title))){
+          input.value=local.name;status.textContent='같은 범위에 없는 이름을 입력하세요.';return;
+        }
+        mutate(()=>{local.name=title});
+      };
       row.append(input);
       const type=picker(row,'linear-type-'+id,'형식');
       for(const t of ['int','bool','string'])type.add(new Option(t,t));
@@ -14249,11 +14354,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }));
       exposed(row,id,local.name+' · '+local.type+' · '+id);
     }
-    declarations.append(button('지역 변수 추가',()=>mutate(()=>{
-      let n=1;while(allocated.has('var_'+n))n++;
-      const id='var_'+n;allocated.add(id);
-      locals.push({id,name:'변수 '+n,type:'int',initial:null});
-    }),locals.length>=rules.maxLocals));
+    declarations.append(button('지역 변수 추가',()=>mutate(()=>declareLocal(null,'int',null)),locals.length>=rules.maxLocals));
     if(!scope){
       const mode=(signature||seed||fn(steps[0]?.id))?.frame?.mode;
       const add=button((mode?'새 비동기 지역 함수':'새 지역 함수')+' · 입력과 출력 정의',()=>editBody({id:crypto.randomUUID().replaceAll('-',''),name:'새 지역 함수',parameters:[],...(mode?{frameMode:mode}:{})},null,true),privateFns.length>=32);
@@ -14468,8 +14569,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }
       if(iteration?.carry)exposed(group,key,'누적 결과 · '+(fn(c.id)?.result||'…'));
       if(!branch&&!iteration){
-        exposed(group,key,'반환 · '+(fn(c.id)?.result||'…'));
-        for(const out of fn(c.id)?.outputs||[])exposed(group,key+'.'+out.name,'출력 '+out.name+' · '+out.type);
+        const site=rows.get(key).site;
+        exposed(group,key,'반환 · '+(active?.result||'…'),{...site,type:active?.result});
+        for(const out of fn(c.id)?.outputs||[])exposed(group,key+'.'+out.name,'출력 '+out.name+' · '+out.type,{...site,type:out.type});
       }
       if(bar)group.append(bar);
     });
@@ -16197,7 +16299,7 @@ function renderBlueprint(row,force=false){
   function scope(graph,path,depth){
     if(depth>8||!Array.isArray(graph.nodes)||!Array.isArray(graph.edges))return [];
     const qualify=id=>path?path+'/'+id:id;
-    const entry=endpoint('entry:'+path,'시작 · '+graph.entry,path?[]:[take('$local-new'),...([...fields.keys()].filter(name=>name.startsWith('$local-binding:')||name.startsWith('$local-presence:')).map(take))]);
+    const entry=endpoint('entry:'+path,'시작 · '+graph.entry,path?[]:[take('$local-new'),...([...fields.keys()].filter(name=>name.startsWith('$local-title:')||name.startsWith('$local-binding:')||name.startsWith('$local-presence:')).map(take))]);
     entry.dataset.edgeScope=path;entry.dataset.edgeFrom='$entry';entry.dataset.edgeTo=graph.entry;entry.dataset.port='next';
     const items=[entry];
     const byFrom=new Map(),byTo=new Map();
@@ -16391,7 +16493,10 @@ function renderBlueprint(row,force=false){
         let pin=item.outputPins.get(output.name);
         if(!pin){const name=output.name;pin=button('',()=>showOutputBindingChoices(row,pin,key,name));
           pin.className='blueprint-pin';pin.dataset.outputPin=name;pin.setAttribute('aria-haspopup',row.flowFields?'dialog':'menu');item.outputPins.set(name,pin)}
-        pin.textContent=(output.name==='return'?(labels?.returnName||'반환'):output.name==='stored'?'저장값':(labels?.names.get(output.name)||output.name))+' : '+(node.kind==='property-ref'&&output.name==='return'?'ref '+output.type+' · 런타임 저장소':output.type);if(node.kind==='set'&&output.name==='stored'&&cellIcon){const icon=document.createElement('span');icon.dataset.pinIcon=key;showPresentationIcon(icon,cellIcon,'◇');pin.prepend(icon)}outputItems.push(pin);
+        pin.textContent=(output.name==='return'?(labels?.returnName||'반환'):output.name==='stored'?'저장값':(labels?.names.get(output.name)||output.name))+' : '+(node.kind==='property-ref'&&output.name==='return'?'ref '+output.type+' · 런타임 저장소':output.type);
+        const names=(graph.locals||[]).filter(local=>local.source?.node===node.id&&(local.source.output||'return')===output.name);
+        if(names.length)pin.textContent+=' → '+names.map(local=>local.name).join(', ');
+        if(node.kind==='set'&&output.name==='stored'&&cellIcon){const icon=document.createElement('span');icon.dataset.pinIcon=key;showPresentationIcon(icon,cellIcon,'◇');pin.prepend(icon)}outputItems.push(pin);
       }
       for(const name of item.outputPins.keys())if(!pins.some(output=>output.name===name))item.outputPins.delete(name);
       if(!outputItems.length){item.emptyOutput??=document.createTextNode('실행');outputItems.push(item.emptyOutput)}
@@ -17571,7 +17676,7 @@ async function refreshDocument(row){
     const response=await readSnapshot(row.id);
     row.snapshotCursor=response.eventCursor;row.lastEventCursor=response.eventCursor;row.projectionWait=0;row.optionalSchemaVersion=response.optionalSchemaVersion??0;
     row.optionalSchema=response.optionalSchema;row.schema=response.schema;row.entry=response.entry;row.deleted=false;row.reconnectBlocked=false;
-    row.callCatalog=response.callCatalog||[];installDocumentCatalog(row,Object.values(response.fields).filter(f=>f.type==='document-functions'));row.kindCatalog=response.kindCatalog||[];row.fieldCatalog=response.fieldCatalog||[];row.callInputs=response.callInputs||[];row.localChoices=response.localChoices||[];
+    row.callCatalog=response.callCatalog||[];installDocumentCatalog(row,Object.values(response.fields).filter(f=>f.type==='document-functions'));row.kindCatalog=response.kindCatalog||[];row.fieldCatalog=response.fieldCatalog||[];row.callInputs=response.callInputs||[];row.localOutputs=response.localOutputs||[];row.localChoices=response.localChoices||[];
     row.schemas=new Map((response.schemas||(response.fields['object:new']?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]));
     if(response.entry)addCatalogObject(row.id,response.entry);renderSchemaPreview(row);
     renderFunctionDocument(row);
@@ -17657,7 +17762,7 @@ async function loadObject(id,presentationOnly=false){
     const identity=document.createElement('small');identity.className='identity';identity.textContent=id;title.append(identity);
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+kindName(response.entry.kind)+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':response.entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'')+(response.entry.inherited?' · 상속':'');title.append(kind);addCatalogObject(id,response.entry)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent='스키마 · '+shortName(response.schema);schemaLabel.title=response.schema;title.append(schemaLabel)}
-    const row={id,card,order,titleElement:title,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,entry:response.entry,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],fieldCatalog:response.fieldCatalog||[],callInputs:response.callInputs||[],localChoices:response.localChoices||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
+    const row={id,card,order,titleElement:title,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,entry:response.entry,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],fieldCatalog:response.fieldCatalog||[],callInputs:response.callInputs||[],localOutputs:response.localOutputs||[],localChoices:response.localChoices||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const actions=mountPanelFrame(row);
     row.properties=document.createElement('div');row.properties.className='property-grid';row.properties.hidden=true;
     const propertyTitle=document.createElement('h4');propertyTitle.textContent='데이터 · 스키마 속성';row.propertyTitle=propertyTitle;row.properties.append(propertyTitle);
@@ -19125,7 +19230,8 @@ const callFinder=(()=>{
     const kinds={argument:'호출 입력',variable:'변수',assignment:'변수 저장',output:'출력'};
     for(const pin of data.pins){
       if(!present(pin.id))continue;
-      const title=shortName(pin.caller)+' → '+(pin.function?shortName(pin.function)+' · ':'')+kinds[pin.kind]+' '+pin.name;
+      const name=pin.localName||pin.name;
+      const title=shortName(pin.caller)+' → '+(pin.function?shortName(pin.function)+' · ':'')+kinds[pin.kind]+' '+name;
       const detail=[pin.cell,pin.name+' ('+pin.type+') ← '+callValueCaption(pin.value),...pin.related,...pin.sources,pin.id,pin.function].filter(Boolean).join(' · ');
       const hit={pin,title,detail,text:finderFold([title,detail,pin.caller].join(' ')),
         c:{id:pin.id,action:pin.function||pin.caller},revision:data.revision};
@@ -22501,6 +22607,7 @@ function handle(event){
     if(group&&group.saved.version===event.version&&(event.graphRevision??0)>=(group.saved.graphRevision??0)){
       group.saved={...group.saved,graph:event.graph,graphRevision:event.graphRevision};
       if(event.localChoices)row.localChoices=event.localChoices;
+      if(event.localOutputs)row.localOutputs=event.localOutputs;
       if(event.bindingOwners){
         const owners=new Set(event.bindingOwners),active=new Set((event.bindingFields||[]).map(item=>item.field));
         for(const [name,field] of row.fields)if(field.bindingForm&&owners.has(field.bindingOwner)&&!active.has(name)){

@@ -374,6 +374,33 @@ sealed partial class Scenarios
                     var groupPresence="cell:presence:"+compoundId;
                     await p.Fill(In(F(groupPresence)+".input"),"false");await Save(p,groupPresence,19);
                     await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=childPin,bindingRevision=19},true);
+                    await ReviewPanel(p,false);
+                    await FlowPointer(p,pin,"name the return");
+                    await FlowPointer(p,E("#window-popup [data-output-create-local]"),"output declaration");
+                    const string declaration="$local-new";
+                    var title=Part(declaration,"[data-local-name]");
+                    await p.Wait(title+".matches(':focus')&&"+Part(declaration,"[data-local-type]")+".disabled");
+                    await p.Fill(title,"DraftTotal");
+                    string local=(await p.Eval(In("JSON.parse("+F(declaration)+".input.value).id"))).S();
+                    string sourcePin="$local-binding:"+local,rename="$local-title:"+local,exists="$local-presence:"+local;
+                    async Task<System.Text.Json.Nodes.JsonArray> FindLocal(string text)=>(await client.Tool("workspace_list",new{scopeId,projectId,wiring=text}))["matches"]!.AsArray();
+                    That((await FindLocal("DraftTotal")).Count==0&&Frames(store).Count==19,"Private output exposed");
+                    await p.Capture(Path.Combine(tools.Evidence,"output-declaration.png"));
+                    await Save(p,declaration,20);
+                    await p.Wait(In(F(sourcePin)+"?.saved.value.node==="+J(key)));
+                    await p.Fill(In(F(rename)+".input"),"SavedTotal");await Save(p,rename,21);
+                    await p.Wait(pin+".textContent.includes('SavedTotal')");
+                    That((await FindLocal("SavedTotal")).Any(hit=>hit!["field"].S()==sourcePin),"Missing named local in MCP");
+                    await p.Fill(In(F(exists)+".input"),"false");await Save(p,exists,22);
+                    await p.Wait("!"+pin+".textContent.includes('SavedTotal')");
+                    await p.Fill(In(F(exists)+".input"),"true");await Save(p,exists,23);
+                    var choices=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=argument,bindingRevision=23});
+                    var localOption=choices["options"]!.AsArray().Single(o=>o!["pinValue"]?["local"]?.ToString()==local);
+                    That(localOption!["label"].S().Contains("SavedTotal"),"Local name lost on Undo");
+                    await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField="arg:"+key+":n",bindingRevision=23,pinValue=new{local}},true);
+                    await p.Fill(In(F(argument)+".bindingForm.choice"),"local:"+local);await Save(p,argument,24);
+                    await p.Wait(In(F(argument)+".saved.value.local==="+J(local)));
+                    Console.WriteLine("LOCAL return storage created r20, rename r21, remove and Undo r23, earlier read refused, Measure connected r24");
                     Console.WriteLine("WIRING nested output to sibling, rejected outer producer, executed pair, whole Undo and inactive subtree refused");
                     Console.WriteLine("WIRING two reviewed MCP inputs, stale and duplicate rejected, local conflict retained, Undo as one");
                     Console.WriteLine("WIRING Finder to typed input, owner Save 11, stale and invalid sources rejected, reviewed previous return, saved one pin");
@@ -382,8 +409,9 @@ sealed partial class Scenarios
             }
             await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
             await using(var p=await Open(host)){
-                await p.Wait(model+".info.revision===19");
-                await BuildAndRun(host,p,19,"app=39","lib=43");
+                await p.Wait(model+".info.revision===24");
+                await p.Wait(In(root+".locals.some(v=>v.name==='SavedTotal')"));
+                await BuildAndRun(host,p,24,"app=39","lib=43",execute:true);
             }
             pass("Home public creation from execution edge, separate declaration and call, explicit Run, restart and call Undo");
             return;

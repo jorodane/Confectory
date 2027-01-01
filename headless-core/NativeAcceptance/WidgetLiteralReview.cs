@@ -58,7 +58,7 @@ sealed partial class Scenarios
     }
 
     // Start at a normal confirmed event, not a pre-built graph.
-    async Task AuthorEvent(Page p,NativeMcpClient client,string scopeId,string store,string draft)
+    async Task AuthorEvent(Page p,NativeMcpClient client,string scopeId,string store,string draft,bool storeResult)
     {
         const string projectId="shared",model="editors.get('shared')",flow="Blank.Panel::Twosteps";
         string Field()=>Page.State(gainId,"Action");
@@ -81,7 +81,26 @@ sealed partial class Scenarios
         await Create();await p.Wait(Item("linear-name"));
         await p.Fill(Item("linear-name"),"Twosteps");
         await p.Fill(Item("linear-fn-step_2"),before["$ref"].S());
-        await p.Fill(Item("linear-source-step_2-amount"),"node:step_1");
+        if(storeResult){
+            await ReviewPanel(p,false);
+            string Edit(string selector)=>LayoutElement("#chain-editor "+selector);
+            await FlowPointer(p,Edit("[data-source-grip=step_1]"),"step output");
+            await FlowPointer(p,Edit("[data-output-create-local]"),"create from output");
+            await p.Fill(Edit("[data-output-local-name]"),"Points copy");
+            await p.KeyPress("Enter","Enter",13);
+            var variable=Edit("[data-local-id=var_1] input");
+            await p.Wait(variable+"?.value==='Points copy'&&"+Item("linear-type-var_1")+".value==='int'&&"+
+                Item("linear-source-write_1-value")+".value==='node:step_1'");
+            await FlowPointer(p,Edit("[data-restore-sequence]"),"undo store");
+            await p.Wait("!"+variable+"&&!"+Item("linear-write-target-write_1"));
+            await FlowPointer(p,Edit("[data-redo-sequence]"),"redo store");
+            await p.Wait(variable+"?.value==='Points copy'&&"+Item("linear-write-target-write_1")+".value==='var_1'");
+            await p.Fill(Item("linear-source-step_2-amount"),"local:var_1");
+            await p.Fill(variable,"Intermediate");
+            await p.Wait(variable+"?.value==='Intermediate'&&"+Item("linear-source-step_2-amount")+".value==='local:var_1'");
+            That(Frames(store).Count==6&&!((await Current())["compositions"]?.AsArray().Any(c=>c!["id"].S()==flow)??false),"Draft exposed");
+            await p.Capture(Path.Combine(tools.Evidence,"output-game.png"));
+        }else await p.Fill(Item("linear-source-step_2-amount"),"node:step_1");
         await p.Fill(Item("linear-source-step_2-step"),"constant");
         await p.Fill(Item("linear-value-step_2-step"),"1");
         await p.Click(Item("chain-save"));
@@ -89,7 +108,13 @@ sealed partial class Scenarios
         var ready=await Current();
         var plan=ready["compositions"]!.AsArray().Single(c=>c!["id"].S()==flow)!;
         That(JsonNode.DeepEquals(Button(ready),Button(spec))&&plan["uses"]!.AsArray().Count==0&&
-            plan["execution"]!["entry"].S()=="step_1"&&plan["cells"]![1]!["pins"]!["amount"]!["node"].S()=="step_1","Unexpected event migration");
+            plan["execution"]!["entry"].S()=="step_1"&&plan["cells"]![1]!["pins"]!["amount"]![storeResult?"local":"node"].S()==(storeResult?"var_1":"step_1"),"Unexpected event migration");
+        if(storeResult){
+            var sequence=plan["calls"]![0]!;
+            That(sequence["locals"]![0]!["name"].S()=="Intermediate"&&sequence["layout"]![1]!["value"]!["node"].S()=="step_1"&&
+                sequence["layout"]![1]!["local"].S()=="var_1","MCP did not see the exact local write");
+            Console.WriteLine("LOCAL step_1 -> int Intermediate -> step_2, one draft Undo/Redo, confirmed MCP read");
+        }
         var pick=ChainInside(Field()+".input");
         await p.Wait("[..."+pick+".options].some(o=>o.value==="+J(flow)+")");
         await p.Fill(pick,flow);await p.Wait(ChainInside(Field()+".dirty"));
