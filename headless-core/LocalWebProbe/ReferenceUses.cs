@@ -173,7 +173,7 @@ internal sealed partial class TargetCollaborationProbe
                 widgets.Sprites.Where(id=>id!=source&&Readable(new(id,"SourceImage"))&&
                     journal.Get(new(id,"SourceImage")).Value.GetString()!="").ToArray():[];
             foreach(string sprite in alternatives)Declare(sprite);
-            var slots=kind=="wave"?widgets.Bindings.Select(id=>new RevisionTarget(id,"Sound")):widgets.ImageSlots;
+            var slots=kind=="wave"?widgets.SoundSlots.Select(id=>new RevisionTarget(id,"Sound")):widgets.ImageSlots;
             foreach(var t in slots.Where(Readable))
             {
                 var saved=journal.Get(t);

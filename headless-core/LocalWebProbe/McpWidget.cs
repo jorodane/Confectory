@@ -9,7 +9,7 @@ internal sealed partial class FunctionCreation
     string Root(Panel p)=>Qualified("Widget__"+p.Screen);
     string Control(Panel p,Button b)=>Root(p)+"__"+b.Id;
     string WidgetEntry(Panel p)=>"// widget-document-v1 "+Root(p)+"\nreturn 0;";
-    internal Dictionary<string,string> WidgetSchemas { get; }=new(StringComparer.Ordinal);
+    internal Dictionary<string,string> WidgetSchemas { get; private set; }=new(StringComparer.Ordinal);
     internal WidgetLayouts? GameWidgets {get;private set;}
     Panel? installed;
 
@@ -48,6 +48,7 @@ internal sealed partial class FunctionCreation
         return kind==WidgetLayouts.Button&&(target.FieldId switch{
             "Action"=>ResolveCall(value)!=null||!RequiresBinding(target.ObjectId)&&value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==1&&
                 value.TryGetProperty("$ref",out var id)&&id.ValueKind==JsonValueKind.String&&WidgetActions(target.ObjectId).Contains(id.GetString()),
+            "InputAction" or "SoundCue"=>IOSurface&&GameWidgets!.AcceptsLink(target.FieldId,value),
             "KeyCode"=>value.ValueKind==JsonValueKind.String&&WidgetLayouts.TryRoutes(value.GetString(),out _),
             "Image"=>ManagedWidgetImage(value),
             "Text"=>value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:>0 and <=32} text&&
@@ -79,8 +80,9 @@ internal sealed partial class FunctionCreation
         }
         if(commit.Changes.Any(c=>c.Target==EntryBody))return false;
         var fields=commit.Changes.Where(c=>GameObject(c.Target.ObjectId)||WidgetSlot(c.Target)&&!state.ContainsKey(c.Target)).ToArray();
+        if(!ValidInputs(commit.Changes,t=>state[t].Value))return false;
         if(fields.Length==0)return true;
-        if(!ValidInputs(fields,t=>state[t].Value)||fields.Any(c=>!state.ContainsKey(c.Target)||!WidgetValue(c.Target,c.Value)))return false;
+        if(fields.Any(c=>!state.ContainsKey(c.Target)||!WidgetValue(c.Target,c.Value)))return false;
         if(LayoutSurface){
             int Axis(string field){
                 var key=new RevisionTarget(Root(installed!)+"__Viewport",field);
@@ -141,6 +143,10 @@ internal sealed partial class FunctionCreation
                 yield return ((i==2?newAction:null)??seeds?[i-1].Binding) is {} call?new RevisionChange(new(id,"Action"),0,call):
                     Item(id,"Action",InitialCall(b,root));
                 yield return Item(id,"KeyCode",b.Key);
+                if(IOSurface){
+                    yield return Item(id,"InputAction","");
+                    yield return Item(id,"SoundCue","");
+                }
                 yield return Item(id,"Image","");
                 yield return Item(id,"Text",b.Label);
             }
@@ -149,13 +155,17 @@ internal sealed partial class FunctionCreation
     void Install(Panel p)
     {
         installed=p;
+        if(IOSurface){
+            GameWidgets=referenceTypes!.Widgets!;
+            WidgetSchemas=GameWidgets.GameIds;
+        }
         WidgetSchemas.Add(Root(p),WidgetLayouts.Panel);
         foreach(var b in p.Buttons)WidgetSchemas.Add(Control(p,b),WidgetLayouts.Button);
         WidgetSchemas.Add(Root(p)+"__Viewport",WidgetLayouts.Screen);
-        GameWidgets=new(WidgetSchemas,[],false,false,false,false,new(),false){
+        GameWidgets??=new(WidgetSchemas,[],false,false,false,false,new(),false){
             SizeToContent=PictureSurface,FirstDecorationId=PictureSurface?1024:1
         };
-        if(PictureSurface)referenceTypes?.AttachImageLayout(GameWidgets);
+        if(PictureSurface&&!IOSurface)referenceTypes?.AttachImageLayout(GameWidgets);
         GameWidgets.DocumentRoots.Add(Root(p));
         foreach(var b in p.Buttons)GameWidgets.CaptionedButtons.Add(Control(p,b));
     }

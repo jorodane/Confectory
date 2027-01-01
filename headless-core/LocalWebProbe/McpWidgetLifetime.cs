@@ -65,7 +65,7 @@ internal sealed partial class FunctionCreation
         if(!Archived(id))return null;
         var page=AllPages().Single(x=>Root(x)==b.Screen);
         var live=PageButtons(page).ToArray();
-        if(!AddKeys(get,page,ControlLayout(b) with{Key=get(new(id,"KeyCode")).Value.GetString()!})||!Separate(page,[..live.Select(x=>get(new(Control(page,x),"Y")).Value.GetInt32()),get(new(id,"Y")).Value.GetInt32()]))
+        if(!AddKeys(get,page,ControlLayout(b) with{Key=get(InputSource(id,t=>get(t).Value)).Value.GetString()!})||!Separate(page,[..live.Select(x=>get(new(Control(page,x),"Y")).Value.GetInt32()),get(new(id,"Y")).Value.GetInt32()]))
             return "기존 키 또는 복원 위치가 사용 중입니다.";
         if(!DisplaySpace(page,get(new(Root(page),DisplayField)).Value,[..live.Select(x=>get(new(Control(page,x),"Y")).Value.GetInt32()),get(new(id,"Y")).Value.GetInt32()]))return "상태 표시와 복원 위치가 겹칩니다.";
         return !BoundAction(get(new(id,"Action")).Value)?"기존 함수 연결을 확인할 수 없습니다.":null;
@@ -92,7 +92,7 @@ internal sealed partial class FunctionCreation
                 bool state=instances.ContainsKey(id);
                 return new{id,active=!Archived(id),kind=state?"state":"button",type=state?instances[id].Type:null,
                     label=journal.Get(new(id,state?"State":"Text")).Value,screen=state?null:directButtons[id].Screen,
-                    key=state?null:journal.Get(new(id,"KeyCode")).Value.GetString(),action=state?(JsonElement?)null:journal.Get(new(id,"Action")).Value,
+                    key=state?null:journal.Get(InputSource(id,t=>journal.Get(t).Value)).Value.GetString(),action=state?(JsonElement?)null:journal.Get(new(id,"Action")).Value,
                     uses=refs?.GetValueOrDefault(id)??[],block=MembershipBlock(id,refs,journal.Get)};
             }).ToArray()};
     }

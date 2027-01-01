@@ -1,0 +1,8 @@
+schema Confectory.InputOutput::Sound {
+  field Name single general string;
+  field Sound single general string;
+  field Volume single general int;
+  field TrimStartSample single general int;
+  field TrimEndSample single general int;
+  field Loop single general bool;
+}

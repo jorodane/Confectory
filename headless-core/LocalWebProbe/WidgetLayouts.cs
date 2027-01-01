@@ -40,6 +40,12 @@ internal sealed partial class TypedDataCatalog
             registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var renderer)&&renderer.Version=="0.1.0"&&
             registry.Project.Entry is {} start&&registry.Get(start).Provides.TryGetValue(start,out var body)&&
             FunctionCreation.PictureEntry(registry.Get(start),registry.Get(body.Id));
+        if(pictureView&&registry.Project.Dependencies.TryGetValue("Confectory.InputOutput",out var ioPack)&&ioPack.Version=="0.1.0"&&
+           registry.Project.Dependencies.TryGetValue("Confectory.RunAudio",out var audio)&&audio.Version=="0.1.0"&&
+           FunctionCreation.IOImports(registry.Get(registry.Get(registry.Project.Entry!).Provides[registry.Project.Entry!].Id).Imports))
+            Widgets=new(new(StringComparer.Ordinal),[],false,false,true,false,new(),false){
+                IOEnabled=true,SizeToContent=true,FirstDecorationId=1024,ClipEffects=true
+            };
         if(ids.Count==0&&!renderTrack&&!definitions)return;
         if(registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var render)&&render.Version=="0.1.0")
             foreach(var root in registry.Project.Always){
@@ -218,7 +224,7 @@ internal sealed partial class TypedDataCatalog
     internal bool DecorationSchema(Element schema)=>
         (pictureView?schema.Id==WidgetLayouts.Image:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
 
-    internal bool SpriteSchema(Element schema)=>Widgets!=null&&schema.Id==WidgetLayouts.Sprite&&
+    internal bool SpriteSchema(Element schema)=>Widgets is {IOEnabled:false}&&schema.Id==WidgetLayouts.Sprite&&
         registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var render)&&render.Version=="0.1.0"&&
         schema.Parent is null&&schema.Values.Count==0&&WidgetLayouts.SpriteShape(schema.Fields.Keys)&&
         schema.Fields.All(row=>row.Value.Cardinality=="single"&&row.Value.Origin==schema.Id&&row.Value.Kind=="general"&&
@@ -296,8 +302,8 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     internal const string Press="Confectory.UIOrder::PressedBinding";
     internal IEnumerable<string> Bindings=>ids.Where(p=>p.Value==Press).Select(p=>p.Key);
     internal string[] InputActions(RevisionJournal journal)=>Bindings.Select(id=>journal.Get(new(id,"KeyCode")).Value.GetString()!).Order(StringComparer.Ordinal).ToArray();
-    internal bool IsSound(RevisionTarget t)=>t.FieldId=="Sound"&&ids.GetValueOrDefault(t.ObjectId)==Press;
-    internal bool IsRegion(RevisionTarget t)=>regions&&ids.GetValueOrDefault(t.ObjectId)==Press&&
+    internal bool IsSound(RevisionTarget t)=>t.FieldId=="Sound"&&(ids.GetValueOrDefault(t.ObjectId)==Press||IOType(t.ObjectId)==SoundType);
+    internal bool IsRegion(RevisionTarget t)=>regions&&(ids.GetValueOrDefault(t.ObjectId)==Press||IOType(t.ObjectId)==SoundType)&&
         (t.FieldId is "TrimStartSample" or "TrimEndSample" or "Loop"||
          captions&&t.FieldId is "StandardCaptions" or "ClosedCaptions");
     internal bool IsResource(RevisionTarget t)=>IsSprite(t.ObjectId)||IsImage(t)||IsSound(t)||IsRegion(t);
@@ -362,6 +368,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
 
     internal void RegisterDefinition(string id,string schema,JsonElement initial)
     {
+        if(IOEnabled&&IsIO(schema))io.Add(id,schema);
         if(schema is Sprite or Text or Image or Embed or Panel or Button)ids.Add(id,schema);
         if(schema==Sprite)FixedSources.Add(id);
         if(schema==Sprite&&initial.TryGetProperty("PixelsPerUnit",out _))Measured.Add(id);
@@ -473,7 +480,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     }
     internal static bool FitsClip(int frames,int start,int end,double rate)=>
         start<frames&&Math.Ceiling((Math.Min(frames,end==0?frames:end)-start)/rate-1e-8)<=262122;
-    internal IEnumerable<WaveRef> Sounds(RevisionJournal journal)=>Bindings.Select(id=>Sound(journal.Get(new(id,"Sound")).Value)).OfType<WaveRef>().Distinct();
+    internal IEnumerable<WaveRef> Sounds(RevisionJournal journal)=>SoundSlots.Select(id=>Sound(journal.Get(new(id,"Sound")).Value)).OfType<WaveRef>().Distinct();
     // The FrameControl key remains one exact string. Consume each allowed
     // modifier once in capture order so neither aliases nor partial matches
     // can bypass the project-wide binding uniqueness check.
@@ -642,6 +649,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                 if(!newNames.Add(name)||nameOwners.TryGetValue(name,out var other)&&!renamed.Any(r=>r.Target.ObjectId==other))return false;
             }
         }
+        if(io.Count>0&&!ValidIO(changes.ToArray(),current,initial,sampleCount))return false;
         var delta=changes.Where(c=>Includes(c.Target.ObjectId)).ToDictionary(c=>c.Target,c=>c.Value);
         if(!initial&&delta.Count==0&&newLeaf==null)return true;
         // Validate the complete proposed layout before registering a new widget.

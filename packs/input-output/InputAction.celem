@@ -1,0 +1,4 @@
+schema Confectory.InputOutput::InputAction {
+  field Name single general string;
+  field KeyCode single general string;
+}

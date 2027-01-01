@@ -35,7 +35,7 @@ internal sealed partial class FunctionCreation
     Panel? MakePage(ScreenDefinition d)
     {
         if(installed==null||Root(installed)!=d.Root||!ScreenName(d.Id)||!WidgetLayouts.ValidDocumentTitle(d.Title)||
-            d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:>=1 and <=InitialCapacity}||!LayoutSurface&&d.Buttons.Length>2||
+            d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:>=1 and <=InitialCapacity}||d.Buttons.Length>CapacityAfterStates(0)||!LayoutSurface&&d.Buttons.Length>2||
             d.Buttons.Any(x=>x==null)||d.Buttons.Select(x=>x.Id).Distinct().Count()!=d.Buttons.Length||
             d.Buttons.Select(x=>x.Key).Distinct().Count()!=d.Buttons.Length)return null;
         var controls=new List<Button>();
@@ -198,11 +198,15 @@ internal sealed partial class FunctionCreation
         int[] heights={ {{string.Join(",",buttons.Select(x=>x.height))}} };
         int Current()=>page switch { {{Each(p=>p.Type=="int"?"state_"+DefaultSymbol(p):"0")}}, _=>throw new InvalidOperationException() };
         """;
+        string inputs=IOSurface?EmitIO(buttons.Select(x=>x.id).ToArray(),inputMap,read,publish,ref spec):$$"""
+        var keys=new[]{ {{Strings(buttons.Select(x=>inputMap.Logical[x.id]))}} };
+        var enabled=new[]{ {{Strings(inputMap.Logical.Values.Distinct())}} };
+        """;
+        if(IOSurface)normalize="LogicalKey(input)";
         var codeText=$$"""
         // widget-document-v1 compiled
         {{vars}}{{guard.Source}}int page=0;
-        var keys=new[]{ {{Strings(buttons.Select(x=>inputMap.Logical[x.id]))}} };
-        var enabled=new[]{ {{Strings(inputMap.Logical.Values.Distinct())}} };
+        {{inputs}}
         int[] owners={ {{string.Join(",",buttons.Select(x=>x.n))}} };
         {{bands}}
         string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = "))+"+"+StateText("state_"+DefaultSymbol(p),p.Type))}}, _=>"" }){{caption}}{{display.Extra}};
@@ -226,6 +230,6 @@ internal sealed partial class FunctionCreation
         string? placement=LayoutSurface?EmitPlacement(docs,read,publish,buttonLabel,guard.Mask.Length!=0,display.Render,ref spec):null;
         return codeText.ReplaceLineEndings("\n")+"\n"+EmitPlayer(spec,"keys.Length",top,"heights[i]",
             "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible,
-            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement);
+            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement,io:IOSurface);
     }
 }

@@ -272,8 +272,8 @@ internal sealed partial class TargetCollaborationProbe
     internal WorkerScalarProposal McpWidgetCalls(McpChange[] changes,long revision)
     {
         lock(gate){
-            if(changes.Length is <1 or >4||changes.Any(c=>c==null||c.Id==null||(c.Field=="Action"?c.Value.ValueKind!=JsonValueKind.Object:c.Field is not (FunctionCreation.DisplayField or "KeyCode")||c.Value.ValueKind!=JsonValueKind.String)))
-                throw new InvalidOperationException("Expected Action, KeyCode or StatusLabels");
+            if(changes.Length is <1 or >4||changes.Any(c=>c==null||c.Id==null||(c.Field=="Action"?c.Value.ValueKind!=JsonValueKind.Object:c.Field is not (FunctionCreation.DisplayField or "KeyCode" or "InputAction" or "SoundCue")||c.Value.ValueKind!=JsonValueKind.String)))
+                throw new InvalidOperationException("Expected Action, KeyCode, InputAction, SoundCue or StatusLabels");
             return CaptureNativeMcp("widget-call",new(changes[0].Id,changes[0].Field),JsonSerializer.SerializeToElement(changes),revision);
         }
     }

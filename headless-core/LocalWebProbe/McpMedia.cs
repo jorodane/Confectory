@@ -134,7 +134,7 @@ internal sealed partial class TargetCollaborationProbe
                 sources.AddRange(ledger.Pictures().Select(p=>new MediaSource(p.Id,p.Name,"png",p.Hash)));
                 sources.AddRange(ledger.Waves().Select(p=>new MediaSource(p.Id,p.Name,"wav",p.Hash)));
             }
-            var slots=w.ImageSlots.Concat(w.Bindings.Select(id=>new RevisionTarget(id,"Sound")))
+            var slots=w.ImageSlots.Concat(w.SoundSlots.Select(id=>new RevisionTarget(id,"Sound")))
                 .Where(t=>MediaSlotAvailable(role,t)).Select(DescribeMedia).Concat(FunctionSlots(role)).ToArray();
             return new(journal.Revision,ledger?.ConfirmedRevision??0,CurrentHomeTargets(),sources.ToArray(),slots);
         }

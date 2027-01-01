@@ -6,14 +6,15 @@ using static Check;
 sealed partial class Scenarios
 {
     public Task FirstRuntimeView()=>FirstRuntimeView(false);
+    public Task FirstIOView()=>FirstRuntimeView(false,io:true);
     public Task FirstImageView()=>FirstRuntimeView(false,pictures:true);
     public Task FirstPackView()=>FirstRuntimeView(true);
     public Task FirstObjectView()=>FirstRuntimeView(false,true);
     public Task LiveObjectView()=>FirstRuntimeView(false,true,true);
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
-    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false)
+    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false)
     {
-        int finalRevision=pictures?7:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=io?12:pictures?7:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -203,7 +204,12 @@ sealed partial class Scenarios
                 return Directory.GetFiles(dir,"*.dll").Select(file=>Path.GetFileName(file)+"="+
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
-            if(pictures){
+            if(io){
+                await WireIO(p,client,scopeId,source,store,widget,Review,Build);
+                var timing=host.ViewBuildTiming().Last();
+                That(timing["compiled"].I()==0&&timing["calls"]!=null&&(timing["calls"]!["link"]?.GetValue<int>()??0)==0,"IO edits rebuilt the player");
+                Console.WriteLine("IO data compiled 0 link 0");
+            }else if(pictures){
                 await PlacePictures(p,client,scopeId,source,store,root,widget["controls"]![0]!["id"].S(),Review,Build);
                 var timing=host.ViewBuildTiming().Last();
                 That(timing["compiled"].I()==0&&timing["calls"]!=null&&(timing["calls"]!["link"]?.GetValue<int>()??0)==0,"Picture edits rebuilt the player");
@@ -341,7 +347,8 @@ sealed partial class Scenarios
             That((await game.Eval("canvas.getContext('2d').getImageData(18,"+(typed?81:101)+",1,1).data[0]!==canvas.getContext('2d').getImageData(0,0,1,1).data[0]"))!.GetValue<bool>(),"Unpainted control");
             const string image="runOutput.tapImage?.sha256";
             string previous=live?(await game.Eval(image)).S():"";
-            if(pictures){
+            if(io)await PlayIO(game,Verify);
+            else if(pictures){
                 await game.Capture(Path.Combine(tools.Evidence,"picture-play.png"));
                 var colors=(await game.Eval("(()=>{const ctx=canvas.getContext('2d');return [93,112,130,155].map(x=>[...ctx.getImageData(x,106,1,1).data].join(',')).join('|')})()")).S();
                 Console.WriteLine("IMAGE pixels "+colors);
@@ -398,7 +405,7 @@ sealed partial class Scenarios
             Console.WriteLine("SCREEN unchanged confirmed journal through restart and Play");
             await host.GracefulQuit();
         }
-        pass(pictures?"Blank View, image declaration, approved media, source and layout Undo, detached pixels and hit routing":lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+        pass(io?"Shared action and sound, two Views, owner edit and Undo, restart, keyboard and pointer audio":pictures?"Blank View, image declaration, approved media, source and layout Undo, detached pixels and hit routing":lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
     }
 
     async Task WireLive(Page page,string store,NativeMcpClient client,string scopeId,string projectId,JsonNode widget,

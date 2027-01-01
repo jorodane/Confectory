@@ -53,21 +53,35 @@ internal sealed partial class FunctionCreation
         ["Render"]="Confectory.RenderAuthoring::Command (string, string, string) -> string",
         ["ImageBounds"]="Confectory.UIOrder::ImageBounds (int[], int[], string, int[], double) -> int[]",
     };
+    static readonly Dictionary<string,string> IOFramework=new(PictureFramework)
+    {
+        ["Audio"]="Confectory.RunAudio::Open (string) -> string",
+        ["AppendAudio"]="Confectory.RunAudio::Append (string, string) -> long",
+        ["CloseAudio"]="Confectory.RunAudio::Close (string) -> void",
+        ["DecodeRegion"]="Confectory.RunAudio::DecodeRegion (string, string, int, int, int) -> string",
+        ["TransformClip"]="Confectory.RunAudio::TransformClip (string, string, string) -> string",
+        ["PlayClip"]="Confectory.RunAudio::PlayClip (string, string, bool) -> void",
+        ["PrimeClip"]="Confectory.RunAudio::PrimeClip (string, int, int) -> void",
+        ["PumpClip"]="Confectory.RunAudio::PumpClip (string, int) -> void"
+    };
+    internal static bool IOImports(Dictionary<string,Import> imports)=>imports.Count==IOFramework.Count&&
+        IOFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
+    bool IOSurface=>PictureSurface&&entryImports.Count==IOFramework.Count;
     internal static bool PictureEntry(Element entry,Element body)=>entry.Provides.Count==2&&
         entry.Provides.GetValueOrDefault(entry.Id)?.Id==body.Id&&
         entry.Provides.GetValueOrDefault("Confectory.RenderAuthoring::Command")?.Id=="Confectory.RenderAuthoring::CommandBody"&&
-        PictureImports(body.Imports);
+        (PictureImports(body.Imports)||IOImports(body.Imports));
     static bool PictureImports(Dictionary<string,Import> imports)=>imports.Count==PictureFramework.Count&&
         PictureFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     bool PictureSurface {get;set;}
     bool LayoutSurface=>entryImports.ContainsKey("Arrange")&&entryImports.ContainsKey("Hit")&&WordSurface;
-    internal static string ViewImports(bool layout,bool pictures)=>string.Concat((pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
+    internal static string ViewImports(bool layout,bool pictures,bool io)=>string.Concat((io?IOFramework:pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
         int split=pair.Value.IndexOf(' ');
         return $" import {pair.Value[..split]} as {pair.Key}{pair.Value[split..]};";
     }));
     bool WordSurface=>entryImports.TryGetValue("PresentWords",out var words)&&words.Scope is null&&
         words.Id+" "+words.Signature.Format(false)==WordFramework["PresentWords"];
-    Dictionary<string,string> PanelImports=>PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
+    Dictionary<string,string> PanelImports=>IOSurface?IOFramework:PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
     bool ValidPanelImports()=>entryImports.Count==PanelImports.Count&&
         PanelImports.All(p=>entryImports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     internal bool EmptyPanel(RevisionValue current)=>current.Value.ValueKind==JsonValueKind.String&&
@@ -294,7 +308,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -465,7 +479,7 @@ internal sealed partial class FunctionCreation
             scheduled.Dequeue();
             string trigger=keys[first.Button];
             if(ButtonFor(trigger)!=first.Button)return false;
-            {{(asyncFrame?"BeginFrame(first.Button);if(outstanding!=null)return false;":"Press(trigger);")}}
+            {{(io?"SoundFor(first.Button);":"")}}{{(asyncFrame?"BeginFrame(first.Button);if(outstanding!=null)return false;":"Press(trigger);")}}
             }
             // A queued continuation belongs to its original live control.
             // Invalidate at the state commit that disables it, even if a
@@ -551,6 +565,7 @@ internal sealed partial class FunctionCreation
             calls.EnableInput.Invoke(loop,{{inputKeys}});
             calls.EnableTap.Invoke(loop);
             surface=calls.OpenSurface.Invoke(loop);
+            {{(io?"LoadSounds();if(sounds.Count>0){audioHandle=calls.Audio.Invoke(loop);calls.AppendAudio.Invoke(audioHandle,\"AAA=\");}":"")}}
             calls.ConfigureSize.Invoke(surface,{{(placement==null?"480,300":"initialWidth,initialHeight")}});
             {{(waits==null?"":"long frameStart=System.Diagnostics.Stopwatch.GetTimestamp();bool paused=false;")}}
             {{end}}while(true){
@@ -567,6 +582,7 @@ internal sealed partial class FunctionCreation
                     if(down>=0&&down==Hit(tap.GetProperty("upX").GetInt32(),tap.GetProperty("upY").GetInt32()))key=keys[down];
                 }
                 {{(timed?"long received=Stamp();":"")}}{{pressed}}
+                {{(io?"if(audioDue!=0&&Environment.TickCount64>=audioDue){calls.PumpClip.Invoke(audioHandle,1200);audioDue=Environment.TickCount64+75;}":"")}}
                 {{(timed?"long updated=Stamp();":"")}}if({{dirty}}||w!=size[0]||h!=size[1]){
                     w=size[0];h=size[1];
                     layout=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
@@ -586,7 +602,7 @@ internal sealed partial class FunctionCreation
             }
         }finally{
             {{(asyncFrame?"activeCall=0;publish=null;if(lifetime!=null&&cancelling==null)_=lifetime.CancelAsync();":"")}}
-            if(surface.Length>0)calls.CloseSurface.Invoke(surface);calls.Close.Invoke(loop);}
+            {{(io?"if(audioHandle.Length>0)calls.CloseAudio.Invoke(audioHandle);":"")}}if(surface.Length>0)calls.CloseSurface.Invoke(surface);calls.Close.Invoke(loop);}
         """).ReplaceLineEndings("\n");
     }
 }

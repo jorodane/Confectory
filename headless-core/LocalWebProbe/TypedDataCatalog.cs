@@ -1039,7 +1039,7 @@ internal sealed partial class TypedDataCatalog
             path.Remove(field.Type);
             return result;
         }
-        foreach(var schema in schemas.Where(schema=>!ownedDefinitions.PrivateType(schema.Id)&&(WidgetButtonSchema(schema)||LanguageSchema(schema)||DocumentSchema(schema)||DecorationSchema(schema)||SpriteSchema(schema)||LayoutSchema(schema)||PackPaths.Namespace(schema.Id)==registry.Project.Namespace&&
+        foreach(var schema in schemas.Where(schema=>!ownedDefinitions.PrivateType(schema.Id)&&(WidgetButtonSchema(schema)||IOSchema(schema)||LanguageSchema(schema)||DocumentSchema(schema)||DecorationSchema(schema)||SpriteSchema(schema)||LayoutSchema(schema)||PackPaths.Namespace(schema.Id)==registry.Project.Namespace&&
             schema.Parent is null&&!parents.Contains(schema.Id)&&schema.Fields.Count is >=1 and <=32&&
             // A project-local primitive target already frozen by a native
             // typed consumer can participate in the same reuse transaction.

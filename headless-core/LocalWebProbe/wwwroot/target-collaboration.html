@@ -6738,7 +6738,7 @@ function objectDraft(field){
   return values;
 }
 function projectOwnedFixed(form){
-  return form.definition?.fixed&&(form.schemaName.value.startsWith('Confectory.UIOrder/')||form.schemaName.value.startsWith('Confectory.Language/')||form.schemaName.value===spriteSchema);
+  return form.definition?.fixed&&(form.schemaName.value.startsWith('Confectory.InputOutput/')||form.schemaName.value.startsWith('Confectory.UIOrder/')||form.schemaName.value.startsWith('Confectory.Language/')||form.schemaName.value===spriteSchema);
 }
 function objectTarget(field){
   const form=field.objectForm,mode=form.mode?.value||'pair';
@@ -9651,6 +9651,12 @@ function setSaved(field,saved){
   if(field.type==='kind-members'&&saved.allowKindAdd===undefined)
     saved={...saved,allowKindAdd:field.saved.allowKindAdd,previousValue:saved.version===field.saved.version+1?field.saved.value:field.saved.previousValue};
   field.saved=saved;if(typeof saved.canWrite==='boolean')field.canWrite=saved.canWrite;
+  if(field.name==='Name'&&ioKind(field.row.id)&&typeof saved.value==='string'){
+    const id=field.row.id,entry=catalogEntries.get(id);
+    if(entry&&entry.displayName!==saved.value)addCatalogObject(id,{...entry,displayName:saved.value});
+    const item=layoutState.io?.find(x=>x.id===id);
+    if(item)item.name=saved.value;
+  }
   if(field.type==='variant-document')visualFinder.updateVariant(field);
   if(field.localEditor)refreshDocumentCatalog(field.row);
   if(field.name==='$return-binding'||field.type==='root-branches-edit'||field.name.startsWith('$public-return:'))field.row.blueprintNeedsLayout=true;
@@ -22013,6 +22019,7 @@ const declarationTypes={
 // v923 browserCreationEntries. Both hosts use the same declaration target.
 // An area's type selects the existing form, never a second submit path.
 const declarationAreas={
+  io:[],
   concept:[['semantic:new','개념 생성','concept']],
   info:[['kind:new','종류 생성']],
   module:[['contract:new','부품 생성','schema'],['contract:new','규격 생성','module']],
@@ -22088,6 +22095,10 @@ function declarationMenu(menu,area,valid,close){
     });
     item.dataset.createField=name;
     if(kind)item.dataset.declarationKind=kind;
+  }
+  if(area==='io')for(const [kind,label] of Object.entries(ioKinds)){
+    if(!schemaEditBootstrap.has('Confectory.InputOutput/'+kind))continue;
+    add(label+' 생성',()=>createIO(kind,live)).dataset.newDefinition=kind;
   }
   if(area==='info'&&languageBrowser){
     for(const kind of ['Noun','Sentence']){
@@ -26295,7 +26306,41 @@ const buttonLayoutSchema='Confectory.UIOrder/ButtonLayout';
 const textLayoutSchema='Confectory.UIOrder/TextLayout';
 const buttonHasText=id=>catalogEntries.get(id)?.schema==='Confectory.UIOrder::ButtonLayout'&&documents.get(id)?.fields.has('Text');
 const isLayoutText=id=>catalogEntries.get(id)?.schema==='Confectory.UIOrder::TextLayout';
-const widgetKinds=new Map([['Confectory.UIOrder::EmbeddedLayout','control'],['Confectory.UIOrder::ImageLayout','control'],['Confectory.UIOrder::TextLayout','control'],['Confectory.RenderAuthoring::Sprite','sprite'],['Confectory.UIOrder::CanvasLayout','panel'],['Confectory.UIOrder::ButtonLayout','control'],['Confectory.UIOrder::ScreenLayout','screen'],['Confectory.UIOrder::PressedBinding','press']]);
+const ioKinds={InputAction:'행동',Sound:'소리'};
+const ioKind=id=>widgetKind(id)==='io'?catalogEntries.get(id).schema.split('::')[1]:null;
+async function createIO(kind,live){
+  const schema='Confectory.InputOutput/'+kind,choice=schemaEditBootstrap.get(schema);
+  if(!choice||!live())return;
+  const dialog=document.createElement('dialog'),label=document.createElement('label'),name=document.createElement('input'),message=document.createElement('p');
+  name.maxLength=60;name.required=true;name.dataset.definitionName=kind;
+  label.append(ioKinds[kind]+' 이름 ',name);
+  const save=button('생성',async()=>{
+    if(!live()||!validDefinitionName(name.value.trim())){message.textContent='이름과 쓰기 권한을 확인하세요.';return}
+    save.disabled=true;
+    try{
+      await openObject(choice.owner,true);
+      if(!live()||!dialog.open)return;
+      const field=documents.get(choice.owner)?.fields.get('object:new'),form=field?.objectForm;
+      if(!field?.canWrite||!form?.pair||!field.row.schemas?.get(schema)?.fixed||field.dirty||field.pending||
+          field.incoming||field.row.reloading||field.workerGroupLock||tableGroup)throw Error('다른 생성 초안을 먼저 확인하세요.');
+      form.mode.value='reuse';form.schemaName.value=schema;configureObjectForm(form,field.row);
+      form.name.value=(kind==='InputAction'?'Action':'Sound')+crypto.randomUUID().replaceAll('-','').slice(0,20);
+      const data=kind==='Sound'?{Sound:'',Volume:100,TrimStartSample:0,TrimEndSample:0,Loop:false}:
+        {KeyCode:JSON.stringify({v:1,trigger:'pressed',bindings:[]})};
+      data.Name=name.value.trim();
+      for(const [key,value] of Object.entries(data))form.values.get(key).control.value=String(value);
+      field.layoutCreation={io:true,serial:layoutState.serial};field.input.oninput();
+      dialog.close();
+      if(field.save.disabled){showDeclaration(field);return}
+      field.save.click();
+    }catch(error){message.textContent=error.message;save.disabled=false}
+  });
+  save.dataset.createDefinition=kind;
+  name.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'){e.preventDefault();save.click()}};
+  dialog.append(label,save,button('취소',()=>dialog.close()),message);
+  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();name.focus();
+}
+const widgetKinds=new Map([...Object.keys(ioKinds).map(k=>['Confectory.InputOutput::'+k,'io']),['Confectory.UIOrder::EmbeddedLayout','control'],['Confectory.UIOrder::ImageLayout','control'],['Confectory.UIOrder::TextLayout','control'],['Confectory.RenderAuthoring::Sprite','sprite'],['Confectory.UIOrder::CanvasLayout','panel'],['Confectory.UIOrder::ButtonLayout','control'],['Confectory.UIOrder::ScreenLayout','screen'],['Confectory.UIOrder::PressedBinding','press']]);
 function widgetKind(id){return catalogEntries.get(id)?.kind==='object'?widgetKinds.get(catalogEntries.get(id)?.schema):null}
 function layoutKind(id){
   const e=catalogEntries.get(id);if(e?.kind!=='object')return null;
@@ -26333,13 +26378,15 @@ async function restorePress(id,field){
   }catch(error){if(layoutState.serial===serial)$('layout-status').textContent=error.message}
 }
 function pressPeers(id){
+  if(ioKind(id))return [id];
   const rows=layoutState.gameCalls?.controls||[],control=rows.find(c=>c.id===id);
   return control?rows.filter(c=>c.screen===control.screen).map(c=>c.id):layoutState.bindings;
 }
 function pressConflict(id,linkId,code){
   let count=0;
   for(const other of pressPeers(id)){
-    const action=PressInput.read(layoutValue(other,'KeyCode'));
+    const link=layoutValue(other,'InputAction'),control=layoutState.gameCalls?.controls?.find(c=>c.id===other);
+    const action=PressInput.read(link?(control?.inputAction===link?control.key:documents.get(link)?.fields.get('KeyCode')?.saved.value):layoutValue(other,'KeyCode'));
     if(!action)return '다른 행동의 입력을 확인하세요.';
     for(const row of action.bindings){
       if(other===id&&row.id===linkId)continue;
@@ -30193,7 +30240,7 @@ async function newDefinition(kind){
   }
   form.mode.value='reuse';form.schemaName.value=schema;configureObjectForm(form,field.row);
   if(!form.definition?.fixed||!form.values.has('Name'))return;
-  form.name.value=kind+crypto.randomUUID().replaceAll('-','').slice(0,20);
+  form.name.value=(kind==='InputAction'?'Action':'Sound')+crypto.randomUUID().replaceAll('-','').slice(0,20);
   const taken=new Set(layoutState.language.map(item=>widgetTitle(item.id).toLowerCase()));
   const base='새 '+languageName[kind];let label=base,n=2;
   while(taken.has(label.toLowerCase()))label=base+' '+n++;
@@ -31005,7 +31052,7 @@ function closeLayoutPreview(){
   $('translation-style')?.close();
   $('layout-editor').querySelector('[data-layout-text-dialog],[data-layout-image-dialog],[data-layout-button-dialog],[data-layout-panel-dialog]')?.close();
   $('layout-editor').querySelector('[data-visual-return]')?.remove();
-  layoutState.spritesOnly=false;
+  layoutState.spritesOnly=false;layoutState.io=[];layoutState.ioOnly=false;
   stopWavePreview();
   $('layout-editor').querySelector('[data-press-dialog]')?.close();layoutState.bindings=[];layoutState.waves=[];
   // Dispose only the projection. Its old controls must not accept input
@@ -31019,9 +31066,10 @@ function layoutFields(id){
   if(contentKind(id))return (contentKind(id)==='Settings'?['DefaultContentLanguage']:['Name','DefaultLocale',...contentLocales.map(translationKey),...contentLocales.map(c=>stylePrefix+translationKey(c)),...contentLocales.map(c=>partsPrefix+translationKey(c)),nounLink]).map(key=>row.fields.get(key)).filter(Boolean);
   if(!kind)return [];
   if(kind==='sprite')return [...spriteFields,'PixelsPerUnit'].map(name=>row.fields.get(name)).filter(Boolean);
+  if(kind==='io')return ['Name','KeyCode','Sound','Volume','TrimStartSample','TrimEndSample','Loop'].map(k=>row.fields.get(k)).filter(Boolean);
   if(kind==='press')return ['Button','KeyCode','Sound','Volume','TrimStartSample','TrimEndSample','Loop',...Object.keys(captionFields)].map(name=>row.fields.get(name)).filter(Boolean);
   const names=kind==='screen'?['Name','Width','Height']:kind==='panel'?layoutPanelFields:layoutControlFields;
-  const extra=widgetKind(id)&&kind!=='screen'?['Name','DocumentTitle','ParentId',...fitKeys,'Sizing','FillWidth','FillHeight','Layout','ScrollContentWidth','ScrollContentHeight','GridColumns','Gap','PaddingLeft','PaddingRight','PaddingTop','PaddingBottom','AnchorX','AnchorMaxX','MarginLeft','MarginRight','AnchorY','AnchorMaxY','MarginTop','MarginBottom','PivotX','PivotY',...(kind==='control'?['Initial','Order','Image','Text','KeyCode','SourceUI','SizeToContent','ImageFit','ImageDisplayWidth','ImageDisplayHeight','ImageScale']:[])]:[];
+  const extra=widgetKind(id)&&kind!=='screen'?['Name','DocumentTitle','ParentId',...fitKeys,'Sizing','FillWidth','FillHeight','Layout','ScrollContentWidth','ScrollContentHeight','GridColumns','Gap','PaddingLeft','PaddingRight','PaddingTop','PaddingBottom','AnchorX','AnchorMaxX','MarginLeft','MarginRight','AnchorY','AnchorMaxY','MarginTop','MarginBottom','PivotX','PivotY',...(kind==='control'?['Initial','Order','Image','Text','InputAction','KeyCode','SoundCue','SourceUI','SizeToContent','ImageFit','ImageDisplayWidth','ImageDisplayHeight','ImageScale']:[])]:[];
   // Never submit hidden parent-space fields from a document viewport.
   const fields=uiCatalog.standalone(id)?
     ['Name','DocumentTitle',...(layoutState.gameCalls?.viewport&&gameControlRoots().includes(id)?
@@ -32273,10 +32321,11 @@ async function refreshLayoutHierarchy(){
     if(serial!==layoutState.serial||active!==session)return;
     $('layout-linear').hidden=true;
     $('layout-membership').hidden=!result.gameCalls?.membership;
+    layoutState.io=result.io||[];
     layoutState.gameCalls=result.gameCalls;layoutState.panels=result.panels||[];layoutState.actions=result.actions||[];
     uiCatalog.allowed=new Set(result.uiDocuments||[]);
     layoutState.buttonActions=result.buttonActions||[];layoutState.buttonParents=result.buttonParents||[];
-    layoutState.documentAuthoring=!!result.documentAuthoring;layoutState.embedAuthoring=!!result.embedAuthoring;layoutState.imageAuthoring=!!result.imageAuthoring;layoutState.firstDecorationId=result.firstDecorationId||1;layoutState.textAuthoring=!!result.textAuthoring;layoutState.screens=result.screens||[];layoutState.pictureOwner=result.pictureOwner;layoutState.pictures=result.pictures||[];
+    layoutState.documentAuthoring=!!result.documentAuthoring;layoutState.embedAuthoring=!!result.embedAuthoring;layoutState.imageAuthoring=!!result.imageAuthoring;layoutState.firstDecorationId=result.firstDecorationId||1;layoutState.textAuthoring=!!result.textAuthoring;layoutState.screens=layoutState.ioOnly?[]:result.screens||[];layoutState.pictureOwner=result.pictureOwner;layoutState.pictures=result.pictures||[];
     layoutState.bindings=result.bindings||[];layoutState.waves=result.waves||[];layoutState.clipEffects=!!result.clipEffects;
     layoutState.sprites=result.sprites||[];
     for(const id of layoutState.sprites){
@@ -32321,9 +32370,10 @@ async function refreshLayoutHierarchy(){
 }
 async function includeCreatedLayout(id,origin){
   const fromPicker=typeof origin==='object'&&origin!==null,serial=fromPicker?origin.serial:origin;
-  if(!id||serial!==layoutState.serial||!layoutState.open&&!origin?.sprite)return;
+  if(!id||serial!==layoutState.serial||!layoutState.open&&!origin?.sprite&&!origin?.io)return;
   if(!catalogEntries.has(id)){layoutState.createdPending.set(id,origin);return;}
   layoutState.createdPending.delete(id);
+  if(origin?.io&&ioKind(id))return openLayoutPreview(new Set([id]));
   if(origin?.sprite){
     if(!layoutState.open)return visualFinder.visitCreated(id,origin);
     // Creating a picture over an existing screen must not change its save group.
@@ -33253,7 +33303,7 @@ function renderLayoutTree(family){
       renderLayoutPreview();
     };
     const name=button(widgetTitle(id),()=>openObject(id));
-    line.append(select,name);widgetTreeDrag.bind(line,name,id);widgetCommands.bind(line,id,name);
+    line.append(select,name);if(ioKind(id))return line;widgetTreeDrag.bind(line,name,id);widgetCommands.bind(line,id,name);
     widgetOrderButtons(line,id,family);
     if(copyEnabled&&canWrite&&layoutState.pictureOwner&&['panel','control'].includes(widgetKind(id))&&!uiCatalog.standalone(id)){
       const duplicate=button('복제',()=>previewWidgetCopy(id));duplicate.dataset.widgetCopy=id;
@@ -33302,10 +33352,18 @@ function renderLayoutTree(family){
     subtree(uiCatalog.root,tree);$('layout-new-panel').hidden=true;return}
   for(const root of family.list(null))if(!uiCatalog.standalone(root))subtree(root,tree);
   for(const screen of layoutState.screens)tree.append(item(screen));
+  for(const id of layoutState.ids)if(ioKind(id)){
+    const row=item(id);
+    if(copyEnabled&&layoutState.pictureOwner&&canWrite){
+      const remove=button('삭제',()=>previewWidgetCopy(id,true));remove.dataset.widgetRemove=id;
+      remove.disabled=!!tableGroup||layoutState.loading;row.append(remove);
+    }
+    tree.append(row);
+  }
   spriteList(tree,item);
   languageSelection(tree);
   for(const id of family.bad){const line=item(id);line.append(' · 부모 관계 확인 필요');tree.append(line)}
-  $('layout-new-panel').hidden=!!layoutState.definitionsOnly||!!layoutState.screen||!canWrite||!schemaEditBootstrap.has('Confectory.UIOrder/PanelLayout');
+  $('layout-new-panel').hidden=layoutState.ioOnly||!!layoutState.definitionsOnly||!!layoutState.screen||!canWrite||!schemaEditBootstrap.has('Confectory.UIOrder/PanelLayout');
 }
 // Capture once, in CSS pixels. Include real edges that survive ancestor clipping,
 // never an artificial edge made by a clip or a widget in a comparison pane.
@@ -34009,10 +34067,15 @@ function renderLayoutPreview(){
   const wordFocus=document.activeElement?.dataset.editWords;
   const wordOwner=wordFocus&&document.activeElement.closest('[data-layout-properties]')?.dataset.layoutProperties;
   const definitions=!!layoutState.definitionsOnly;
-  $('layout-scroll').hidden=definitions||layoutState.spritesOnly;
+  $('layout-refresh').hidden=layoutState.ioOnly;
+  $('layout-scroll').hidden=definitions||layoutState.spritesOnly||layoutState.ioOnly;
   $('layout-editor').querySelector('header strong').textContent=layoutState.spritesOnly?'시각 · 스프라이트':definitions?'정의 · 문장과 단어':'UIOrder · 배치 초안';
   $('layout-save').textContent=layoutState.spritesOnly?'그림 변경 저장':definitions?'정의 변경 저장':'배치 변경 저장';
   $('layout-undo').textContent=layoutState.spritesOnly?'그림 묶음 Undo':definitions?'정의 묶음 Undo':'배치 묶음 Undo';
+  if(layoutState.ioOnly){
+    $('layout-editor').querySelector('header strong').textContent='입출력 · '+(ioKinds[ioKind([...layoutState.ids][0])]||'');
+    $('layout-save').textContent='변경 저장';$('layout-undo').textContent='묶음 Undo';
+  }
   const canvas=$('layout-canvas'),props=$('layout-properties');
   const restoreRejectedTimes=rejectedSoundTimes(props);
   layoutState.canvasScroll?.abort();delete canvas.dataset.scrollAxis;delete canvas.dataset.scrollOffset;
@@ -34300,7 +34363,21 @@ function renderLayoutPreview(){
         const edit=button('상태 표시 편집',()=>editStatusLabels(f));edit.disabled=f.input.disabled||!canWrite;
         line.append(edit);continue;
       }
-      if(f.name==='KeyCode'){pressControls(id,f,line);continue}
+      if(f.name==='InputAction'||f.name==='SoundCue'){
+        const kind=f.name==='InputAction'?'InputAction':'Sound',label=document.createElement('label'),select=document.createElement('select');
+        select.dataset.layoutField=f.name;
+        select.append(new Option(kind==='InputAction'?'버튼에서 직접 연결':'선택 안 함',''));
+        const choices=(layoutState.io||[]).filter(x=>x.schema==='Confectory.InputOutput::'+kind);
+        for(const item of choices)select.append(new Option(item.name+(choices.some(c=>c!==item&&c.name===item.name)?' ('+(1+choices.indexOf(item))+')':''),item.id));
+        const current=layoutValue(id,f.name);
+        if(current&&!choices.some(x=>x.id===current)){errors++;select.append(new Option('연결 확인 필요',current))}
+        select.value=current;select.disabled=f.input.disabled||!!f.pending||!!f.incoming||!!f.workerGroupLock;
+        select.onchange=()=>{if(!layoutSet(id,f.name,select.value))select.value=current};
+        label.append(ioKinds[kind]+' ',select);line.append(label);
+        if(current&&ioKind(current)&&choices.some(x=>x.id===current))line.append(button(ioKinds[kind]+' 열기',()=>openFinderEntry(current)));
+        continue;
+      }
+      if(f.name==='KeyCode'){if(!layoutValue(id,'InputAction'))pressControls(id,f,line);continue}
       if(f.name==='Image'||f.name==='Sound'){
         const source=document.createElement('div'),label=document.createElement('label');
         const pick=widgetSourceButton(id,f,family.parents.get(id));
@@ -34316,7 +34393,7 @@ function renderLayoutPreview(){
       label.textContent=(widgetKind(id)&&caption[f.name]||f.name)+' ';
       if(f.name==='Initial')label.textContent=(layoutValue(id,'State')||'')+' · 상태 초기값 ';
       if(f.name==='Action'&&documents.get(id).fields.has('KeyCode')){
-        label.textContent=PressInput.summary(layoutValue(id,'KeyCode'))+' · 공개 함수 ';
+        label.textContent=(layoutState.io?.find(x=>x.id===layoutValue(id,'InputAction'))?.name||PressInput.summary(layoutValue(id,'KeyCode')))+' · 공개 함수 ';
         const spec=layoutState.gameCalls,ctrl=spec?.controls.find(c=>c.id===id);
         if(ctrl){
           const info=document.createElement('small');info.dataset.callBinding=id;
@@ -34546,7 +34623,7 @@ function renderLayoutPreview(){
     else{
       controlsFor(id,line);
       if(screen&&['panel','control'].includes(widgetKind(id))){layoutInspector.group(line,id);continue}
-      if(layoutKind(id)==='press'&&!soundControls(id,line))errors++;
+      if((layoutKind(id)==='press'||ioKind(id)==='Sound')&&!soundControls(id,line))errors++;
     }
     props.append(line);
   }
@@ -34567,6 +34644,7 @@ function renderLayoutPreview(){
     const controls=family.list(sourceRoot).filter(id=>documents.get(id)?.fields.has('KeyCode'));
     const inputs=new Set();
     for(const id of controls){
+      if(layoutValue(id,'InputAction'))continue;
       const action=PressInput.read(layoutValue(id,'KeyCode'));
       if(!action)errors++;
       for(const {code} of action?.bindings||[]){
@@ -34637,6 +34715,7 @@ async function openDefinition(id,kind){
   return true;
 }
 function openFinderEntry(id){
+  if(ioKind(id))return openLayoutPreview(new Set([id]));
   const kind=$('catalog-group').value==='info'&&sheetLanguageKind(id);
   if(!kind)return visitCatalogItem(id);
   const owner=session,space=currentSpace;
@@ -34657,11 +34736,12 @@ async function openLayoutPreview(selection=finderSelection){
   if(modes.size>1)return;
   closeLayoutPreview();const serial=layoutState.serial,activeSession=session;
   const entry=selection.size===1?[...selection][0]:null;
+  layoutState.ioOnly=!!entry&&!!ioKind(entry);
   layoutState.open=true;layoutState.selected=new Set(selection);layoutState.ids=new Set(selection);$('layout-editor').hidden=false;
   layoutState.opening=serial;
   try{
     for(const id of layoutState.selected){await openObject(id,true);if(serial!==layoutState.serial||session!==activeSession)return;}
-    if(modes.has(true)){
+    if(modes.has(true)&&!layoutState.ioOnly){
       // Show other visible roots for reparenting, never select them for Save.
       for(const id of catalogEntries.keys())if(widgetKind(id)==='panel'&&!layoutState.ids.has(id)&&layoutState.ids.size<64){
         layoutState.ids.add(id);await openObject(id,true);if(serial!==layoutState.serial||session!==activeSession)return;
@@ -34669,9 +34749,10 @@ async function openLayoutPreview(selection=finderSelection){
     }
     for(const id of layoutState.selected){if(layoutKind(id)==='control'){const parent=layoutValue(id,'Panel');if(layoutKind(parent)==='panel'&&!layoutState.ids.has(parent)){layoutState.ids.add(parent);await openObject(parent,true);if(serial!==layoutState.serial||session!==activeSession)return}}}
   }finally{if(layoutState.opening===serial)layoutState.opening=null}
-  $('layout-status').textContent='선택한 배치 · 입력은 로컬 초안 · 실행 시 실제 UIOrder Compose/Hit';await refreshLayoutHierarchy();
+  $('layout-status').textContent=layoutState.ioOnly?'저장하면 연결된 모든 화면에 적용됩니다.':'선택한 배치 · 입력은 로컬 초안 · 실행 시 실제 UIOrder Compose/Hit';await refreshLayoutHierarchy();
   if(serial!==layoutState.serial||session!==activeSession||!entry)return;
   const id=entry,family=uiCatalog.family();
+  if(layoutState.ioOnly)return;
   const root=family.ancestors(id)?.at(-1);
   if(uiCatalog.standalone(root)&&uiCatalog.eligible(root,family)){
     uiCatalog.open(root);
@@ -34690,7 +34771,7 @@ $('layout-undo').onclick=async()=>{
   if(!layoutState.lastGroup||tableGroup||!connected||layoutDirty().length)return;
   const revision=layoutState.lastGroup,serial=layoutState.serial,active=session;
   try{const plan=await call('/api/table-undo?revision='+revision);
-    if(serial!==layoutState.serial||session!==active||plan.revision!==revision||!Array.isArray(plan.targets)||plan.targets.length<2&&!['Action','StatusLabels','KeyCode'].includes(plan.targets[0]?.field)||plan.values.length!==plan.targets.length)throw Error('배치 Undo 기준 변경');
+    if(serial!==layoutState.serial||session!==active||plan.revision!==revision||!Array.isArray(plan.targets)||plan.targets.length<2&&!['Action','StatusLabels','KeyCode','InputAction','SoundCue'].includes(plan.targets[0]?.field)||plan.values.length!==plan.targets.length)throw Error('배치 Undo 기준 변경');
     const fields=plan.targets.map(t=>layoutState.selected.has(t.id)?layoutFields(t.id).find(f=>f.name===t.field&&f.saved.version===t.version):null);
     const actions=fields.map((f,i)=>undoTableField(f,plan.values[i]));if(actions.some(a=>!a)||JSON.stringify(fields.flatMap(f=>currentBasis(f)))!==JSON.stringify(plan.basis))throw Error('현재 깨끗한 배치 대상 필요');
     actions.forEach(a=>a());await beginTableGroup(fields,revision,null,true);

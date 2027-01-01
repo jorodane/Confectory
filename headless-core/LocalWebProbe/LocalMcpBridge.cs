@@ -949,7 +949,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     else if(name=="workspace_stage_object")
                     {
                         Shape(args,"scopeId","projectId","revision","schema","name","values","fieldTypes");
-                        if(args["values"] is not JsonObject values||values.Count is <1 or >5)throw new InvalidDataException("Bounded typed values required");
+                        if(args["values"] is not JsonObject values||values.Count<1||values.Count>(args["schema"]?.GetValue<string>()==WidgetLayouts.SoundType&&!args.ContainsKey("fieldTypes")?6:5))throw new InvalidDataException("Bounded typed values required");
                         proposal=current.State.McpCreateObject(Text(args,"schema",256),Text(args,"name",32),JsonSerializer.SerializeToElement(values),revision,args.ContainsKey("fieldTypes")?JsonSerializer.SerializeToElement(args["fieldTypes"]):null);
                     }
                     else if(name=="workspace_stage_relation")

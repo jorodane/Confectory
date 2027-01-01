@@ -68,6 +68,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     (!VisibleReference(role,call.Function)||!VisibleReference(role,call.Provider)))return false;
             }catch(Exception e) when(e is InvalidDataException or InvalidOperationException or KeyNotFoundException or JsonException){return false;}
         }
+        if(staged.Any(c=>widgets.IOLink(c.Target)||widgets.IOType(c.Target.ObjectId)!=null||creation?.IOCreation(c.Target)==true)&&!WidgetOwner(role))return false;
+        foreach(var link in staged.Where(c=>widgets.IOLink(c.Target))){
+            if(!widgets.AcceptsLink(link.Target.FieldId,link.Value))return false;
+            if(link.Value.GetString() is {Length:>0} id&&(!ActiveEntry(role,id)||!CanReadField(role,new(id,"Name"))))return false;
+        }
         if(functions?.ValidInputs(changes,t=>journal.Get(t).Value)==false)return false;
         foreach(var c in changes.Where(c=>GameButton(c.Target)&&FunctionCreation.IsManagedCall(c.Value)))
             if(!WidgetOwner(role)||Resources(false) is not {} ledger||
@@ -109,7 +114,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     }
     IResult WidgetWave(Session session,WidgetLayouts.WaveRef request)
     {
-        if(!WidgetOwner(session.Role)||!Widgets!.Bindings.Any())return Results.StatusCode(403);
+        if(!WidgetOwner(session.Role)||!Widgets!.SoundSlots.Any())return Results.StatusCode(403);
         try{return Results.Json((Resources(false)??throw new InvalidOperationException()).ReadWave(request));}
         catch(Exception error)when(error is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
         {return Results.Conflict(new{error="Current verified managed WAV unavailable"});}
@@ -607,7 +612,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(WidgetOwner(role)&&functions?.IsGameRoot(id)==true&&role.Read.Contains(id))
             extra=[..extra,"edit-game-controls"];
         if(FullRole(role)&&journal.LatestWorker(id) is { } last)entry=entry with{ResponsibleHelper=last.Origin.Helper,WorkerRevision=last.Revision};
-        entry=entry with {ConceptLabels=WidgetOwner(role)?presentation.ConceptValue(id):null,Icon=FullRole(role)?presentation.IconOf(id,journal):null,PinPresentation=FullRole(role)?presentation.LabelsOf(id,journal):null,FieldIcons=FullRole(role)?presentation.SchemaIconsOf(id,journal,role.Write&&semantic?.Retired(id)!=true):null,OwnedDefinition=FullRole(role)?typedData?.OwnedDefinition(id,role.Read.Contains):null,Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Any(operation=>operation!="inspect-native-group")||role.Write&&semantic?.NativeRoot(id)==true,Document=document,DisplayName=functions?.InstanceLabel(id)??Widgets?.Title(id)??catalog.ViewSettings.Title(id)??entry.DisplayName,ViewTarget=catalog.ViewSettings.Eligible(id),TransferPacks=FullRole(role)&&role.Write?semantic?.TypedTransfer?.Choices(id):null};
+        entry=entry with {ConceptLabels=WidgetOwner(role)?presentation.ConceptValue(id):null,Icon=FullRole(role)?presentation.IconOf(id,journal):null,PinPresentation=FullRole(role)?presentation.LabelsOf(id,journal):null,FieldIcons=FullRole(role)?presentation.SchemaIconsOf(id,journal,role.Write&&semantic?.Retired(id)!=true):null,OwnedDefinition=FullRole(role)?typedData?.OwnedDefinition(id,role.Read.Contains):null,Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Any(operation=>operation!="inspect-native-group")||role.Write&&semantic?.NativeRoot(id)==true,Document=document,DisplayName=Widgets?.IOType(id)!=null&&CanReadField(role,new(id,"Name"))?journal.Get(new(id,"Name")).Value.GetString():functions?.InstanceLabel(id)??Widgets?.Title(id)??catalog.ViewSettings.Title(id)??entry.DisplayName,ViewTarget=catalog.ViewSettings.Eligible(id),TransferPacks=FullRole(role)&&role.Write?semantic?.TypedTransfer?.Choices(id):null};
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&(role.Read.Contains(schema)||functions?.WidgetSchemas.ContainsKey(id)==true)?schema:null,PresentationSchema=entry.Kind=="object"&&schema is null&&FullRole(role)?catalog.EffectivePresentationSchema(id,role.Read.Contains):null};
@@ -1555,7 +1560,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     IResult PreviousSound(Session session,string binding)
     {
         var target=new RevisionTarget(binding,"Sound");
-        if(!integrated||!WidgetOwner(session.Role)||Widgets?.Bindings.Contains(binding)!=true||
+        if(!integrated||!WidgetOwner(session.Role)||Widgets?.SoundSlots.Contains(binding)!=true||
             !CatalogContains(binding)||!CanReceive(session.Role,target)||!MayWrite(session,target)||!journal.Contains(target))
             return Results.StatusCode(403);
         // Validate against today's trim and managed files. Never extract just
@@ -1566,7 +1571,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     IResult PreviousKey(Session session,string binding)
     {
         var target=new RevisionTarget(binding,"KeyCode");
-        if(!integrated||!FullRole(session.Role)||(Widgets?.Bindings.Contains(binding)!=true&&!GameInput(target))||
+        if(!integrated||!FullRole(session.Role)||(Widgets?.Bindings.Contains(binding)!=true&&!GameInput(target)&&Widgets?.IOType(binding)!=WidgetLayouts.InputAction)||
             !session.Role.Read.Contains(binding)||!CatalogContains(binding)||!CanReadField(session.Role,target)||!MayWrite(session,target))
             return Results.StatusCode(403);
         return PreviousStandalone(target,prior=>prior.ValueKind==JsonValueKind.String&&WidgetLayouts.TryRoutes(prior.GetString(),out _));
@@ -1758,6 +1763,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     }
     bool CanReadField(Role role,RevisionTarget target)
     {
+        if(Widgets?.IOLink(target)==true||Widgets?.IOType(target.ObjectId)!=null)
+            return functions?.Archived(target.ObjectId)!=true&&role.AllowedWrites==null&&FullRole(role)&&role.Read.Contains(target.ObjectId);
         if(role.AllowedWrites!=null)return ScalarRead(role,target)||PeerEdit(role,target);
         if(GameDisplay(target))return WidgetOwner(role);
         if(ObjectCreationSpec.RemovalTarget(target))return FullRole(role);
@@ -2506,7 +2513,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 newParents[id]=Widgets.ParentChoices(target).Where(Visible).Order(StringComparer.Ordinal).ToArray();
             if(links.Count>64)return Results.Json(new{error="Selected layout hierarchy exceeds local view budget"},statusCode:413);
         }
-        bool profile=selected.Any(id=>Widgets?.Includes(id)==true);
+        bool profile=selected.Any(id=>Widgets?.Includes(id)==true)||selected.Count==0&&Widgets?.IOEnabled==true;
         if(profile&&selected.Any(id=>!Widgets!.Includes(id)))return Results.BadRequest(new{error="Select a single layout profile"});
         if(profile){
             // TextLayout uses the same immutable panel keys as nested CanvasLayout.
@@ -2542,7 +2549,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             language=choose?LanguageChoices():[],
             screens=profile?Widgets!.Screens.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             bindings=profile?Widgets!.Bindings.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
-            clipEffects=choose&&Widgets!.ClipEffects,waves=choose&&Widgets!.Bindings.Any()?Resources(false)?.Waves()??[]:[],
+            io=profile?Widgets!.IOChoices(journal,k=>Visible(k.ObjectId)&&CanReadField(session.Role,k)):[],
+            clipEffects=choose&&Widgets!.ClipEffects,waves=choose&&Widgets!.SoundSlots.Any()?Resources(false)?.Waves()??[]:[],
             pictureOwner=choose,pictures=choose?Resources(false)?.Pictures()??[]:[],panels=typedData?.LayoutChoices("Panel",Visible)??[],actions=typedData?.LayoutChoices("Action",Visible)??[]});
     }
 
@@ -2923,7 +2931,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         .All(role=>role.Read.Contains(feature));
 
     static JsonElement? PreviousDocument(BlueprintScopeIndex.DocumentGroup group)=>group.Previous.ValueKind==JsonValueKind.Array?group.Previous:null;
-    bool MayWrite(Session s,RevisionTarget t)=>functions?.IsBoundBody(t.ObjectId)==true?false:s.Role.Participant&&t.FieldId==FunctionCreation.Rewire?PeerEdit(s.Role,t):(s.Role.AllowedWrites==null||ScalarPermission(s.Role,t))&&(functions?.GameWidgets==null||t!=functions.EntryBody)&&(functions?.GameObject(t.ObjectId)!=true||MenuOwner(s.Role))&&Widgets?.Removed(t.ObjectId)!=true&&!ObjectCreationSpec.RemovalTarget(t)&&!blueprints.BoundDocumentSource(t)&&(t.FieldId!=NativePresentation.ConceptLabels&&!presentation.LanguageMetadata(t)||WidgetOwner(s.Role))&&(t.FieldId!=SemanticDeclarationCreation.Presence||Widgets?.ContainsLanguage(t.ObjectId)!=true)&&(creation?.LanguageCreation(t)!=true&&creation?.TextCreation(t)!=true&&creation?.ButtonCreation(t)!=true&&creation?.DocumentCreation(t)!=true&&creation?.EmbedCreation(t)!=true&&Widgets?.OwnerOnlyReference(t)!=true&&creation?.ImageCreation(t)!=true&&creation?.SpriteCreation(t)!=true||WidgetOwner(s.Role))&&Widgets?.CanEdit(t,FullRole(s.Role))!=false&&(Widgets?.IsResource(t)!=true||WidgetOwner(s.Role))&&(rigAssets?.Pair(t.ObjectId) is not {} assetPair||(!assetPair.IsVariant(t)||CanReceive(s.Role,t))&&(assetPair.Parts!=t||MeshOwner(s.Role,assetPair)))&&blueprints.InnerSourceAvailable(t)&&functions?.PrivateSlots?.IsActive(t.ObjectId)!=false&&functions?.PrivateSlots?.BlocksContract(t)!=true&&blueprints.TargetGraphs.MayWrite(t)&&(semantic?.BlocksNativeEdit(t)!=true||t.FieldId==SemanticDeclarationCreation.Presence)&&
+    bool MayWrite(Session s,RevisionTarget t)=>functions?.IsBoundBody(t.ObjectId)==true?false:s.Role.Participant&&t.FieldId==FunctionCreation.Rewire?PeerEdit(s.Role,t):(s.Role.AllowedWrites==null||ScalarPermission(s.Role,t))&&(functions?.GameWidgets==null||t!=functions.EntryBody)&&(functions?.GameObject(t.ObjectId)!=true||MenuOwner(s.Role))&&Widgets?.Removed(t.ObjectId)!=true&&!ObjectCreationSpec.RemovalTarget(t)&&!blueprints.BoundDocumentSource(t)&&(t.FieldId!=NativePresentation.ConceptLabels&&!presentation.LanguageMetadata(t)||WidgetOwner(s.Role))&&(t.FieldId!=SemanticDeclarationCreation.Presence||Widgets?.ContainsLanguage(t.ObjectId)!=true)&&(Widgets?.IOLink(t)!=true&&Widgets?.IOType(t.ObjectId)==null&&creation?.IOCreation(t)!=true&&creation?.LanguageCreation(t)!=true&&creation?.TextCreation(t)!=true&&creation?.ButtonCreation(t)!=true&&creation?.DocumentCreation(t)!=true&&creation?.EmbedCreation(t)!=true&&Widgets?.OwnerOnlyReference(t)!=true&&creation?.ImageCreation(t)!=true&&creation?.SpriteCreation(t)!=true||WidgetOwner(s.Role))&&Widgets?.CanEdit(t,FullRole(s.Role))!=false&&(Widgets?.IsResource(t)!=true||WidgetOwner(s.Role))&&(rigAssets?.Pair(t.ObjectId) is not {} assetPair||(!assetPair.IsVariant(t)||CanReceive(s.Role,t))&&(assetPair.Parts!=t||MeshOwner(s.Role,assetPair)))&&blueprints.InnerSourceAvailable(t)&&functions?.PrivateSlots?.IsActive(t.ObjectId)!=false&&functions?.PrivateSlots?.BlocksContract(t)!=true&&blueprints.TargetGraphs.MayWrite(t)&&(semantic?.BlocksNativeEdit(t)!=true||t.FieldId==SemanticDeclarationCreation.Presence)&&
         (t.FieldId!=SemanticDeclarationCreation.Presence||semantic?.NativeMember(t.ObjectId)!=true||semantic.NativeRoot(t.ObjectId))&&blueprints.PropertyChangeAllowed(t)&&(!catalog.ViewSettings.Target(t)||catalog.ViewSettings.CanEdit(t))&&s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (contracts?.IsAttachment(t)!=true||contracts.CanAttach(t))&&
         (contracts?.CanEdit(t)!=false)&&
@@ -3216,7 +3224,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {
             var role=McpRole();var ids=role.Read.Where(id=>(after is null||StringComparer.Ordinal.Compare(id,after)>0)&&McpDocumentVisible(role,id))
                 .Order(StringComparer.Ordinal).Take(65).ToArray();
-            return new{revision=journal.Revision,methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t),writable:t=>MayWrite(new Session("",role),t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{
+            return new{revision=journal.Revision,
+                io=!readOnly&&Widgets?.IOEnabled==true?new{input=WidgetLayouts.InputAction,sound=WidgetLayouts.SoundType,
+                    operation="workspace_stage_object",definitions=Widgets.IOChoices(journal,t=>McpTargetVisible(role,t)),
+                    rule="Use schema and a new local name. InputAction values {Name,KeyCode}, Sound values {Name,Sound:'',Volume:100,TrimStartSample:0,TrimEndSample:0,Loop:false}. Set Sound via approved workspace_stage_media. Connect widget control fields InputAction / SoundCue by exact definition id or clear with empty string via workspace_stage."}:null,
+                methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t),writable:t=>MayWrite(new Session("",role),t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{
                 var e=Describe(role,id);return new{id,kind=e.Kind,name=e.DisplayName??id.Split("::").Last(),sourcePack=e.Owner,
                     canPropose=!readOnly&&(journal.Targets(id).Any(target=>McpTargetVisible(role,target)&&McpProposalKind(target) is not null)||
                         e.Kind=="schema"&&creation?.McpReusable(id,journal) is not null)};

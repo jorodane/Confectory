@@ -158,7 +158,7 @@ internal sealed partial class TargetCollaborationProbe
                 changes=rows;targets=[BasisOf(rows[0])];basis=Basis(target);affected=Affected(target);
                 subject=rows[1].Target.ObjectId;break;
             case "widget-state":
-                if(functions is null||!MenuOwner(role)||functions.GameWidgets!=Widgets||
+                if(functions is null||!MenuOwner(role)||functions.GameWidgets!=Widgets&&!(functions.GameWidgets==null&&Widgets?.IOEnabled==true)||
                     (functions.GameWidgets==null?BlankPanel(role)==null:functions.BindingSpec(journal,t=>McpTargetVisible(role,t),true)==null)||
                     value.Deserialize<FunctionCreation.StateDefinition>() is not {} state||
                     functions.StatePlan(state,journal.Contains,journal.Get) is not {} slots||slots[0].Target!=target||
@@ -227,7 +227,7 @@ internal sealed partial class TargetCollaborationProbe
             case "game-panel":
                 if(functions is null||BlankPanel(role)==null||(panel=value.Deserialize<FunctionCreation.Panel>())==null||
                     functions.PanelPlan(panel,journal.Contains,journal.Get(functions.EntryBody)) is not {} bundle||
-                    panel.Widget&&Widgets!=null||bundle[0].Target!=target)return null;
+                    panel.Widget&&Widgets is not (null or {IOEnabled:true})||bundle[0].Target!=target)return null;
                 if(panel.ExistingSignature!=null){
                     if(!functions.VisibleFirstPanel(panel,t=>McpTargetVisible(role,t)))return null;
                     changes=bundle;targets=[BasisOf(bundle[0])];basis=[];affected=[];subject=panel.Screen;break;
@@ -306,11 +306,11 @@ internal sealed partial class TargetCollaborationProbe
                     changes=pairPlan;targets=[BasisOf(pairPlan[0])];basis=Basis(target);affected=Affected(target);
                     subject=creation.Id(key).Split("::").Last();break;
                 }
-                if(creation?.MarkerName(target) is not { } reuse||!creation.IsReuse(reuse)||reuse.Contains('/')||
+                if(creation?.MarkerName(target) is not { } reuse||!creation.IsReuse(reuse)||reuse.Contains('/')&&!WidgetLayouts.IsIO(creation.SchemaFor(reuse))||
                     creation.McpReusable(creation.SchemaFor(reuse),journal) is not { } schema||
                     !role.Read.Contains(schema.Id)||semantic!.Retired(schema.Id)||
                     !MayWrite(author,target)||!creation.Available(target,journal)||!reservations.Available(target,journal.Contains)||
-                    creation.Plan(target,value,journal) is not {Length:>=4 and <=8} objectPlan)return null;
+                    creation.Plan(target,value,journal) is not {Length:>=4 and <=9} objectPlan)return null;
                 changes=objectPlan;
                 // The native reuse command's logical basis is the
                 // current schema-state version, not the new marker's
@@ -337,7 +337,7 @@ internal sealed partial class TargetCollaborationProbe
                 subject=target.ObjectId.Split("::").Last();break;
             default:return null;
         }
-        if(changes.Length<1||changes.Length>(adoption!=null||kind=="composition-batch"?64:kind=="method-module"?18:kind=="widget-screen"?RevisionJournal.MaxDeclarationRows:kind=="widget-button"?20:binding!=null?32:panel==null?8:panel.Wiring!=null?RevisionJournal.MaxDeclarationRows:panel.Widget?64:9)||targets.Length+basis.Length+affected.Length>64||
+        if(changes.Length<1||changes.Length>(adoption!=null||kind=="composition-batch"?64:kind=="method-module"?18:kind=="widget-screen"?RevisionJournal.MaxDeclarationRows:kind=="widget-button"?22:kind=="object"?9:binding!=null?32:panel==null?8:panel.Wiring!=null?RevisionJournal.MaxDeclarationRows:panel.Widget?64:9)||targets.Length+basis.Length+affected.Length>64||
             changes.Select(c=>c.Target).Distinct().Count()!=changes.Length||
             !targets.All(t=>CanReceive(role,Key(t)))||!basis.All(t=>CanReceive(role,Key(t))))return null;
         if(creation?.Lifetime?.Valid(changes,creation)==false)return null;
@@ -730,7 +730,12 @@ internal sealed partial class TargetCollaborationProbe
             if(plan.Kind=="widget-screen")label=index==0?"화면과 버튼 선언":change.Target.ObjectId+" · "+change.Target.FieldId;
             if(plan.Kind=="widget-state")label=index switch{0=>"소유 문서와 독립 상태 ID",1=>"표시 이름",2=>"값 형식",_=>"초기값"};
             if(plan.Kind=="widget-call"){
-                label=GameInput(change.Target)?"입력 액션":GameDisplay(change.Target)?"상태 표시":"동작 연결";
+                if(Widgets?.IOLink(change.Target)==true){
+                    label=change.Target.FieldId=="InputAction"?"행동 연결":"소리 연결";
+                    string Display(JsonElement value)=>value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:>0} id?Name(id):"연결 없음";
+                    prior=Display(plan.Before[index]);after=Display(change.Value);
+                    if(change.Value.GetString() is {Length:>0} linked)related=linked;
+                }else label=GameInput(change.Target)?"입력 액션":GameDisplay(change.Target)?"상태 표시":"동작 연결";
                 if(change.Value.ValueKind==JsonValueKind.Object&&change.Value.TryGetProperty("$ref",out var called)&&
                     called.ValueKind==JsonValueKind.String)related=called.GetString();
             }

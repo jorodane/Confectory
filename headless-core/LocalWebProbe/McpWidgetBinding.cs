@@ -25,8 +25,8 @@ internal sealed partial class FunctionCreation
     // declares 17 fields. Independent state slots only consume three.
     const int ControlFields=17,InitialFields=21,StateFields=3;
     internal const int InitialCapacity=(RevisionJournal.MaxDeclarationRows-InitialFields)/ControlFields;
-    static int CapacityAfterStates(int count)=>(RevisionJournal.MaxDeclarationRows-InitialFields-StateFields*count)/ControlFields;
-    int[] ScreenCounts=>Enumerable.Range(1,LayoutSurface?InitialCapacity:2).ToArray();
+    int CapacityAfterStates(int count)=>(RevisionJournal.MaxDeclarationRows-InitialFields-StateFields*count)/(ControlFields+(IOSurface?2:0));
+    int[] ScreenCounts=>Enumerable.Range(1,LayoutSurface?CapacityAfterStates(0):2).ToArray();
     static int Height(Panel page,int index)=>index<page.Buttons.Length?ButtonHeight:36;
     static int InitialTop(int count,int index)=>index==0||count<=2?index*100:
         FirstTop+(index-1)*(PanelHeight-FirstTop-ButtonHeight)/(count-1);
@@ -59,6 +59,8 @@ internal sealed partial class FunctionCreation
         if(installed is not {} p||!HasWidgetScope(journal,visible))return null;
         var buttons=PageButtons(p).ToArray();
         JsonElement Get(string id,string key)=>journal.Get(new(id,key)).Value;
+        RevisionTarget Input(string id)=>InputSource(id,t=>journal.Get(t).Value);
+        if(IOSurface&&AllPages().Any(page=>PageButtons(page).Any(b=>!visible(Input(Control(page,b))))))return null;
         var states=StateIds(p);
         var labels=Displays(Get(Root(p),DisplayField))!;
         var viewport=Root(p)+"__Viewport";
@@ -79,7 +81,10 @@ internal sealed partial class FunctionCreation
                 string? original=RequiresBinding(id)||Navigation(Get(id,"Action"))!=null?null:i<page.Buttons.Length?Root(page):bindings[i-page.Buttons.Length].Source??id;
                 var binding=Get(id,"Action");
                 bool mapped=binding.TryGetProperty("arguments",out var inputs);
-                return new{id,screen=Root(page),Key=Get(id,"KeyCode"),inputVersion=journal.Get(new(id,"KeyCode")).Version,label=Get(id,"Text"),x=Get(id,"X"),y=Get(id,"Y").GetInt32(),width=Get(id,"Width"),height=Get(id,"Height"),order=Get(id,"Order"),
+                return new{id,screen=Root(page),
+                    inputAction=IOSurface?Get(id,"InputAction").GetString():null,soundCue=IOSurface?Get(id,"SoundCue").GetString():null,
+                    inputActionVersion=IOSurface?journal.Get(new(id,"InputAction")).Version:0,soundCueVersion=IOSurface?journal.Get(new(id,"SoundCue")).Version:0,
+                    Key=journal.Get(Input(id)).Value,directKey=IOSurface?Get(id,"KeyCode"):(JsonElement?)null,inputVersion=journal.Get(new(id,"KeyCode")).Version,label=Get(id,"Text"),x=Get(id,"X"),y=Get(id,"Y").GetInt32(),width=Get(id,"Width"),height=Get(id,"Height"),order=Get(id,"Order"),
                     state=!mapped?original:inputs.GetArrayLength()==1?StringAt(inputs[0],"source"):null,
                     result=mapped?StringAt(binding,"result"):original,defaultState=original,
                     action=Navigation(binding)==null?StringAt(binding,"$ref"):null,navigate=Navigation(binding),managed=IsManagedCall(binding),binding=!owner&&IsManagedCall(binding)?(JsonElement?)null:binding,version=journal.Get(new(id,"Action")).Version,compatible=WidgetActions(id)};

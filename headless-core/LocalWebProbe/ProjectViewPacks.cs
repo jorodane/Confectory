@@ -7,7 +7,7 @@ using System.Text;
 // supplied by a Home client.
 internal static class ProjectViewPacks
 {
-    static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface","render-authoring"];
+    static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface","render-authoring","input-output","run-audio"];
     static readonly string[] ValuePacks=["integer-range","integer-offset","integer-scale","language"];
     static readonly string[] Functions=[..ValuePacks,"timing","object-model"];
     static readonly Lazy<(Manifest Pack,string Folder,Dictionary<string,byte[]> Files)[]> Packages=new(()=>Folders.Concat(Functions).Select(folder=>{
@@ -24,11 +24,12 @@ internal static class ProjectViewPacks
     }).ToArray());
     internal static string[] Contracts=>Packages.Value.Take(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
     internal static string[] Optional=>Packages.Value.Skip(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
-    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true)
+    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true)
     {
         var registry=new StringBuilder();
-        pictures&=layout&&!legacyValues;
+        pictures&=layout&&!legacyValues;io&=pictures;
         foreach(var (pack,folder,entries) in Packages.Value.Take(Folders.Length+(legacyValues?ValuePacks.Length:functions?Functions.Length:0))){
+            if(!io&&folder is "input-output" or "run-audio")continue;
             if(!pictures&&folder=="render-authoring")continue;
             string dir="packs/"+folder+"/";
             foreach(var (name,bytes) in entries)files.Add(dir+name,bytes);
@@ -42,11 +43,11 @@ internal static class ProjectViewPacks
                 "provide Confectory.RenderAuthoring::Command with Confectory.RenderAuthoring::CommandBody; "));
         }
         string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
-        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout&&!legacyValues,pictures)));
+        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout&&!legacyValues,pictures,io)));
     }
-    internal static string Approval(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true){
+    internal static string Approval(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true){
         var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
-        Register(files,functions,legacyValues,layout,pictures);
+        Register(files,functions,legacyValues,layout,pictures,io);
         return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
             path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
     }

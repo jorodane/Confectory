@@ -89,6 +89,12 @@
     <EmbeddedResource Include="../../packs/ui-order/*.cpack;../../packs/ui-order/*.celem;../../packs/ui-order/*.csbody">
       <LogicalName>ProjectPacks.ui-order/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/input-output/*.cpack;../../packs/input-output/*.celem">
+      <LogicalName>ProjectPacks.input-output/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/run-audio/*.cpack;../../packs/run-audio/*.celem;../../packs/run-audio/*.csbody">
+      <LogicalName>ProjectPacks.run-audio/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/frame-control/*.cpack;../../packs/frame-control/*.celem;../../packs/frame-control/*.csbody">
       <LogicalName>ProjectPacks.frame-control/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

@@ -8,6 +8,13 @@ internal sealed partial class FunctionCreation
     // The frame transport knows no page: a shared physical input must have
     // the same phase, aliases and primary route on every page that uses it.
     sealed record PlayerMap(string[] Actions,Dictionary<string,string> Logical,WidgetLayouts.InputMap Physical);
+    // The direct key is retained as the fallback for a disconnected declaration.
+    // Discovery, restore checks and Play must resolve the same active source.
+    RevisionTarget InputSource(string id,Func<RevisionTarget,JsonElement> read)
+    {
+        string? source=IOSurface?read(new(id,"InputAction")).GetString():null;
+        return new(string.IsNullOrEmpty(source)?id:source,"KeyCode");
+    }
     PlayerMap? MapInputs(Func<RevisionTarget,JsonElement> read,
         IEnumerable<(string Screen,string Id,string Key)>? append=null)
     {
@@ -16,7 +23,7 @@ internal sealed partial class FunctionCreation
         var used=new HashSet<(string,string)>();
         var rows=AllPages().SelectMany(page=>PageButtons(page).Select(button=>{
             string id=Control(page,button);
-            return (Screen:Root(page),Id:id,Key:read(new(id,"KeyCode")).GetString()!);
+            return (Screen:Root(page),Id:id,Key:read(InputSource(id,read)).GetString()!);
         }));
         foreach(var row in rows.Concat(append??[])){
             var layouts=new Dictionary<string,string>();
@@ -32,7 +39,10 @@ internal sealed partial class FunctionCreation
     }
     internal bool ValidInputs(IEnumerable<RevisionChange> changes,Func<RevisionTarget,JsonElement> get)
     {
-        var edits=changes.Where(c=>c.Target.FieldId=="KeyCode"&&WidgetSchemas.GetValueOrDefault(c.Target.ObjectId)==WidgetLayouts.Button).ToArray();
+        var edits=changes.Where(c=>GameWidgets?.IOLink(c.Target)==true||
+            c.Target.FieldId=="KeyCode"&&(WidgetSchemas.GetValueOrDefault(c.Target.ObjectId)==WidgetLayouts.Button||
+                GameWidgets?.IOType(c.Target.ObjectId)==WidgetLayouts.InputAction)).ToArray();
+        if(edits.Any(c=>GameWidgets?.IOLink(c.Target)==true&&!GameWidgets.AcceptsLink(c.Target.FieldId,c.Value)))return false;
         return edits.Length==0||edits.Select(c=>c.Target).Distinct().Count()==edits.Length&&
             edits.All(c=>c.Value.ValueKind==JsonValueKind.String)&&MapInputs(t=>edits.FirstOrDefault(c=>c.Target==t)?.Value??get(t))!=null;
     }
@@ -59,7 +69,7 @@ internal sealed partial class FunctionCreation
     }
     static object InputContract(bool write)=>new{
         field="KeyCode",tool=write?"workspace_stage":null,phases=new[]{"pressed","released","held"},
-        rule="Use revision and 1..4 changes {id:control.id,field:KeyCode,version:inputVersion,value:string}. Use a physical chord for press or JSON string {v:1,trigger,bindings:[{id,code,layout?}]}. Preserve existing binding ids. New ids: lowercase GUID N. Empty bindings: tap only. 1024 chars. 32 unique physical routes total. Same screen: unique chords. Across screens share identical ordered routes only.",
+        rule="key is the resolved input. While inputAction is linked, directKey and inputVersion belong to the stored fallback. Clear InputAction to use it. Use revision and 1..4 changes {id:control.id,field:KeyCode,version:inputVersion,value:string}. Use a physical chord for press or JSON string {v:1,trigger,bindings:[{id,code,layout?}]}. Preserve existing binding ids. New ids: lowercase GUID N. Empty bindings: tap only. 1024 chars. 32 unique physical routes total. Same screen: unique chords. Across screens share identical ordered routes only.",
         keyboard="KeyboardEvent.code, e.g. KeyZ, Digit9, ArrowLeft, Enter, Space, F1..F12. Optional layout us/ko/de/fr/jp. Prefix Ctrl+Alt+Shift+Meta+ in order, each optional, including mouse.",
         mouse="Mouse0..Mouse4",gamepad="one standard pad: GamepadButton0..16 or GamepadAxis0..3Positive/Negative, e.g. GamepadAxis0Negative; no modifiers",
         held="Focused graphical Play samples while held, one available input slot at a time. No accumulated repeats."
@@ -68,6 +78,6 @@ internal sealed partial class FunctionCreation
 
 internal sealed partial class TargetCollaborationProbe
 {
-    bool GameInput(RevisionTarget target)=>target.FieldId=="KeyCode"&&functions?.WidgetSchemas.GetValueOrDefault(target.ObjectId)==WidgetLayouts.Button;
+    bool GameInput(RevisionTarget target)=>Widgets?.IOLink(target)==true||target.FieldId=="KeyCode"&&functions?.WidgetSchemas.GetValueOrDefault(target.ObjectId)==WidgetLayouts.Button;
     bool WidgetEdit(RevisionTarget target)=>GameButton(target)||GameInput(target);
 }

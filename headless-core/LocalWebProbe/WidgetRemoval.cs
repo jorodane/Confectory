@@ -11,9 +11,13 @@ internal sealed partial class WidgetLayouts
     internal bool Removed(string id)=>removedWidgets.ContainsKey(id);
     internal IEnumerable<string> RemovedIds=>removedWidgets.Keys;
     internal string? WidgetParent(string id,Func<RevisionTarget,RevisionValue?> get)=>
-        Children(get).Single(group=>group.Contains(id)).Key;
+        io.ContainsKey(id)?null:Children(get).Single(group=>group.Contains(id)).Key;
     internal void SetMembership(string id,bool restore)
     {
+        if(io.Remove(id,out var type)){removedWidgets.Add(id,(type,false,false,false));return;}
+        if(restore&&removedWidgets.TryGetValue(id,out var old)&&IsIO(old.Schema)){
+            io.Add(id,old.Schema);removedWidgets.Remove(id);return;
+        }
         if(restore){
             var widget=removedWidgets[id];
             TrackCopy(id,widget.Schema,true,widget.Caption,widget.Responsive,widget.Fitted);
@@ -29,6 +33,13 @@ internal sealed partial class WidgetLayouts
         // Validate the surviving UIOrder graph, in particular incoming
         // SourceUI and PressedBinding links. Never traverse those as ownership.
         var removed=members.ToHashSet(StringComparer.Ordinal);
+        if(removed.Any(io.ContainsKey)){
+            foreach(string button in ids.Where(p=>p.Value==Button).Select(p=>p.Key)
+                .Concat(removedWidgets.Where(p=>p.Value.Schema==Button).Select(p=>p.Key)))
+                foreach(string key in new[]{"InputAction","SoundCue"})
+                    if(get(new(button,key))?.Value.GetString() is {} link&&removed.Contains(link))return false;
+            return true;
+        }
         foreach(var (id,kind) in ids){
             if(removed.Contains(id))continue;
             var field=kind switch{Embed=>"SourceUI",Press=>"Button",Button=>"Panel",_=>null};
@@ -58,13 +69,15 @@ internal sealed partial class ObjectCreationSpec
     internal bool WidgetRemoved(string id)=>typed?.Widgets?.Removed(id)==true;
     internal RevisionTarget[]? RemovalTargets(string root,long revision,Func<RevisionTarget,RevisionValue?> get)
     {
-        if(!NominalAuthoring||typed?.Widgets is not {} widgets||widgets.CopyTree(root,get) is not {} tree)return null;
+        if(!NominalAuthoring||typed?.Widgets is not {} widgets)return null;
+        string[]? tree=widgets.IOType(root)!=null?[root]:widgets.CopyTree(root,get);
+        if(tree==null)return null;
         foreach(string id in tree)
         {
             // Source-declared objects can have uninspectable code consumers.
             // Only declarations issued by this project's creation journal qualify.
             if(get(new(id,Claim))?.Value.GetString() is not {} key||!IsReuse(key)||Id(key)!=id||
-                widgets.CopyType(id) is not {} type||SchemaFor(key)!=type||!typed.ManagedWidget(id,type)||
+                (widgets.IOType(id)??widgets.CopyType(id)) is not {} type||SchemaFor(key)!=type||!typed.ManagedWidget(id,type)||
                 Lifetime?.HasIncoming(id)==true||CopySemantics?.WidgetLinked(id)==true)return null;
         }
         if(!widgets.CanRemove(tree,get))return null;
@@ -121,9 +134,13 @@ internal sealed partial class TargetCollaborationProbe
             !SameChanges(requested,plan.Inverse))
         {Cancel(p);return Results.Conflict(new{error="위젯 또는 참조가 변경되었습니다. 초안을 유지합니다."});}
         // The independently managed resource ledger can advance even when
-        // no project edit intervenes. Do not restore a dangling image.
+        // no project edit intervenes. Do not restore a dangling media reference.
         if(p.UndoRevision!=null)
             foreach(var c in requested){
+                var audio=new RevisionTarget(c.Target.ObjectId,"Sound");
+                if(journal.Contains(audio)&&WidgetLayouts.Sound(journal.Get(audio).Value) is {} wave&&Resources(false)?.VerifyWave(wave)!=true){
+                    Cancel(p);return Results.Conflict(new{error="원래 소리 자료를 확인할 수 없어 복원하지 않았습니다."});
+                }
                 var target=new RevisionTarget(c.Target.ObjectId,"Image");
                 if(!journal.Contains(target))continue;
                 var image=journal.Get(target).Value;

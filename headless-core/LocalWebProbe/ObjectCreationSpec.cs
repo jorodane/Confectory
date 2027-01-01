@@ -127,7 +127,7 @@ internal sealed partial class ObjectCreationSpec
         foreach(var schema in catalog.FixedSchemas())
         {
             if(importedSchemas.ContainsKey(schema.Id)||schema.Id==WidgetLayouts.Panel&&!catalog.AuthoringEnabled)continue;
-            if(schema.Id is TypedDataCatalog.LayoutPanel or TypedDataCatalog.LayoutControl or WidgetLayouts.Button or WidgetLayouts.Panel or WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed or WidgetLayouts.Sprite||WidgetLayouts.DefinitionSchema(schema.Id))
+            if(schema.Id is TypedDataCatalog.LayoutPanel or TypedDataCatalog.LayoutControl or WidgetLayouts.Button or WidgetLayouts.Panel or WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed or WidgetLayouts.Sprite||WidgetLayouts.DefinitionSchema(schema.Id)||WidgetLayouts.IsIO(schema.Id))
                 fixedSchemaKeys.Add(schema.Id.Replace("::","/",StringComparison.Ordinal),schema.Id);
             else
             {
@@ -154,13 +154,14 @@ internal sealed partial class ObjectCreationSpec
         LegacyTypedDataEdit.Same(datum,SchemaContracts.FromTransport(NativeValue(type,value),owner));
     // Language values are native direct strings, including empty translations.
     string FixedTransport(string schema,string field)=>schema==WidgetLayouts.Button&&field is "Panel" or "Action"||schema==WidgetLayouts.Embed&&field=="SourceUI"?TypedDataCatalog.FixedType(schema,field):
-        schema is WidgetLayouts.Button or WidgetLayouts.Panel or WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed or WidgetLayouts.Sprite?fixedSchemas[schema].Fields[field].Type:WidgetLayouts.DefinitionSchema(schema)?"string":TypedDataCatalog.FixedType(schema,field);
+        schema is WidgetLayouts.Button or WidgetLayouts.Panel or WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed or WidgetLayouts.Sprite||WidgetLayouts.IsIO(schema)?fixedSchemas[schema].Fields[field].Type:WidgetLayouts.DefinitionSchema(schema)?"string":TypedDataCatalog.FixedType(schema,field);
     internal bool ButtonCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&SchemaFor(key)==WidgetLayouts.Button;
     internal bool DocumentCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&SchemaFor(key)==WidgetLayouts.Panel;
     internal bool EmbedCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&SchemaFor(key)==WidgetLayouts.Embed;
     internal bool ImageCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&SchemaFor(key)==WidgetLayouts.Image;
     internal bool TextCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&SchemaFor(key)==WidgetLayouts.Text;
     internal bool SpriteCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&SchemaFor(key)==WidgetLayouts.Sprite;
+    internal bool IOCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&WidgetLayouts.IsIO(SchemaFor(key));
     internal bool LanguageCreation(RevisionTarget target)=>MarkerName(target) is { } key&&IsReuse(key)&&WidgetLayouts.DefinitionSchema(SchemaFor(key));
     public bool MatchesDefinition(Element schema,IReadOnlyDictionary<string,string> definition)
     {
@@ -678,6 +679,7 @@ internal sealed partial class ObjectCreationSpec
     bool McpType(string type)=>type is "int" or "bool" or "string"||ValueArrayContract.Supports(type)||McpReference(type);
     SchemaView? McpReusable(string id,Func<RevisionTarget,RevisionValue?> get)
     {
+        if(Pair&&WidgetLayouts.IsIO(id)&&fixedSchemas.ContainsKey(id))return View("use:"+KeyForId(id)+":_",get);
         if(!Pair||standalone.Contains(id)||!id.StartsWith(projectNamespace+"::",StringComparison.Ordinal)||
             KeyForId(id) is not { } local||local.Contains('/')||!CanName(local)||
             View("use:"+local+":_",get) is not {AddOnly:false,Fixed:false,RetirementOnly:false} schema||
@@ -720,7 +722,7 @@ internal sealed partial class ObjectCreationSpec
     }
     bool McpObjectReceipt(RevisionCommit commit,string key,Func<RevisionTarget,RevisionValue?> get)=>
         commit.WorkerOrigin is { } origin&&origin.Helper=="local-mcp"&&origin.Task=="mcp-"+origin.Worker&&
-        origin.Projection is null&&origin.Dependencies is null&&!key.Contains('/')&&
+        origin.Projection is null&&origin.Dependencies is null&&(!key.Contains('/')||IsReuse(key)&&WidgetLayouts.IsIO(SchemaFor(key)))&&
         (IsAddField(key)?origin.HumanSupport is null&&McpAddition(key,commit.Changes[0].Value,get):
         IsReuse(key)?McpReusable(SchemaFor(key),get) is not null:McpPair(key,commit.Changes[0].Value));
     public SchemaView? FixedView(string id,RevisionJournal journal)=>fixedSchemas.ContainsKey(id)?
@@ -906,6 +908,7 @@ internal sealed partial class ObjectCreationSpec
             if(properties.Length!=required.Count||properties.Any(row=>!required.Remove(row.Name)||
                 !ValidValue(fields[row.Name],Id(key),row.Value,schema.Id,row.Name)))return null;
             if(schema.Id is WidgetLayouts.Button or WidgetLayouts.Panel or WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed&&typed?.Widgets?.Valid([],t=>get(t)?.Value??default,newLeaf:Id(key),leafType:schema.Id,newValues:value)!=true)return null;
+            if(WidgetLayouts.IsIO(schema.Id)&&typed?.Widgets?.NewIO(schema.Id,value)!=true)return null;
             if(schema.Id==WidgetLayouts.Sprite&&typed?.Widgets?.ValidSpriteCreation(value)!=true)return null;
             if(WidgetLayouts.DefinitionSchema(schema.Id)&&typed?.Widgets?.ValidCreation(value)!=true)return null;
             changes.Add(new(new(Id(key),Claim),0,JsonSerializer.SerializeToElement(key)));
