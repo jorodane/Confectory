@@ -8652,7 +8652,7 @@ function sameWidgetCall(a,b){
     // snapshot by position, retaining duplicates and empty vs missing.
     const equal=Array.isArray(x.literal)?Array.isArray(y.literal)&&x.literal.length===y.literal.length&&
       x.literal.every((item,j)=>item===y.literal[j]):x.literal===y.literal;
-    return x.name===y.name&&x.source===y.source&&equal&&
+    return x.name===y.name&&x.source===y.source&&x.supplier===y.supplier&&equal&&
       x.resource?.id===y.resource?.id&&x.resource?.hash===y.resource?.hash&&x.resource?.format===y.resource?.format&&x.resource?.kind===y.resource?.kind;
   });
 }
@@ -8662,7 +8662,7 @@ function widgetCallSummary(f,spec,ctrl){
     return s?.independent?s.name+' ['+shortName(id)+']':s?.name??id;
   };
   if(v.navigate)return (f.dirty?'개인 초안':'확정')+' · 화면 이동 → '+spec.screens.find(s=>s.id===v.$ref)?.title+' ['+v.$ref+']';
-  const args=v.arguments?.map(a=>a.name+' ← '+(a.source?state(a.source):a.resource?a.resource.format+" · "+a.resource.id:JSON.stringify(a.literal)))??[state(ctrl.defaultState)];
+  const args=v.arguments?.map(a=>a.name+' ← '+(a.supplier?shortName(a.supplier):a.source?state(a.source):a.resource?a.resource.format+" · "+a.resource.id:JSON.stringify(a.literal)))??[state(ctrl.defaultState)];
   return (f.dirty?'개인 초안':'확정')+' · '+(v.packVersion?v.$ref+' v'+v.packVersion:shortName(v.$ref))+' ('+args.join(', ')+') → '+state(v.result??ctrl.defaultState)+
     (v.outputs??[]).map(pin=>' · '+pin.name+' → '+state(pin.state)).join('')+
     (v.frameContract?' · 비동기 완료 후 반영'+(v.cancelOnRepeat?' · 실행 중 다시 누르면 취소 요청':'')+(v.cancelAfterMilliseconds?' · '+v.cancelAfterMilliseconds+'ms 뒤 취소 요청':''):'')+
@@ -8680,6 +8680,7 @@ function widgetCallSummary(f,spec,ctrl){
     else if(value)visit(value);
   }
 function callValueCaption(value){
+  if(value?.supplier)return '객체 · '+shortName(value.supplier);
   if(value?.binary)return '('+value.binary.operands.map(callValueCaption).join(' '+value.binary.operator+' ')+')';
   if(!value)return '값 확인 필요';
   if(Object.hasOwn(value,'constant'))return JSON.stringify(value.constant);
@@ -8896,7 +8897,27 @@ function callStateOptions(select,spec,type){
 }
 // The individual pin and the complete binding dialog edit the same typed
 // argument. In particular, interval constraints apply at both entry points.
+function objectWitness(spec,fn,arg){
+  const id=fn.calls?.[0]?.parameters?.find(p=>p.name===arg.name&&p.type===arg.type)?.supplier;
+  return spec.liveSources?.find(s=>s.id===id&&s.result===arg.type);
+}
+function callTypeName(spec,type){
+  const source=spec.liveSources?.find(s=>s.result===type);
+  return source?shortName(source.schema)+' 객체':type;
+}
 function callArgumentEditor(spec,fn,arg,name,source,prior){
+  const witness=objectWitness(spec,fn,arg);
+  if(witness){
+    const fixed=document.createElement('span');fixed.hidden=true;
+    source.add(new Option('객체 선택',''));
+    for(const s of spec.liveSources)if(witness.accepts.includes(s.id))
+      source.add(new Option(shortName(s.owner)+' · '+shortName(s.id),s.id));
+    source.value=prior?.supplier??'';
+    return {fixed,read(){
+      if(!witness.accepts.includes(source.value))throw Error(name+' 객체를 선택하세요.');
+      return {name:arg.name,supplier:source.value};
+    }};
+  }
   callStateOptions(source,spec,arg.type);
   source.append(new Option('직접 입력','literal'));
   const interval=fn.frame?.intervalInputs?.includes(arg.name);
@@ -9148,7 +9169,7 @@ function mountEventCall(f){
       documents.get(id)===f.row&&catalogEntries.has(id)&&catalogEntries.has(hit.c.screen)&&
       sameWidgetCall(f.saved.value,hit.c.binding)&&sameWidgetCall(v,draftCandidate(f))&&
       (!f.gameCall||f.gameCall.revision===revision);
-    const input=side==='input',returned=side==='return',name=arg.name+' · '+arg.type;
+    const input=side==='input',returned=side==='return',name=arg.name+' · '+callTypeName(hit.spec,arg.type);
     const dialog=document.createElement('dialog'),heading=document.createElement('h3'),source=document.createElement('select');
     dialog.dataset.callPort=arg.name;heading.textContent=(input?'입력 · ':'출력 · ')+name;
     dialog.setAttribute('aria-label',heading.textContent);source.setAttribute('aria-label',name+(input?' 원본':' 저장 위치'));
@@ -9255,7 +9276,7 @@ function mountEventCall(f){
     const inputs=add(pins,'div','blueprint-inputs','입력'),outputs=add(pins,'div','blueprint-outputs','출력');
     for(const {side,arg,label,value} of actionPorts(fn,v)){
       const input=side==='input';
-      const name=label+' · '+arg.type;
+      const name=label+' · '+callTypeName(spec,arg.type);
       const line=add(input?inputs:outputs,'div','blueprint-input-row','');
       const text=input?(value.source?state(value.source):callValueCaption(value)):state(value);
       const pin=button(name+(input?' ← ':' → ')+text,()=>edit(hit,v,pin,arg,side));
@@ -9365,7 +9386,7 @@ async function editWidgetCall(f,root){
         return ()=>ref;
       }
       const interval=fn.frame?.intervalInputs?.includes(arg.name);
-      const row=add(body,'div'),name=arg.name+' · '+types[arg.type]+(interval?' · 반복 사이 간격 (ms)':'');
+      const row=add(body,'div'),name=arg.name+' · '+(types[arg.type]||callTypeName(spec,arg.type))+(interval?' · 반복 사이 간격 (ms)':'');
       const source=add(add(row,'label',name),'select');source.dataset.callInput=arg.name;
       const prior=selected?(original.arguments?.[index]??{source:ctrl.defaultState}):null;
       const {fixed,read}=callArgumentEditor(spec,fn,arg,name,source,prior);
@@ -19349,7 +19370,7 @@ const callFinder=(()=>{
     const receivers=new Map((spec.readers||[]).map(f=>[f.id,{...f.receiver,provider:f.provider}]));
     const available=(spec.compositions||[]).filter(x=>x.execution&&x.revision===data.revision);
     const byFunction=new Map(available.map(x=>[x.id,x])),bodies=new Map(available.map(x=>[x.body,x]));
-    const ports={states:spec.states,functions:[...functions.values()],byFunction,editable:!!spec.editComposition};
+    const ports={states:spec.states,liveSources:spec.liveSources,functions:[...functions.values()],byFunction,editable:!!spec.editComposition};
     for(const c of spec.controls){
       const action=c.binding,fn=functions.get(c.action);
       if(!action||!present(c.id)||!present(c.screen))continue;
@@ -29680,6 +29701,7 @@ function spokenContext(id){return ioKind(id)==='Sound'?layoutState.spoken:null}
 function captionBudget(id){return spokenContext(id)?8192:1024}
 function fullTrack(id,track){return !spokenContext(id)&&track.cues.length>=4}
 function sampleValue(example,key){
+  if(key.startsWith('input/'))return example?.named?.[key]??'';
   return example?.[key[0].toLowerCase()+key.slice(1)]??'';
 }
 function captionContent(row,id=null,track=null){
@@ -29689,7 +29711,9 @@ function captionContent(row,id=null,track=null){
     const values=new Map(Object.entries(row.sources||{}).map(([slot,key])=>[slot,String(sampleValue(example,key))]));
     const message=row.source==='sentence'?translationFor(row.sentenceId,contentLanguage(),values):{text:row.text};
     const who=row.speaker;
-    const speaker=who.mode==='variable'?{text:sampleValue(example,who.typeId===ctx.button?'Text':'DocumentTitle')||'{'+who.variableName+'}'}:
+    const actor=Object.hasOwn(example?.actors||{},who.variableName)?example.actors[who.variableName]:null;
+    const speaker=who.mode==='variable'?{text:(who.typeId===ctx.button?example?.text:who.typeId===ctx.panel?example?.documentTitle:
+      actor?.owner===who.typeId?actor.label:null)||'{'+who.variableName+'}'}:
       who.mode==='word'?resolveContent(who.wordId,'Noun'):{text:who.mode==='text'?who.text:''};
     return message&&speaker?{text:message.text,who:speaker.text.trim(),message,speaker}:null;
   }
@@ -30392,8 +30416,21 @@ function captionContents(id,name,entry,row,update,live=false){
       };
       const type=labelled('select','객체 자료형');type.dataset.captionPart='typeId';
       type.add(new Option('호출 버튼',ctx.button));type.add(new Option('호출 화면',ctx.panel));
-      type.value=row.speaker.typeId;
-      type.onchange=()=>{row.speaker.typeId=type.value;update('Noun')};
+      for(const pin of ctx.speakers||[]){
+        const path=[...pin.within.map(shortName),shortName(pin.typeId)].join(' / ');
+        const option=new Option(path+' · '+pin.variableName,pin.typeId);
+        option.dataset.parameter=pin.variableName;type.add(option);
+      }
+      const selected=[...type.options].find(o=>o.value===row.speaker.typeId&&
+        (!o.dataset.parameter||o.dataset.parameter===row.speaker.variableName));
+      if(selected)selected.selected=true;
+      else type.add(new Option('연결 확인 필요 · '+row.speaker.variableName,row.speaker.typeId,true,true));
+      variable.readOnly=![ctx.button,ctx.panel].includes(row.speaker.typeId);
+      type.onchange=()=>{
+        const name=type.selectedOptions[0].dataset.parameter;
+        if(name)row.speaker.variableName=name;
+        row.speaker.typeId=type.value;update('Noun');
+      };
     }else edit('speaker','고정 화자',row.speaker.text);
   }
   if(!reference('Sentence'))edit('text','문구',row.text);
@@ -30405,7 +30442,10 @@ function captionContents(id,name,entry,row,update,live=false){
       const pick=labelled('select',part.name);pick.dataset.cueSlot=slot;
       for(const source of ctx.sources)if(source.type==='empty'||source.type===(part.type||'text'))
         pick.add(new Option(source.label,source.id));
-      pick.value=row.sources?.[slot]||'empty';
+      const key=row.sources?.[slot]||'empty';
+      if(![...pick.options].some(o=>o.value===key))
+        pick.add(new Option(key==='input'?'기존 연결 · 첫 정수 입력':'연결 확인 필요 · '+key.split('/').at(-1),key));
+      pick.value=key;
       pick.onchange=()=>{
         row.sources=Object.fromEntries([...slots.keys()].map(k=>[k,k===slot?pick.value:row.sources?.[k]||'empty']));
         update();

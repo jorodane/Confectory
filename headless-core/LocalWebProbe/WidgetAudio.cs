@@ -38,6 +38,9 @@ internal sealed partial class WidgetLayouts
                 cue["source"]="text";
             }
             var who=cue["speaker"]!;
+            if(Spoken&&who["mode"]!.GetValue<string>()=="variable"&&
+               who["typeId"]!.GetValue<string>() is {} type&&type is not (Button or Panel))
+                who["text"]=SpeakerName!(type,locale,journal);
             if(who["mode"]!.GetValue<string>()=="word"){
                 who["text"]=ResolveCaption(who["wordId"]!.GetValue<string>(),locale,journal);
                 who["mode"]="text";
@@ -53,7 +56,7 @@ internal sealed partial class FunctionCreation
 {
     // Publish logical inputs and the reachable sound graph as data. The shape of
     // the program is independent of binding names, aliases and media choices.
-    string EmitIO(string[] buttons,PlayerMap map,Func<string,string,JsonElement> read,
+    string EmitIO(string[] buttons,Call?[] routes,PlayerMap map,Func<string,string,JsonElement> read,
         Func<string,string,JsonElement,string>? publish,ref string spec)
     {
         var sources=buttons.Select(id=>read(id,"SoundCue").GetString()!).ToArray();
@@ -65,7 +68,7 @@ internal sealed partial class FunctionCreation
                 end=read(id,"TrimEndSample"),loop=read(id,"Loop")};
         });
         object[] receivers=[];
-        string context=SpokenSurface?SpokenContext(buttons,read,out receivers):"";
+        string context=SpokenSurface?SpokenContext(buttons,routes,read,out receivers):"";
         var keys=buttons.Select(id=>map.Logical[id]);
         var aliases=map.Physical.Routes;
         string data=SpokenSurface?JsonSerializer.Serialize(new{keys,aliases,sources,clips,receivers}):

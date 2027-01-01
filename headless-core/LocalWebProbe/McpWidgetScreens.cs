@@ -138,6 +138,7 @@ internal sealed partial class FunctionCreation
         foreach(var (id,d) in instances)if(!Archived(id))Variable(id,Symbol(d),d.Type,d.Label==d.Id?d.Id:d.Label+" ["+d.Id+"]");
         foreach(var link in bindings.Where(b=>b.Source==null))
             Variable(Control(installed!,link.Button),link.State,link.Type,link.State);
+        var routes=new Call?[buttons.Length];
         var enabledStates=new List<string?>();
         var actions=new System.Text.StringBuilder();
         var starts=new System.Text.StringBuilder();
@@ -157,7 +158,7 @@ internal sealed partial class FunctionCreation
                 labels.Add(LayoutSurface?Data(id,"Text","string"):Q(b.Key+"  ")+"+"+Data(id,"Text","string"));
                 continue;
             }
-            var action=route(id,value);
+            var action=routes[index]=route(id,value);
             enabledStates.Add(action?.Enabled);
             string result=StringAt(value,"result")??source;
             var symbol="state_"+StateName(result,ValueType(result));
@@ -198,7 +199,7 @@ internal sealed partial class FunctionCreation
         int[] heights={ {{string.Join(",",buttons.Select(x=>x.height))}} };
         int Current()=>page switch { {{Each(p=>p.Type=="int"?"state_"+DefaultSymbol(p):"0")}}, _=>throw new InvalidOperationException() };
         """;
-        string inputs=IOSurface?EmitIO(buttons.Select(x=>x.id).ToArray(),inputMap,read,publish,ref spec):$$"""
+        string inputs=IOSurface?EmitIO(buttons.Select(x=>x.id).ToArray(),routes,inputMap,read,publish,ref spec):$$"""
         var keys=new[]{ {{Strings(buttons.Select(x=>inputMap.Logical[x.id]))}} };
         var enabled=new[]{ {{Strings(inputMap.Logical.Values.Distinct())}} };
         """;

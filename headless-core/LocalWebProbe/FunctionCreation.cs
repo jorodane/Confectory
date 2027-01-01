@@ -924,7 +924,7 @@ internal sealed partial class FunctionCreation
         return (observed,GraphPath(name),GraphTarget(name));
     }
 
-    public void Materialize(string root,string manifest,NewFunction[] functions,PackCall[] calls,Dictionary<string,byte[]> files)
+    public void Materialize(string root,string manifest,NewFunction[] functions,PackCall[] calls,Dictionary<string,byte[]> files,string[] suppliers)
     {
         if(functions.Length==0&&calls.Length==0)return;
         string dest(string relative)=>Path.GetFullPath(Path.Combine(root,relative));
@@ -978,6 +978,10 @@ internal sealed partial class FunctionCreation
         }
         foreach(var call in calls)
             caller=LegacyDirectDataEdit.InsertStatement(caller,$"import {call.Id} as {call.Alias} {call.Signature.Format(false)};");
+        foreach(string id in suppliers){
+            var supplier=LiveSource(id,null)??throw new InvalidDataException("Missing widget receiver");
+            caller=LegacyDirectDataEdit.InsertStatement(caller,$"import {id} as {PackAlias(id)} {supplier.Signature.Format(false)};");
+        }
         var parsedCaller=new Parser(caller,callerPath).ParseElement();
         if(calls.Any(c=>!parsedCaller.Imports.TryGetValue(c.Alias,out var imported)||imported.Id!=c.Id||
             imported.Scope!=null||!imported.Signature.Matches(c.Signature)))

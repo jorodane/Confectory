@@ -157,6 +157,7 @@ internal sealed partial class FunctionCreation
         installed=p;
         if(IOSurface){
             GameWidgets=referenceTypes!.Widgets!;
+            if(GameWidgets.Spoken)GameWidgets.CaptionPins=this;
             WidgetSchemas=GameWidgets.GameIds;
         }
         WidgetSchemas.Add(Root(p),WidgetLayouts.Panel);

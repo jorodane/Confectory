@@ -16,7 +16,11 @@ internal sealed partial class NativePresentation
         if(widgets?.Named!=true)return;
         language=widgets;
         if(widgets.CaptionView)widgets.ResolveCaption=CaptionText;
-        if(widgets.Spoken)widgets.CaptionProgram=CaptionProgram;
+        if(widgets.Spoken){
+            widgets.CaptionProgram=CaptionProgram;
+            widgets.SpeakerName=(owner,locale,journal)=>WordText(new Piece(0,owner,Object:true),
+                char.ToUpperInvariant(locale[0])+locale[1..],t=>journal.Contains(t)?journal.Get(t).Value.GetString():specs.GetValueOrDefault(t)?.Initial);
+        }
         foreach(var slot in capturedStyles)
             if(widgets.LanguageKind(slot.Target.ObjectId) is "Noun" or "Sentence"){
                 Add(slot);

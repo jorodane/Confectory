@@ -56,7 +56,8 @@ internal sealed partial class FunctionCreation
     }
     internal object? BindingSpec(RevisionJournal journal,Func<RevisionTarget,bool> visible,bool write,bool owner=false,Func<RevisionTarget,bool>? siteVisible=null,Func<RevisionTarget,bool>? writable=null)
     {
-        if(installed is not {} p||!HasWidgetScope(journal,visible))return null;
+        if(installed is not {} p||!HasWidgetScope(journal,visible)||
+           AllPages().Any(page=>PageButtons(page).Any(b=>!VisibleArguments(journal.Get(new(Control(page,b),"Action")).Value,visible))))return null;
         var buttons=PageButtons(p).ToArray();
         JsonElement Get(string id,string key)=>journal.Get(new(id,key)).Value;
         RevisionTarget Input(string id)=>InputSource(id,t=>journal.Get(t).Value);
@@ -105,7 +106,7 @@ internal sealed partial class FunctionCreation
                         outputs=p.Value.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),
                         dependencies=Dependencies(p.Key,visible),calls=composed.TryGetValue(p.Key,out var steps)?(JsonElement?)steps:null})).ToArray(),
             outputRule="For Widget Action. For outputFunctions bind arguments to inputs in order, result to the return state, outputs:[{name,state}] to every named out in order. Exact types and distinct destination IDs. Published together after a successful call, before nextWhen.",
-            liveSources=LiveSources(visible).ToArray(),targetRule="Only linear synchronous cells. Call an approved liveSource with {}. Use its result as arguments.__call_target__:{node:cell} on a reader with matching targetSources. Or declare a parameter {name,type:source.result,supplier:source.id} and pass {input:name}. The supplier specifies required initialized fields only. Pass a compatible live source listed in accepts. No literal, loose ID, arbitrary path or unbound reference.",
+            liveSources=LiveSources(visible).ToArray(),targetRule="For synchronous Action object inputs use {name,supplier} from the parameter witness liveSources.accepts. No literal IDs. In linear synchronous cells: Call an approved liveSource with {}. Use its result as arguments.__call_target__:{node:cell} on a reader with matching targetSources. Or declare a parameter {name,type:source.result,supplier:source.id} and pass {input:name}. The supplier specifies required initialized fields only. Pass a compatible live source listed in accepts. No literal, loose ID, arbitrary path or unbound reference.",
             readers=Readers(visible,writable:write?writable:null),readerRule="Use id, signature and exact arguments in synchronous linear calls. Read-only projections use {}. For receiver.method the selected input comes from the receiver (shared for this run when route is present, otherwise fresh), write=$none is read only, other writes read back the selected output on that instance. For a read-only run method copy one exact readers[].stores[] as outputStore on that call to store its pin on the same receiver. Omit to detach. Other occurrences and the original method stay unchanged. Reuse {node:cell} or {node:cell.output}. No automatic Action grant or stored field snapshot.",
             compositions=Connections(journal,visible),
             editComposition=write?"workspace_stage_function with site=root, name=local name, function=full composition ID, signature=unchanged public signature, type=result, revision and calls as in compose. Inspect cells and uses first.":null,

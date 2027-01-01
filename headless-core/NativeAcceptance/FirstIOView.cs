@@ -17,7 +17,7 @@ sealed partial class Scenarios
     }
 
     async Task WireIO(Page page,NativeMcpClient client,string scopeId,string source,string store,JsonNode widget,
-        Func<JsonNode,int,bool,Task> review,Func<Task<string[]>> build)
+        Func<JsonNode,int,bool,Task> review,Func<Task<string[]>> build,bool actors)
     {
         const string projectId="shared",model="editors.get('shared')";
         string Q(string css)=>"document.querySelector("+J(css)+")";
@@ -85,7 +85,7 @@ sealed partial class Scenarios
         await client.Tool("workspace_stage",new{scopeId,projectId,revision=7,changes=new[]{changes[0] with{value=sound}}},true);
         await review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=7,changes}),8,true);
         await ReviewPanel(page,false);
-        var before=await build();
+        string[] before=actors?[]:await build();
         async Task Open(string id,string name){
             if((await page.Eval(El("#finder")+".hidden"))!.GetValue<bool>())await Click("#finder-toggle");
             await page.Fill(El("#catalog-search"),name);
@@ -173,6 +173,7 @@ sealed partial class Scenarios
         await client.Tool("workspace_stage",Proposal(nav,1.5),true);
         await client.Tool("workspace_stage",Proposal(sentence,.05),true);
         await client.Tool("workspace_stage",Proposal(sentence,1.5,"Text"),true);
+        await client.Tool("workspace_stage",Proposal(sentence,1.5,"input/int/missing"),true);
         await client.Tool("workspace_stage",Proposal(sentence,1.5,type:nav),true);
         var proposed=await client.Tool("workspace_stage",Proposal(sentence,1.5));
         That(Frames(store).Count==14,"Caption proposal applied before review");
@@ -209,23 +210,97 @@ sealed partial class Scenarios
         await Click("[data-definition='Project.Field::ContentLanguage']");
         await page.Fill(El("[data-translation=DefaultContentLanguage]"),"en");
         await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Charge: Start3'");
-        await page.Fill(El(standard+"[data-cue-slot]"),"input");
+        await page.Fill(El(standard+"[data-cue-slot]"),"input/int/amount");
         await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Charge: Start3'");
         await page.Fill(El(standard+"[data-sound-speaker-sample]"),listing["widget"]!["controls"]!.AsArray().Single(c=>c!["screen"].S()==next)!["id"].S());
         await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Return: Start21'");
         await page.Fill(El(standard+"[data-cue-slot]"),"state");
         await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Return: Start12'&&"+In("layoutDirty().length===1"));
-        await page.Fill(El(standard+"[data-cue-slot]"),"input");
+        await page.Fill(El(standard+"[data-cue-slot]"),"input/int/amount");
         await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Return: Start21'&&"+In("layoutDirty().length===2"));
         await page.Capture(Path.Combine(tools.Evidence,"io-captions.png"));
         await Click("#layout-save");await page.Wait(model+".info.revision===17&&"+In("!layoutDirty().length"));
         await Click("#layout-close");
         Console.WriteLine("IO ko and en preview");
+        if(actors){
+            await ReviewPanel(page,true);
+            string ns=root.Split("::")[0]+"::",owner=ns+"Actor";
+            await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=17,schema="Stats",name="Actor",
+                fieldTypes=new{Count="int"},values=new{Count=91}}),18,true);
+            async Task<JsonNode> Offers()=>(await client.Tool("workspace_inspect",new{scopeId,projectId,id=owner}))["referenceAuthoring"]!;
+            string site=(await Offers())["site"].S();
+            Task<JsonNode> Declare(int revision,string name,object reference)=>client.Tool("workspace_stage_function",
+                new{scopeId,projectId,revision,site,name,reference});
+            object Supply(int count)=>new{operation="supply",owner,schema=ns+"Stats",lifetime="run",values=new{Count=count}};
+            await review(await Declare(18,"Alpha",Supply(17)),19,true);
+            await review(await Declare(19,"Beta",Supply(5)),20,true);
+            var offers=await Offers();
+            var port=offers["receivers"]!.AsArray().Single(r=>r!["supplier"].S()==ns+"Alpha")!;
+            var read=new JsonObject{["operation"]="read",["owner"]=owner,["schema"]=offers["schema"].S()};
+            foreach(string key in new[]{"field","supplier","fieldHash","version","route"})read[key]=port[key]!.DeepClone();
+            await review(await Declare(20,"Points",read),21,true);
+            async Task<JsonNode> Spec()=>(await List())["widget"]!;
+            var data=await Spec();
+            var alpha=data["liveSources"]!.AsArray().Single(x=>x!["id"].S()==ns+"Alpha")!;
+            var reader=data["readers"]!.AsArray().Single(x=>x!["id"].S()==ns+"Points")!;
+            var plus=data["functions"]!.AsArray().Single(x=>x!["id"].S()=="Confectory.IntegerOffset::Apply")!;
+            await review(await client.Tool("workspace_stage_function",new{scopeId,projectId,revision=21,site=root,name="Score",type="int",
+                calls=new object[]{
+                    new{cell="step_points",id=ns+"Points",signature=reader["signature"].S(),
+                        parameters=new object[]{new{name="actor",type=alpha["result"].S(),supplier=ns+"Alpha"},new{name="amount",type="int"}},
+                        arguments=new{__call_target__=new{input="actor"}}},
+                    new{cell="step_sum",id=plus["id"].S(),signature=plus["signature"].S(),packVersion=plus["packVersion"].S(),
+                        arguments=new{amount=new{node="step_points"},step=new{input="amount"}}}}}),22,true);
+            var score=(await Spec())["functions"]!.AsArray().Single(x=>x!["id"].S()==ns+"Score")!;
+            string other="";
+            foreach(var (screen,dest,amount,revision) in new[]{(root,next,3,22),(next,root,21,23)}){
+                var ctrl=(await Spec())["controls"]!.AsArray().Single(c=>c!["screen"].S()==screen)!;
+                other=ctrl["id"].S();
+                object Stage(string supplier)=>new{scopeId,projectId,revision,changes=new[]{new{id=other,field="Action",version=ctrl["version"].I(),
+                    value=new JsonObject{["$ref"]=ns+"Score",["signature"]=score["signature"].S(),["next"]=dest,["result"]=dest,
+                        ["arguments"]=JsonNode.Parse(J(new object[]{new{name="actor",supplier},new{name="amount",literal=amount}}))}}}};
+                await client.Tool("workspace_stage",Stage(owner),true);
+                await review(await client.Tool("workspace_stage",Stage(ns+"Alpha")),revision+1,true);
+            }
+            Console.WriteLine("IO live actor contracts r24");
+            await ReviewPanel(page,false);
+            await Click("#find-placement");
+            await page.Fill(El(".find-placement input"),"actor");
+            string use=".find-placement [data-finder-call='"+other+"']";
+            await page.Wait(El(use));await Click(use);
+            await page.Wait(In("document.activeElement?.dataset.inputPin==='actor'"));
+            await FlowPointer(page,In("document.activeElement"),"actor input");
+            const string editor="dialog[data-call-port=actor]";
+            await page.Wait(El(editor+" select")+"?.value==="+J(ns+"Alpha"));
+            await page.Fill(El(editor+" select"),ns+"Beta");
+            await Click(editor+" button:last-child");
+            string actionField=Page.State(other,"Action");
+            await page.Wait(In(actionField+".dirty"));
+            var pending=(await Spec())["controls"]!.AsArray().Single(c=>c!["id"].S()==other)!;
+            That(pending["binding"]!["arguments"]![0]!["supplier"].S()==ns+"Alpha","Private supplier exposed");
+            await FlowPointer(page,In(actionField+".save"),"confirm receiver");
+            await page.Wait(model+".info.revision===25");
+            That(Frames(store).Last().Commit["WorkerOrigin"]==null,"Owner reviewed self");
+            before=await build();
+            var choices=(await List())["io"]!["captions"]!["spoken"]!;
+            That(choices["speakers"]!.AsArray().Any(item=>item!["typeId"].S()==owner&&item["variableName"].S()=="actor"),"Missing speaker");
+            if((await page.Eval(El("#finder")+".hidden"))!.GetValue<bool>())await Click("#finder-toggle");
+            await Click("#finder-areas [data-area=io]");await Open(sound,"Signal");
+            await page.Fill(El(standard+"[data-caption-part=typeId]"),owner);
+            await page.Wait(El(standard+"[data-caption-part=variableName]")+".readOnly");
+            await page.Fill(El(standard+"[data-sound-speaker-sample]"),other);
+            await page.Fill(El("[data-sound-seek]"),"0.2");
+            await Click("[data-sound-preview-mode=both]");
+            await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Actor: Start21'");
+            await page.Capture(Path.Combine(tools.Evidence,"io-actor.png"));
+            await Click("#layout-save");await page.Wait(model+".info.revision===26");
+            await Click("#layout-close");
+        }
         That(before.Length>0&&before.SequenceEqual(await build()),"IO data changed binary");
         Console.WriteLine("IO grouped rename and volume Undo, remapped two screens, unchanged DLLs "+before.Length);
     }
 
-    async Task PlayIO(Page game,Func<int,string,Task> verify)
+    async Task PlayIO(Page game,Func<int,string,Task> verify,bool actors)
     {
         await game.Wait("runOutput.audioAvailable&&!document.getElementById('listen').disabled");
         await game.PointerClick("document.getElementById('listen')");
@@ -242,11 +317,11 @@ sealed partial class Scenarios
             })()
             """);
         string image=(await game.Eval("runOutput.tapImage.sha256")).S();
-        await game.KeyPress("a","KeyA",65);await verify(1,"[Detail] = 12");
+        await game.KeyPress("a","KeyA",65);await verify(1,actors?"[Detail] = 20":"[Detail] = 12");
         await game.Wait("runOutput.tapImage?.sha256!=="+J(image)+"&&!job.frame.inputPending&&runOutput.tapSend&&document.activeElement===canvas&&pulses.flat().length>=3600");
         const string output="document.getElementById('run-captions')",mode="document.getElementById('run-caption-mode')";
-        await game.Wait(output+".textContent==='(Click) · Charge: Start3'");
-        await game.Fill(mode,"standard");await game.Wait(output+".textContent==='Charge: Start3'");
+        await game.Wait(output+".textContent==="+J(actors?"(Click) · Actor: Start3":"(Click) · Charge: Start3"));
+        await game.Fill(mode,"standard");await game.Wait(output+".textContent==="+J(actors?"Actor: Start3":"Charge: Start3"));
         await game.Fill(mode,"both");
         await game.Wait(output+".textContent==='(Click)'&&runOutput.captionBlocks.length>0");
         await game.Wait(output+".hidden&&runOutput.captionBlocks.length===0&&pulses.flat().length>=32000");
@@ -255,6 +330,14 @@ sealed partial class Scenarios
         var rect=await game.Eval("surfaceFit(canvas)");
         await game.PointerClickAt(rect!["left"].D()+rect["width"].D()*100/640,rect["top"].D()+rect["height"].D()*112/360);
         await game.Wait("job.frame.inputAck===2");
+        if(actors){
+            await verify(2,"[Station] = 26");
+            await game.Wait(output+".textContent==='(Click) · Actor: Start21'");
+            await game.PointerClick("document.getElementById('listen')");
+            await game.Wait("!runOutput.context&&runOutput.captionBlocks.length===0&&"+output+".hidden");
+            Console.WriteLine("IO Alpha 17+3=20 Beta 5+21=26 declaration 91, Actor: Start3 / Actor: Start21");
+            return;
+        }
         await game.Wait(output+".textContent==='(Click) · Return: Start21'&&pulses.flat().length>32000");
         Console.WriteLine("IO 9 intervals, per-call Charge: Start3 / Return: Start21");
         await game.Fill(mode,"off");await game.Wait(output+".hidden");

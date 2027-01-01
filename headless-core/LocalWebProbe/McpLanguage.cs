@@ -46,10 +46,10 @@ internal sealed partial class TargetCollaborationProbe
             string line=cue.GetProperty("source").GetString()=="sentence"?
                 "문장 "+name(cue.GetProperty("sentenceId").GetString()!):cue.GetProperty("text").GetString()!;
             if(who.GetProperty("mode").GetString()=="variable")
-                speaker=who.GetProperty("variableName").GetString()+(who.GetProperty("typeId").GetString()==WidgetLayouts.Button?" (호출 버튼)":" (호출 화면)");
+                speaker=who.GetProperty("variableName").GetString()+(who.GetProperty("typeId").GetString() switch{WidgetLayouts.Button=>" (호출 버튼)",WidgetLayouts.Panel=>" (호출 화면)",var id=>" ("+name(id!)+")"});
             if(cue.TryGetProperty("sources",out var sources)){
                 line+=" · "+string.Join(", ",sources.EnumerateObject().Select(s=>
-                    NativePresentation.SpokenSources.Single(x=>x.Id==s.Value.GetString()).Label));
+                    NativePresentation.SpokenSource(s.Value.GetString())!.Label));
             }
             return (speaker==""?"":speaker+": ")+line;
         }
@@ -183,7 +183,7 @@ internal sealed partial class TargetCollaborationProbe
             var value=row.Value;
             if(Widgets?.IOTrack(t)==true){
                 if(value.ValueKind==JsonValueKind.Object)value=JsonSerializer.SerializeToElement(value.GetRawText());
-                if(value.ValueKind!=JsonValueKind.String||!Widgets.ReadableTrack(value,id=>LanguageVisible(author.Role,id)))return null;
+                if(value.ValueKind!=JsonValueKind.String||!Widgets.ReadableTrack(value,id=>LanguageVisible(author.Role,id))||!ValidSpokenLinks(author.Role,t,value))return null;
             }else if(presentation.LanguageMetadata(t)){
                 if(value.ValueKind==JsonValueKind.Object)value=JsonSerializer.SerializeToElement(value.GetRawText());
                 if(value.ValueKind!=JsonValueKind.String||!presentation.CaptionTarget(t)&&!presentation.BoundSurface(t)&&!presentation.AllowedWords(t,value.GetString()!,x=>LanguageVisible(author.Role,x),o=>CanName(author.Role,o,true)))return null;

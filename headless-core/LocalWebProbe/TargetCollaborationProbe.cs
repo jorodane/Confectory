@@ -102,7 +102,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         foreach(var change in changes.Where(c=>widgets.IsResource(c.Target)))
         {
             if(widgets.IOTrack(change.Target)){
-                if(!WidgetOwner(role)||!widgets.ReadableTrack(change.Value,id=>LanguageVisible(role,id)))return false;
+                if(!WidgetOwner(role)||!widgets.ReadableTrack(change.Value,id=>LanguageVisible(role,id))||!inverse&&!ValidSpokenLinks(role,change.Target,change.Value))return false;
                 continue;
             }
             if(!human||!WidgetOwner(role))return false;
@@ -2551,10 +2551,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             textAuthoring=choose&&creation?.FixedView(WidgetLayouts.Text,journal)!=null,
             sprites=choose?SpriteChoices():[],
             language=choose?LanguageChoices():[],
-            spoken=choose&&Widgets!.Spoken?new{sources=NativePresentation.SpokenSources,
-                button=WidgetLayouts.Button,panel=WidgetLayouts.Panel,
-                examples=functions?.CaptionExamples(journal,
-                    id=>id==request.Sound&&Widgets.IOType(id)==WidgetLayouts.SoundType&&Visible(id)&&CanReadField(session.Role,new(id,"Name")),t=>Visible(t.ObjectId)&&CanReadField(session.Role,t)).ToArray()}:null,
+            spoken=choose&&Widgets!.Spoken?CaptionContract(session.Role,request.Sound,true):null,
             screens=profile?Widgets!.Screens.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             bindings=profile?Widgets!.Bindings.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             io=profile?Widgets!.IOChoices(journal,k=>Visible(k.ObjectId)&&CanReadField(session.Role,k)):[],
@@ -3235,8 +3232,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             return new{revision=journal.Revision,
                 io=!readOnly&&Widgets?.IOEnabled==true?new{input=WidgetLayouts.InputAction,sound=WidgetLayouts.SoundType,
                     operation="workspace_stage_object",
-                    captions=Widgets.CaptionView?new{fields=new[]{"StandardCaptions","ClosedCaptions"},spoken=Widgets.Spoken?new{button=WidgetLayouts.Button,panel=WidgetLayouts.Panel,sources=NativePresentation.SpokenSources,
-                        rule="For a variable speaker use {mode:variable,text:'',variableName,typeId} with the current Button or owning Panel type. Optional sentence sources map every confirmed slot id to one compatible source id. input is the first explicit integer argument or empty. state is the current screen integer before execution, empty for a non-integer screen. Use workspace_list language=true languageId for slots."}:null,
+                    captions=Widgets.CaptionView?new{fields=new[]{"StandardCaptions","ClosedCaptions"},spoken=Widgets.Spoken?CaptionContract(role):null,
                     edit="workspace_stage language=true, exact field versions from workspace_read. Empty string clears. Object {mode:single|segments|none,single:cue,cues:[cue + id,start,end]}. cue={source:text|sentence,text,sentenceId? (only sentence),speaker:{mode:none|text|word,text,wordId? (only word)}}. Use confirmed Sentence/Noun identities. Source seconds, end exclusive, minimum .01 s.",maxChars=Widgets.Spoken?8192:1024}:null,
                     definitions=Widgets.IOChoices(journal,t=>McpTargetVisible(role,t)),
                     rule="Use schema and a new local name. InputAction values {Name,KeyCode}, Sound values {Name,Sound:'',Volume:100,TrimStartSample:0,TrimEndSample:0,Loop:false}. Set Sound via approved workspace_stage_media. Connect widget control fields InputAction / SoundCue by exact definition id or clear with empty string via workspace_stage."}:null,

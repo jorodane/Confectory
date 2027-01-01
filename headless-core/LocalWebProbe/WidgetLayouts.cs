@@ -456,13 +456,14 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
             if(linked&&(row.GetProperty("sentenceId").GetString() is not {} sentence||content.GetValueOrDefault(sentence)!="Sentence"||visible?.Invoke(sentence)==false))return false;
             if(row.TryGetProperty("sources",out var sources)&&
                 (sources.ValueKind!=JsonValueKind.Object||sources.EnumerateObject().Any(p=>!Guid.TryParseExact(p.Name,"N",out _)||
-                    p.Value.GetString() is not ("state" or "input" or "Text" or "DocumentTitle" or "Width" or "Height" or "empty"))))return false;
+                    NativePresentation.SpokenSource(p.Value.GetString())==null)))return false;
             var speaker=row.GetProperty("speaker");
             if(speaker.GetProperty("text").ValueKind!=JsonValueKind.String)return false;
             return speaker.GetProperty("mode").GetString() switch{
                 "none" or "text"=>Keys(speaker,"mode","text"),
                 "variable"=>Spoken&&Keys(speaker,"mode","text","variableName","typeId")&&
-                    speaker.GetProperty("typeId").GetString() is Button or Panel&&
+                    speaker.GetProperty("typeId").GetString() is {} actor&&
+                    (actor is Button or Panel||CaptionPins?.SpeakerKnown(actor,speaker.GetProperty("variableName").GetString())==true)&&
                     speaker.GetProperty("variableName").GetString() is {Length:>0 and <=60} variable&&variable.Trim()==variable&&!variable.Any(char.IsControl),
                 "word"=>Keys(speaker,"mode","text","wordId")&&speaker.GetProperty("wordId").GetString() is {} noun&&content.GetValueOrDefault(noun)=="Noun"&&visible?.Invoke(noun)!=false,
                 _=>false};
