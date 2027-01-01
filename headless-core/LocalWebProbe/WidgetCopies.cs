@@ -69,7 +69,7 @@ internal sealed partial class WidgetLayouts
             return peers.Select(id=>(id,peers));
         }).ToDictionary(row=>row.id,row=>row.peers);
         var result=new Dictionary<string,Destination>();
-        int next=1;
+        int next=FirstDecorationId;
         foreach(var (id,dest) in map){
             while(numbers.Contains(next))next++;
             string original=Title(id);

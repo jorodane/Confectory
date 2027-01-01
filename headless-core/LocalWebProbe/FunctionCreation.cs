@@ -108,6 +108,7 @@ internal sealed partial class FunctionCreation
             !caller.Bodies.TryGetValue("common",out var body)||body.SourceKind!="csharp"||
             !inputs.AuthoredTargets().Any(target=>target.Target==new RevisionTarget(caller.Id,"body:common")))return null;
         var result=new FunctionCreation(project.Namespace,dir,caller.Id,anchorPath,project.Elements.Keys,caller.Imports.Keys,inputs.Files.Keys,selection.ObjectSchema==ObjectCreationSpec.MultiScope);
+        result.PictureSurface=PictureEntry(feature,caller);
         result.entryImports=caller.Imports.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);
         if(result.SupportsBlueprint&&selection.ManagedAuthoring)result.managed=ManagedDeclarationNames.Admit(inputs);
         result.AdmitPackCalls(inputs);

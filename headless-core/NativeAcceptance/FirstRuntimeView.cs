@@ -6,13 +6,14 @@ using static Check;
 sealed partial class Scenarios
 {
     public Task FirstRuntimeView()=>FirstRuntimeView(false);
+    public Task FirstImageView()=>FirstRuntimeView(false,pictures:true);
     public Task FirstPackView()=>FirstRuntimeView(true);
     public Task FirstObjectView()=>FirstRuntimeView(false,true);
     public Task LiveObjectView()=>FirstRuntimeView(false,true,true);
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
-    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false)
+    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false)
     {
-        int finalRevision=lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=pictures?7:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -202,7 +203,13 @@ sealed partial class Scenarios
                 return Directory.GetFiles(dir,"*.dll").Select(file=>Path.GetFileName(file)+"="+
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
-            if(live){
+            if(pictures){
+                await PlacePictures(p,client,scopeId,source,store,root,widget["controls"]![0]!["id"].S(),Review,Build);
+                var timing=host.ViewBuildTiming().Last();
+                That(timing["compiled"].I()==0&&timing["calls"]!=null&&(timing["calls"]!["link"]?.GetValue<int>()??0)==0,"Picture edits rebuilt the player");
+                Console.WriteLine("IMAGE source and placement compiled 0 link 0");
+            }
+            else if(live){
                 async Task<string> Renew(){
                     await p.Click(UI("mcp-revoke"));await p.Wait("!"+model+".mcpState.active");
                     await client.Tool("workspace_list",new{scopeId,projectId},true);
@@ -334,6 +341,16 @@ sealed partial class Scenarios
             That((await game.Eval("canvas.getContext('2d').getImageData(18,"+(typed?81:101)+",1,1).data[0]!==canvas.getContext('2d').getImageData(0,0,1,1).data[0]"))!.GetValue<bool>(),"Unpainted control");
             const string image="runOutput.tapImage?.sha256";
             string previous=live?(await game.Eval(image)).S():"";
+            if(pictures){
+                await game.Capture(Path.Combine(tools.Evidence,"picture-play.png"));
+                var colors=(await game.Eval("(()=>{const ctx=canvas.getContext('2d');return [93,112,130,155].map(x=>[...ctx.getImageData(x,106,1,1).data].join(',')).join('|')})()")).S();
+                Console.WriteLine("IMAGE pixels "+colors);
+                That(colors=="127,128,0,255|0,255,0,255|255,0,0,255|43,84,120,255","Wrong image, layer, alpha or bounds");
+                var rect=await game.Eval("canvas.getBoundingClientRect().toJSON()");
+                await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*112/640,rect["y"].D()+rect["height"].D()*106/360);
+                await Verify(1,"Energy = 7");
+                await game.KeyPress("Enter","Enter",13);await Verify(2,"Energy = 11");
+            }else{
             await game.KeyPress("Enter","Enter",13);
             await Verify(1,live?"[Detail] = 12":objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");
             if(live){
@@ -369,6 +386,7 @@ sealed partial class Scenarios
             }else if(!objects){
                 await game.KeyPress("Enter","Enter",13);await Verify(2,"[Station] = 9");
             }
+            }
             await game.Capture(Path.Combine(tools.Evidence,"function-screen.png"));
             Console.WriteLine("SCREEN closing player");
             try{await game.PointerClick(UI("quit"));}
@@ -380,7 +398,7 @@ sealed partial class Scenarios
             Console.WriteLine("SCREEN unchanged confirmed journal through restart and Play");
             await host.GracefulQuit();
         }
-        pass(lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+        pass(pictures?"Blank View, image declaration, approved media, source and layout Undo, detached pixels and hit routing":lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
     }
 
     async Task WireLive(Page page,string store,NativeMcpClient client,string scopeId,string projectId,JsonNode widget,

@@ -152,7 +152,10 @@ internal sealed partial class FunctionCreation
         WidgetSchemas.Add(Root(p),WidgetLayouts.Panel);
         foreach(var b in p.Buttons)WidgetSchemas.Add(Control(p,b),WidgetLayouts.Button);
         WidgetSchemas.Add(Root(p)+"__Viewport",WidgetLayouts.Screen);
-        GameWidgets=new(WidgetSchemas,[],false,false,false,false,new(),false);
+        GameWidgets=new(WidgetSchemas,[],false,false,false,false,new(),false){
+            SizeToContent=PictureSurface,FirstDecorationId=PictureSurface?1024:1
+        };
+        if(PictureSurface)referenceTypes?.AttachImageLayout(GameWidgets);
         GameWidgets.DocumentRoots.Add(Root(p));
         foreach(var b in p.Buttons)GameWidgets.CaptionedButtons.Add(Control(p,b));
     }

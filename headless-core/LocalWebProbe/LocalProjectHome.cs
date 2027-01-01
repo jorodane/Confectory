@@ -191,6 +191,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 var alternate=OffersViewPacks&&(viewPacks||!create)?ProjectViewPacks.Approval(project.TemplateName!,includeFunctions):null;
                 var extended=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true):null;
                 // Reconstruct the previous signed pack set exactly, without upgrading an existing project.
+                var layoutOnly=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,pictures:false):null;
+                var layoutFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,pictures:false):null;
                 var fixedView=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,layout:false):null;
                 var fixedFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,layout:false):null;
                 var previous=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,legacyValues:true):null;
@@ -203,7 +205,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                         objectSchema:project.ClosedDataOnly?ObjectCreationSpec.DataScope:ObjectCreationSpec.MultiScope,managedPacks:project.ManagedPacks,managedAuthoring:project.ManagedAuthoring);
                     if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator,project.ClosedDataOnly);
                 }
-                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,viewApprovals:new[]{alternate,extended,previous,fixedView,fixedFunctions}.OfType<string>().ToArray());
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,viewApprovals:new[]{alternate,extended,previous,fixedView,fixedFunctions,layoutOnly,layoutFunctions}.OfType<string>().ToArray());
                 state.SetPackPolicy(project.AllowWidgetPackApproval?(project.WidgetPackCandidates??[project.ConfigurationPack!]):[],project.LocalPacks?.Length>0?project.ConfigurationPack:null);
                 if(project.ProjectionMaintenance)state.EnableLocalProjectionMaintenance();
                 return state;

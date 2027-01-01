@@ -9,6 +9,21 @@ using Confectory.Headless.Legacy;
 internal sealed partial class TypedDataCatalog
 {
     internal WidgetLayouts? Widgets {get; private set;}
+    // A new project has no CanvasLayout at admission. Expose the fixed
+    // schema only for the exact picture-capable entry. Its live parent
+    // must still be a confirmed canvas before an instance can be created.
+    bool pictureView;
+    internal void AttachImageLayout(WidgetLayouts layout){
+        if(!pictureView||Widgets!=null)throw new InvalidOperationException("Unexpected View layout");
+        Widgets=layout;
+    }
+    internal Dictionary<string,object> ProjectImage(string id,Func<string,string,JsonElement> read){
+        if(!pictureView||Widgets?.Decoration(id)!=WidgetLayouts.Image)throw new InvalidDataException("Expected an image in this View");
+        var fields=registry.Get(WidgetLayouts.Image).Fields;
+        // Older instances may omit either optional group even if the schema has it.
+        return WidgetLayouts.DecorationFields(WidgetLayouts.Image,Widgets.SizeToContent,Widgets.Responsive.Contains(id),Widgets.Fitted.Contains(id))
+            .Where(name=>name!="Name").ToDictionary(name=>name,name=>(object)new{scalar=WideNumeric.ForBuild(fields[name].Type,read(id,name))});
+    }
     void IndexWidgets()
     {
         bool layout=registry.Project.Dependencies.TryGetValue("Confectory.UIOrder",out var dep)&&dep.Version=="0.1.0";
@@ -21,6 +36,10 @@ internal sealed partial class TypedDataCatalog
             .Select(id=>registry.Get(id)).Where(e=>e.Kind=="object"&&e.Parent is null&&e.Uses is [{Kind:"schema"}]
                 &&e.Uses[0].Id is WidgetLayouts.Panel or WidgetLayouts.Button or WidgetLayouts.Screen or WidgetLayouts.Press or WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed)
             .ToDictionary(e=>e.Id,e=>e.Uses[0].Id,StringComparer.Ordinal);
+        pictureView=ids.Count==0&&!renderTrack&&layout&&
+            registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var renderer)&&renderer.Version=="0.1.0"&&
+            registry.Project.Entry is {} start&&registry.Get(start).Provides.TryGetValue(start,out var body)&&
+            FunctionCreation.PictureEntry(registry.Get(start),registry.Get(body.Id));
         if(ids.Count==0&&!renderTrack&&!definitions)return;
         if(registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var render)&&render.Version=="0.1.0")
             foreach(var root in registry.Project.Always){
@@ -196,7 +215,8 @@ internal sealed partial class TypedDataCatalog
                 ?row.Value.Kind=="reference"&&row.Value.Type==WidgetLayouts.Panel
                 :row.Value.Kind=="general"&&row.Value.Type==(FractionalField(schema,row.Key)?"double":WidgetLayouts.DecorationType(row.Key))));
     internal bool DocumentSchema(Element schema)=>schema.Id==WidgetLayouts.Panel&&Widgets?.DocumentAuthoring==true&&Widgets.Screens.Any();
-    internal bool DecorationSchema(Element schema)=>Widgets?.Screens.Any()==true&&DecorationContract(schema);
+    internal bool DecorationSchema(Element schema)=>
+        (pictureView?schema.Id==WidgetLayouts.Image:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
 
     internal bool SpriteSchema(Element schema)=>Widgets!=null&&schema.Id==WidgetLayouts.Sprite&&
         registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var render)&&render.Version=="0.1.0"&&
@@ -222,6 +242,9 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     internal const string Image="Confectory.UIOrder::ImageLayout";
     internal static readonly string[] ImageFields=[..TextFields.Where(x=>x!="Text"),"Image","ImageFit","ImageScale","ImageDisplayWidth","ImageDisplayHeight"];
     static readonly string[] SizedImageFields=[..ImageFields,"SizeToContent"];
+    // Generated controls reserve their stable one-based indices (including
+    // archived controls). Decorations must not take a future input's ID.
+    internal int FirstDecorationId {get;init;}=1;
     internal bool DocumentAuthoring {get;init;}
     internal bool SizeToContent {get;init;}
     // Older native declarations omit the whole profile. Never synthesize
@@ -752,6 +775,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                 }
                 if(schema is Text or Image or Embed)
                 {
+                    if(N("Id")<FirstDecorationId)return false;
                     // As for nested canvases, ParentId is the immutable runtime panel ID.
                     if(!NameValid(Get("Name").GetString()))return false;
                     int panel=N("ParentId");

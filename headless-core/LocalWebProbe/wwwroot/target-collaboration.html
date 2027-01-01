@@ -32276,7 +32276,7 @@ async function refreshLayoutHierarchy(){
     layoutState.gameCalls=result.gameCalls;layoutState.panels=result.panels||[];layoutState.actions=result.actions||[];
     uiCatalog.allowed=new Set(result.uiDocuments||[]);
     layoutState.buttonActions=result.buttonActions||[];layoutState.buttonParents=result.buttonParents||[];
-    layoutState.documentAuthoring=!!result.documentAuthoring;layoutState.embedAuthoring=!!result.embedAuthoring;layoutState.imageAuthoring=!!result.imageAuthoring;layoutState.textAuthoring=!!result.textAuthoring;layoutState.screens=result.screens||[];layoutState.pictureOwner=result.pictureOwner;layoutState.pictures=result.pictures||[];
+    layoutState.documentAuthoring=!!result.documentAuthoring;layoutState.embedAuthoring=!!result.embedAuthoring;layoutState.imageAuthoring=!!result.imageAuthoring;layoutState.firstDecorationId=result.firstDecorationId||1;layoutState.textAuthoring=!!result.textAuthoring;layoutState.screens=result.screens||[];layoutState.pictureOwner=result.pictureOwner;layoutState.pictures=result.pictures||[];
     layoutState.bindings=result.bindings||[];layoutState.waves=result.waves||[];layoutState.clipEffects=!!result.clipEffects;
     layoutState.sprites=result.sprites||[];
     for(const id of layoutState.sprites){
@@ -32819,7 +32819,7 @@ async function createLayoutDecoration(parent,image=false,embed=false,pick=null){
       const parentId=documents.get(parent)?.fields.get('Id')?.saved.value;
       if(!Number.isInteger(parentId)||parentId<=0)throw Error('확정된 부모 패널을 선택하세요.');
       const used=new Set(others.map(id=>layoutValue(id,'Id')));
-      let key=1;while(used.has(key))key++;
+      let key=layoutState.firstDecorationId;while(used.has(key))key++;
       if(embed&&!embedChoices(family(),parent).includes(source.value))throw Error('원본 UI 또는 순환 참조를 확인하세요.');
       const form=field.objectForm;
       form.mode.value='reuse';form.schemaName.value=schema;configureObjectForm(form,field.row);

@@ -15,17 +15,27 @@ internal sealed partial class FunctionCreation
         var roots=new List<string>();
         var controls=new List<string>();
         var numbers=new List<int>();
+        bool pictures=PictureSurface;
         foreach(var page in docs){
             string root=Root(page);
             string[] ids=PageButtons(page).Select(b=>Control(page,b)).ToArray();
             roots.Add(root);
             controls.Add("new string[]{"+string.Join(",",ids.Select(id=>JsonSerializer.Serialize(id)))+"}");
             numbers.AddRange(ids.Select(id=>read(id,"Id").GetInt32()));
-            string payload=JsonSerializer.Serialize(ids.Prepend(root).Select(id=>{
+            // Reuse the ordinary layout declarations and their confirmed
+            // fields. An image belongs to one canvas and never owns a call.
+            var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value==WidgetLayouts.Image&&
+                read(pair.Key,"ParentId").GetInt32()==read(root,"Id").GetInt32()).Select(p=>p.Key).Order(StringComparer.Ordinal):Enumerable.Empty<string>();
+            string payload=JsonSerializer.Serialize(ids.Prepend(root).Concat(leaves).Select<string,object>(id=>{
+                if(WidgetSchemas[id]==WidgetLayouts.Image){
+                    var data=referenceTypes!.ProjectImage(id,read);
+                    return new{id,typedData=data,typedDataContracts=new{Id=new{origin=WidgetLayouts.Image}}};
+                }
                 string[] fields=["Id","Order","Width","Height","X","Y","AnchorX","AnchorY","PivotX","PivotY"];
                 var typedData=fields.ToDictionary(f=>f,f=>(object)new{scalar=read(id,f).GetInt32()});
                 if(id==root)typedData.Add("ParentId",new{scalar=read(id,"ParentId").GetInt32()});
                 else typedData.Add("Panel",new{reference=read(id,"Panel").GetProperty("$ref").GetString()});
+                if(pictures&&id!=root)typedData.Add("Image",new{scalar=read(id,"Image").GetString()});
                 return new{id,typedData};
             }));
             layouts.Add(Data(root+"#placement","layout",JsonSerializer.SerializeToElement(payload)));
@@ -37,6 +47,7 @@ internal sealed partial class FunctionCreation
         string[][] controls={ {{string.Join(",",controls)}} };
         int[] numbers={ {{string.Join(",",numbers)}} };
         string[] scenes={ {{string.Join(",",layouts)}} };
+        {{(pictures?PictureRenderer:"")}}
         int lastPage=-1,lastWidth=0,lastHeight=0;
         string snapshot="";
         int Index(int number){
@@ -71,15 +82,18 @@ internal sealed partial class FunctionCreation
             foreach(var window in frame.RootElement.GetProperty("windows").EnumerateArray())
             foreach(var control in window.GetProperty("controls").EnumerateArray()){
                 int i=Index(control.GetProperty("id").GetInt32());
-                if(i<0)throw new InvalidOperationException("Unlinked control");
+                {{(pictures?"bool decoration=!control.GetProperty(\"input\").GetBoolean();if(decoration!=(i<0))":"if(i<0)")}}throw new InvalidOperationException("Unlinked control");
                 var bounds=control.GetProperty("bounds");
                 int left=bounds[0].GetInt32(),top=bounds[1].GetInt32(),width=bounds[2].GetInt32(),height=bounds[3].GetInt32();
+                {{(pictures?PictureBounds:"")}}
                 var regions=control.GetProperty("regions");
                 for(int n=0;n<regions.GetArrayLength();n+=4){
                     int x=regions[n].GetInt32(),y=regions[n+1].GetInt32(),length=regions[n+2].GetInt32(),bottom=y+regions[n+3].GetInt32();
+                    {{(pictures?"if(!decoration){":"")}}
                     int color=unchecked((int)0xff78542b);
                     {{(guarded?"if(!ButtonEnabled(i))color=unchecked((int)0xff524941);":"")}}
                     for(int r=y;r<bottom;r++)Array.Fill(scratch,color,r*w+x,length);
+                    {{(pictures?"}"+PaintPicture:"")}}
                     Paint({{label}},left,top+(height-24)/2,width,true,x,y,x+length,bottom);
                 }
             }

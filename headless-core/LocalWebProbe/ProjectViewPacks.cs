@@ -7,12 +7,12 @@ using System.Text;
 // supplied by a Home client.
 internal static class ProjectViewPacks
 {
-    static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface"];
+    static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface","render-authoring"];
     static readonly string[] ValuePacks=["integer-range","integer-offset","integer-scale","language"];
     static readonly string[] Functions=[..ValuePacks,"timing","object-model"];
     static readonly Lazy<(Manifest Pack,string Folder,Dictionary<string,byte[]> Files)[]> Packages=new(()=>Folders.Concat(Functions).Select(folder=>{
         var assembly=typeof(ProjectViewPacks).Assembly;
-        string prefix=folder=="object-model"?"PropertyFixture.":(folder is "runtime-base" or "base-ui"?"NativeElementView.packs/":"ProjectPacks.")+folder+"/";
+        string prefix=folder=="render-authoring"?"NativeRig.render-authoring.":folder=="object-model"?"PropertyFixture.":(folder is "runtime-base" or "base-ui"?"NativeElementView.packs/":"ProjectPacks.")+folder+"/";
         var files=assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal))
             .ToDictionary(name=>name[prefix.Length..],name=>{
                 using var stream=assembly.GetManifestResourceStream(name)!;
@@ -24,22 +24,29 @@ internal static class ProjectViewPacks
     }).ToArray());
     internal static string[] Contracts=>Packages.Value.Take(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
     internal static string[] Optional=>Packages.Value.Skip(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
-    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false,bool layout=true)
+    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true)
     {
         var registry=new StringBuilder();
+        pictures&=layout&&!legacyValues;
         foreach(var (pack,folder,entries) in Packages.Value.Take(Folders.Length+(legacyValues?ValuePacks.Length:functions?Functions.Length:0))){
+            if(!pictures&&folder=="render-authoring")continue;
             string dir="packs/"+folder+"/";
             foreach(var (name,bytes) in entries)files.Add(dir+name,bytes);
             registry.Append($"  registry {pack.Namespace} \"{dir}pack.cpack\"; dependency {pack.Namespace} version \"{pack.Version}\";\n");
         }
         string project=Encoding.UTF8.GetString(files[ReconstructionInputs.ProjectFile]);
         files[ReconstructionInputs.ProjectFile]=Encoding.UTF8.GetBytes(project.Insert(project.LastIndexOf('}'),registry.ToString()));
+        if(pictures){
+            string main=Encoding.UTF8.GetString(files["main.celem"]);
+            files["main.celem"]=Encoding.UTF8.GetBytes(main.Insert(main.LastIndexOf('}'),
+                "provide Confectory.RenderAuthoring::Command with Confectory.RenderAuthoring::CommandBody; "));
+        }
         string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
-        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout&&!legacyValues)));
+        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout&&!legacyValues,pictures)));
     }
-    internal static string Approval(string name,bool functions=false,bool legacyValues=false,bool layout=true){
+    internal static string Approval(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true){
         var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
-        Register(files,functions,legacyValues,layout);
+        Register(files,functions,legacyValues,layout,pictures);
         return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
             path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
     }

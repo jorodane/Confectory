@@ -525,9 +525,11 @@ internal sealed partial class ObjectCreationSpec
         bool Local(Element row)=>PackPaths.Namespace(row.Id)==project.Namespace;
         if(declarations.Any(row=>Local(row)&&row.Kind=="object"))return null;
         var feature=declarations.SingleOrDefault(row=>row.Id==project.Entry&&Local(row)&&row.Kind=="function");
-        if(feature is null||feature.Parent is not null||feature.Provides.Count!=1||
+        if(feature is null||feature.Parent is not null||
             !feature.Provides.TryGetValue(feature.Id,out var provider))return null;
         var body=declarations.SingleOrDefault(row=>row.Id==provider.Id&&Local(row)&&row.Kind=="implementation");
+        // The renderer is a dependency of the entry, never another local anchor.
+        if(feature.Provides.Count!=1&&(body==null||!FunctionCreation.PictureEntry(feature,body)))return null;
         return body is not null&&body.Parent is null&&body.Function==feature.Id&&
             feature.Signature!.Matches(body.Signature)&&body.Bodies.Count==1&&
             body.Bodies.TryGetValue("common",out var source)&&source.SourceKind=="csharp"&&

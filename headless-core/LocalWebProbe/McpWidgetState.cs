@@ -23,7 +23,7 @@ internal sealed partial class FunctionCreation
     static string StateText(string expression,string type)=>Confectory.Headless.Legacy.ValueArrayContract.Supports(type)
         ?"global::System.Text.Json.JsonSerializer.Serialize("+expression+")":expression;
     readonly Dictionary<string,StateDefinition> instances=new(StringComparer.Ordinal);
-    internal bool GameObject(string id)=>WidgetSchemas.ContainsKey(id)||instances.ContainsKey(id);
+    internal bool GameObject(string id)=>WidgetSchemas.GetValueOrDefault(id) is WidgetLayouts.Panel or WidgetLayouts.Screen or WidgetLayouts.Button||instances.ContainsKey(id);
     internal string? InstanceLabel(string id)=>instances.GetValueOrDefault(id)?.Label;
     internal bool IsStateMarker(RevisionTarget target)=>target.ObjectId==Anchor&&target.FieldId.StartsWith(StatePrefix,StringComparison.Ordinal);
     internal RevisionTarget StateMarker(StateDefinition d)=>new(d.Root,StatePrefix+d.Id);

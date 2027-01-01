@@ -48,14 +48,26 @@ internal sealed partial class FunctionCreation
         ["Arrange"]="Confectory.UIOrder::Arrange (string, int[], string[], string[]) -> string",
         ["Hit"]="Confectory.UIOrder::Hit (string, int, int) -> int[]",
     };
+    static readonly Dictionary<string,string> PictureFramework=new(LayoutFramework)
+    {
+        ["Render"]="Confectory.RenderAuthoring::Command (string, string, string) -> string",
+        ["ImageBounds"]="Confectory.UIOrder::ImageBounds (int[], int[], string, int[], double) -> int[]",
+    };
+    internal static bool PictureEntry(Element entry,Element body)=>entry.Provides.Count==2&&
+        entry.Provides.GetValueOrDefault(entry.Id)?.Id==body.Id&&
+        entry.Provides.GetValueOrDefault("Confectory.RenderAuthoring::Command")?.Id=="Confectory.RenderAuthoring::CommandBody"&&
+        PictureImports(body.Imports);
+    static bool PictureImports(Dictionary<string,Import> imports)=>imports.Count==PictureFramework.Count&&
+        PictureFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
+    bool PictureSurface {get;set;}
     bool LayoutSurface=>entryImports.ContainsKey("Arrange")&&entryImports.ContainsKey("Hit")&&WordSurface;
-    internal static string ViewImports(bool layout)=>string.Concat((layout?LayoutFramework:WordFramework).Select(pair=>{
+    internal static string ViewImports(bool layout,bool pictures)=>string.Concat((pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
         int split=pair.Value.IndexOf(' ');
         return $" import {pair.Value[..split]} as {pair.Key}{pair.Value[split..]};";
     }));
     bool WordSurface=>entryImports.TryGetValue("PresentWords",out var words)&&words.Scope is null&&
         words.Id+" "+words.Signature.Format(false)==WordFramework["PresentWords"];
-    Dictionary<string,string> PanelImports=>LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
+    Dictionary<string,string> PanelImports=>PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
     bool ValidPanelImports()=>entryImports.Count==PanelImports.Count&&
         PanelImports.All(p=>entryImports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     internal bool EmptyPanel(RevisionValue current)=>current.Value.ValueKind==JsonValueKind.String&&

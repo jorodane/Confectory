@@ -2535,6 +2535,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             buttonParents=choose?Widgets!.ButtonParents.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             documentAuthoring=choose&&creation?.FixedView(WidgetLayouts.Panel,journal)!=null,
             embedAuthoring=choose&&creation?.FixedView(WidgetLayouts.Embed,journal)!=null,
+            firstDecorationId=Widgets?.FirstDecorationId??1,
             imageAuthoring=choose&&creation?.FixedView(WidgetLayouts.Image,journal)!=null,
             textAuthoring=choose&&creation?.FixedView(WidgetLayouts.Text,journal)!=null,
             sprites=choose?SpriteChoices():[],
