@@ -1218,7 +1218,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 }:null,
                 spriteBrowser=WidgetOwner(role)&&(Widgets!.Sprites.Any()||creation?.FixedView(WidgetLayouts.Sprite,journal)!=null),
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).Select(EditorSchema).ToArray():[],
-                nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
+                nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices(role.Read.Contains)??[]:[],
                 contextActions=ContextFunctions(role,null),
                 contextOwners=MenuOwner(role)?catalog.ContextMenu.Scoped.Keys.Where(id=>ActiveEntry(role,id)).ToArray():[],
                 widgetRemoveUndo=RemovalUndo(role),widgetCopyUndo=WidgetOwner(role)&&creation?.LastCopy is {} last&&ObjectCreationSpec.WidgetHead(last.Targets[0])?CopyUndo(role):null,copyEnabled=CopyAccess(role),copyUndo=CopyUndo(role),linkUndo=LinkReceipt(role),
@@ -2253,6 +2253,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if (related.Length == 0)
             {
                 bool canWrite=(functions?.GameWidgets==null||target!=functions.EntryBody)&&(functions?.GameObject(target.ObjectId)!=true||MenuOwner(session.Role))&&(Widgets?.OwnerOnlyReference(target)!=true||WidgetOwner(session.Role))&&Widgets?.CanEdit(target,FullRole(session.Role))!=false&&(Widgets?.IsResource(target)!=true||WidgetOwner(session.Role))&&(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id))&&semantic?.TypedTransfer?.Destination(input.Id) is null&&field.Writable&&functions?.PrivateSlots?.IsActive(target.ObjectId)!=false&&targetBodies?.CanWrite(target,journal)!=false&&(blueprints.Insertion(target)?.Relocation.IsCopy(target)!=true||blueprints.Available(target,journal));
+                if(kinds?.IsMemberTarget(target)==true)
+                    return (object)new {saved.Version,saved.Value,field.Type,canWrite,allowKindAdd=kinds.CanExtend(input.Id),graph=(object?)null};
                 if(canWrite&&AuthoredList(target)!=null)
                     return (object)new {saved.Version,saved.Value,field.Type,canWrite,previousValue=PriorAuthoredList(session.Role,target),graph=(object?)null};
                 if(FullRole(session.Role)&&mixedSave.BodyOwner(target) is { } owned&&session.Role.Read.Contains(owned))
@@ -5431,7 +5433,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 catalog.SetKind(target.ObjectId,kinds.Contract(target.ObjectId),saved.Version);
                 var definition=catalog.ReadDefinition(target.ObjectId)!;
                 foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(target.ObjectId)))
+                {
                     Emit(recipient,new(target.ObjectId,"$definition"),new CatalogDefinitionNotice("catalog-definition",target.ObjectId,"$definition",definition.Version,definition.Value));
+                    if(FullRole(recipient.Role))
+                        Emit(recipient,target,new NominalTypesNotice("nominal-types-updated",creation?.TypeChoices(recipient.Role.Read.Contains)??[]));
+                }
             }
             var targetGraphEntry=blueprints.TargetGraphs.Marker(target)?blueprints.TargetGraphs.Entries.SingleOrDefault(entry=>entry.Marker==target):blueprints.TargetGraphs.ForScope(target.ObjectId);
             bool graphCreated=targetGraphEntry is not null&&blueprints.TargetGraphs.Marker(target);
@@ -5485,7 +5491,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)))
                 {
                     Advertise(recipient,contractId);
-                    Emit(recipient,new(contractId,"$definition"),new NominalTypesNotice("nominal-types-updated",creation?.TypeChoices()??[]));
+                    Emit(recipient,new(contractId,"$definition"),new NominalTypesNotice("nominal-types-updated",creation?.TypeChoices(recipient.Role.Read.Contains)??[]));
                     Emit(recipient,new(contractId,"$definition"),new {kind="contract-types-updated",functionTypes=contracts.FunctionTypes(),moduleIds=contracts.Modules()});
                 }
                 notice=new {kind="contract-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,version=saved.Version,createdId=contractId,revision=commit.Revision,participant=author.Role.Name};
@@ -5498,7 +5504,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)))
                 {
                     Advertise(recipient,kindId);
-                    Emit(recipient,new(target.ObjectId,target.FieldId),new NominalTypesNotice("nominal-types-updated",creation?.TypeChoices()??[]));
+                    Emit(recipient,new(target.ObjectId,target.FieldId),new NominalTypesNotice("nominal-types-updated",creation?.TypeChoices(recipient.Role.Read.Contains)??[]));
                 }
                 notice=new {kind="kind-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,version=saved.Version,createdId=kindId,revision=commit.Revision,participant=author.Role.Name};
             }

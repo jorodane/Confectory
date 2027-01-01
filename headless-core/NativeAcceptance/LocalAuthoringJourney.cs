@@ -52,7 +52,7 @@ sealed partial class Scenarios
             await OpenDoc(p,slot,id);
             await p.Wait(Inside(slot,"JSON.stringify("+Page.State(id,field)+"?.saved.value)===JSON.stringify("+J(expected)+")"));
         }
-        async Task Job(HomeHost host,Page p,string slot,string button,string output)
+        async Task<string> Job(HomeHost host,Page p,string slot,string button,string output)
         {
             var before=host.Results;
             await p.Click(E(button));
@@ -63,6 +63,14 @@ sealed partial class Scenarios
             await host.Command("approve "+job+" "+review["approval"].S());
             await p.Wait(Model(slot)+".jobs.some(j=>j.id==="+J(job)+"&&j.state==='completed')",120);
             if(output.Length!=0)await p.Wait("jobLogs.get("+J(job)+")?.includes("+J(output)+")");
+            return job;
+        }
+        async Task<string[]> GameCode(HomeHost host,Page page)
+        {
+            var path=await host.Artifact(await Job(host,page,"project","build",""));
+            var dir=Path.GetDirectoryName(Directory.GetFiles(path,"Confectory.App.dll",SearchOption.AllDirectories).Single())!;
+            return Directory.GetFiles(dir,"*.dll").Select(f=>Path.GetFileName(f)+"="+
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f)))).Order(StringComparer.Ordinal).ToArray();
         }
         string assetPath=Path.Combine(tools.Root,"journey note.txt");const string assetText="Confirmed local asset 한글";
         HostTools.WriteFixtureText(assetPath,assetText);
@@ -88,6 +96,54 @@ sealed partial class Scenarios
             await p.Fill(Inside("project",rel+".querySelector('[data-part=relation-target]')"),concept);
             await p.Click(Inside("project",rel+".querySelector('button')"));
             await Save(p,"project",category,Relation("contain",concept),"true",true);
+
+            // Define a game state by name. Object defaults and live edits
+            // select the confirmed identity, even after a rename and reorder.
+            const string mood=ns+"Mood",avatar=ns+"Avatar";
+            const string createKind="kind:new",members="$kind-members";
+            string InProject(string expr)=>Inside("project",expr);
+            await p.Click(InProject("document.querySelector('#finder-areas [data-area=info]')"));
+            anchor=await CreateForm(p,createKind);
+            string KindPart(string id,string key,string selector)=>InProject(Page.Field(id,key)+".querySelector("+J(selector)+")");
+            await FillForm(p,anchor,createKind,"[data-part=kind-name]","Mood");
+            foreach(string name in new[]{"Idle","Moving","Discard"}){
+                await p.Click(KindPart(anchor,createKind,"[data-enum-add]"));
+                await FillForm(p,anchor,createKind,".kind-row:last-child input",name);
+            }
+            await p.Click(KindPart(anchor,createKind,".kind-row:last-child button"));
+            await SaveForm(p,anchor,createKind,mood);
+            await OpenDoc(p,"project",mood);
+            string declaration=Page.State(mood,members);
+            await p.Wait(InProject(declaration+".saved.value&&"+declaration+".input.hidden"));
+            var options=Parse((await p.Eval(InProject(declaration+".saved.value"))).S());
+            string idle=options[0]!["id"].S(),moving=options[1]!["id"].S();
+            That(idle!=moving&&options.AsArray().Count==2,"Member identity mismatch");
+            await FillForm(p,mood,members,".kind-row:first-child input","Moving");
+            await p.Wait(InProject(declaration+".save.disabled"));
+            await FillForm(p,mood,members,".kind-row:first-child input","Resting");
+            await p.Eval(KindPart(mood,members,".kind-row")+".focus()");
+            await p.KeyPress("ArrowDown","ArrowDown",40);
+            await p.Wait(InProject("JSON.parse("+declaration+".input.value)[1].id==="+J(idle)));
+            await p.Click(InProject(declaration+".save"));
+            await p.Wait(InProject("!"+declaration+".dirty&&enumOptions("+J(mood)+")?.[1]?.name==='Resting'"));
+            await p.Click(InProject("document.querySelector(\"#finder-areas [data-area='']\")"));
+            anchor=await CreateForm(p,"object:new");
+            await FillForm(p,anchor,"object:new","[data-part=schema-name]","Actordata");
+            await FillForm(p,anchor,"object:new","[data-part=name]","Avatar");
+            for(int i=0;i<2;i++){
+                await FillForm(p,anchor,"object:new",$"[data-field-name='{i}']",i==0?"Current":"History");
+                await FillForm(p,anchor,"object:new",$"[data-field-type='{i}']","native:"+(i==0?"single":"multiple")+":enum:"+mood);
+                string picker=$"[data-field-value='{i}'] + div [data-enum-choice]";
+                await FillForm(p,anchor,"object:new",picker,idle);
+                if(i==1)await FillForm(p,anchor,"object:new",picker+"[aria-label='항목 추가']",moving);
+            }
+            await SaveForm(p,anchor,"object:new",avatar);
+            await CheckField(p,"project",avatar,"Current",J(idle));
+            await CheckField(p,"project",avatar,"History",J(new[]{idle,moving}));
+            await FillForm(p,avatar,"Current","[data-enum-choice]",moving);
+            await p.Click(InProject(Page.State(avatar,"Current")+".save"));
+            await CheckField(p,"project",avatar,"Current",J(moving));
+            Console.WriteLine("KIND named creation, draft deletion, duplicate blocked, reorder and rename, scalar and list selections, confirmed selection change");
 
             // The native asset copy is explicit and produces a stable ID, not
             // a browser-supplied or original absolute path.
@@ -143,6 +199,29 @@ sealed partial class Scenarios
             await p.Click(Inside("project",mirror+".actions.get('save')"));
             await CheckField(p,"project",obj,"Count",10);
 
+            // Reuse a named value through a normal project View. A rename
+            // updates the caption, without committing the pending selection.
+            const string actorView=ns+"Actorview";
+            anchor=await CreateForm(p,"view:new");
+            await FillForm(p,anchor,"view:new","[data-part=view-id]","Actorview");
+            await FillForm(p,anchor,"view:new","[data-part=view-name]","Actor");
+            await FillForm(p,anchor,"view:new","[data-part=view-target]",avatar);
+            await FillForm(p,anchor,"view:new","[data-part=view-menu]","element-view-card");
+            await SaveForm(p,anchor,"view:new",actorView);
+            await BrowseView(p,actorView,inside:InProject);
+            string current=Page.State(avatar,"Current");
+            string actor="[...viewInstances.values()].find(v=>v.instanceView==="+J(actorView)+")?.mirrors.get('Current')";
+            string pick=actor+"?.section.querySelector('[data-enum-choice]')";
+            await p.Wait(InProject(pick+"?.selectedOptions[0]?.textContent==='Moving'"));
+            await p.Fill(InProject(pick),idle);
+            await p.Wait(InProject(current+".dirty&&"+current+".input.value==="+J(J(idle))));
+            await FillForm(p,mood,members,".kind-row:last-child input","Waiting");
+            await p.Click(InProject(declaration+".save"));
+            await p.Wait(InProject(pick+"?.selectedOptions[0]?.textContent==='Waiting'&&"+current+".dirty&&"+current+".saved.value==="+J(J(moving))));
+            await p.Click(InProject(actor+".actions.get('reset')"));
+            await p.Wait(InProject(pick+"?.value==="+J(moving)+"&&!"+current+".dirty"));
+            Console.WriteLine("KIND View follows renamed member, same private draft and rollback, no change to the confirmed value");
+
             // Native app consumes the confirmed data and two independently
             // authored functions. Asset bytes appear only in explicit
             // runtime export; the exact selected stable ID is data.
@@ -178,7 +257,17 @@ sealed partial class Scenarios
             // Leave an unsaved different value: explicit approved jobs must
             // still consume the last confirmed project.
             await p.Fill(Inside("project",Page.State(obj,"Count")+".input"),"99");
-            await Job(host,p,"project","build","");
+            var code=await GameCode(host,p);
+            await p.Fill(InProject(pick),idle);
+            await p.Click(InProject(actor+".actions.get('save')"));
+            await CheckField(p,"project",avatar,"Current",J(idle));
+            revision++;
+            await p.Wait(Model("project")+".info.revision==="+revision);
+            var changed=await GameCode(host,p);
+            var timing=host.ViewBuildTiming().Last();
+            That(code.Length>0&&code.SequenceEqual(changed)&&timing["Revision"].I()==revision&&timing["compiled"].I()==0,
+                "Changing a Kind value rebuilt the game");
+            Console.WriteLine("KIND selected Waiting via project View, compile/link 0, identical "+code.Length+" game DLLs");
             await Job(host,p,"project","run","journey=32");
             That((await p.Eval(Inside("project",Page.State(obj,"Count")+".dirty&&"+Page.State(obj,"Count")+".input.value==='99'")))!.GetValue<bool>()&&Frames(store).Count==revision,"Build/Run mutated or dropped draft");
             await p.Click(Inside("project",Page.State(obj,"Count")+".reset"));
@@ -208,6 +297,10 @@ sealed partial class Scenarios
         await using(var host=await StartHome(restore["catalog"].S()))
         {
             await using var p=await Open(host,"restored");
+            await OpenDoc(p,"restored","Project.Journey::Avatar");
+            await p.Wait(Inside("restored",Page.Field("Project.Journey::Avatar","Current")+".querySelector('[data-enum-choice]')?.selectedOptions[0]?.textContent==='Waiting'"));
+            await p.Wait(Inside("restored","[..."+Page.Field("Project.Journey::Avatar","$data:History")+".querySelectorAll('[data-enum-choice]')].map(el=>el.selectedOptions[0].textContent).join(',')==='Waiting,Moving'"));
+            Console.WriteLine("KIND restored source package preserved Waiting and [Waiting, Moving] in scalar and array editors");
             await CheckField(p,"restored",obj,"Count",10);await CheckField(p,"restored",obj,"Asset",asset);
             await CheckField(p,"restored",native,"body:common","return n * 3;");
             // Re-admitted imported graph IDs and source may differ only in

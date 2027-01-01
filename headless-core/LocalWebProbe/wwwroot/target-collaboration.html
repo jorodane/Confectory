@@ -1134,7 +1134,13 @@ body:has(#office-host:not([hidden]) .is-map-open) :is(#shared-helpers,#shared-ch
 #peer-helper-tip small{margin-top:.32rem}
 
 #shared-helpers[open]{width:min(24rem,90vw)}
+.kind-row{display:flex;gap:.45rem;align-items:center;margin-block:.25rem;min-width:0}
+.kind-row>span{cursor:grab;user-select:none;padding:.3rem}
+.kind-row>input,.kind-row>select{flex:1;min-width:0}
+.kind-row input[aria-invalid=true]{border-color:#df9270}
+.kind-row:focus-visible{outline:2px solid var(--accent)}
 </style>
+
 <style>
 dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw);max-height:90dvh;overflow:auto;overflow-wrap:anywhere;background:#172335;color:#edf6ff;border:1px solid #66859d;border-radius:12px;padding:14px}
 .org-assignment fieldset{min-width:0;border:0;padding:0;margin:0}
@@ -5968,6 +5974,18 @@ function render(field){
   if(field.typedForm)field.confirmed.textContent=(field.saved.value.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(field.saved.value.text??'(미설정)');
   if(field.references&&!field.removed)renderReferenceList(field);
   if(field.contractRows&&!field.removed)renderContractRows(field);
+  if(!field.removed)field.refreshKind?.();
+  if(field.objectForm){
+    for(const part of field.objectForm.rows||[])renderEnumValue(part.value,part.type.value,field.input.disabled);
+    for(const {control,type} of field.objectForm.values.values())renderEnumValue(control,type,field.input.disabled);
+  }
+  if(field.type.startsWith('native:')){
+    renderEnumValue(field.input,field.type,field.input.disabled);
+  }
+  if(!field.removed&&(field.input.enumId||field.input.hidden&&(field.typedForm?.contract?.kind==='enum'||field.input.enumPicker))){
+    const value=confirmedKind(field);
+    if(value!==null)field.confirmed.textContent=(field.typedForm&&!field.saved.value.local?'상속 · ':'확정 · ')+value;
+  }
   if(field.methodButton&&!field.removed){
     const linking=field.type==='module-attachment',empty=linking?'미연결':'기본 구현';
     field.methodButton.textContent=field.input.value?(linking?'규격 · ':'구현 · ')+moduleName(field.input.value):linking?'＋ 규격':'기능 가져오기';
@@ -6054,6 +6072,176 @@ function refreshFunctionTypes(field){
     if([...select.options].some(o=>o.value===selected&&!o.disabled))select.value=selected;
   }
 }
+// The serialized declaration is the existing draft and the only submit path.
+// Moving a row changes presentation order, never a member's identity.
+function mountKindRows(field,label){
+  const creating=!!field.kindCreateForm,raw=field.kindCreateForm?.members||field.input;
+  const host=document.createElement('div'),list=document.createElement('div'),note=document.createElement('small');
+  host.dataset.kindRows='';note.setAttribute('role','status');
+  const add=button('＋ 항목',()=>{
+    if(add.disabled||!current())return;
+    const names=new Set(rows.map(r=>r.name));let name='새 항목';
+    for(let i=2;names.has(name);i++)name='새 항목 '+i;
+    rows.push({id:crypto.randomUUID(),name});write();
+    const edit=list.lastElementChild.querySelector('input');edit.focus();edit.select();
+  });
+  add.dataset.enumAdd='';host.append('종류 항목 ',add,list,note);
+  (creating?field.input:label).append(host);
+  let rows,shown,drag=null;
+  const current=()=>host.isConnected&&!field.input.disabled&&shown===raw.value;
+  function write(keep=false){
+    const text=JSON.stringify(rows);
+    raw.value=!creating&&text===JSON.stringify(JSON.parse(field.saved.value))?field.saved.value:text;
+    if(keep)shown=raw.value;
+    raw.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  function move(index,to){
+    if(!current()||to<0||to>=rows.length||to===index)return;
+    rows.splice(to,0,rows.splice(index,1)[0]);write();
+    list.children[to]?.focus();
+  }
+  function append(item,index){
+    const row=document.createElement('div'),grip=document.createElement('span'),edit=document.createElement('input');
+    row.dataset.enumValue=item.id;row.className='kind-row';grip.textContent=index+1;
+    grip.title='끌어서 순서 변경';edit.dataset.enumName='';edit.setAttribute('aria-label','종류 항목 이름');
+    edit.maxLength=60;edit.value=item.name;
+    edit.oninput=e=>{
+      e.stopPropagation();if(!current())return;
+      item.name=edit.value;write(true);
+    };
+    edit.onchange=()=>{
+      if(current()&&edit.value.trim()!==item.name){item.name=edit.value=edit.value.trim();write(true)}
+    };
+    row.onkeydown=e=>{
+      if(e.target!==row||!['ArrowUp','ArrowDown'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();move(index,index+(e.key==='ArrowUp'?-1:1));
+    };
+    row.ondragstart=e=>{
+      if(!current()||e.target!==row){e.preventDefault();return}
+      e.stopPropagation();drag=index;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-kind-order','local');
+    };
+    row.ondragend=()=>drag=null;
+    row.ondragover=e=>{if(drag!==null){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move'}};
+    row.ondrop=e=>{
+      if(drag===null)return;
+      e.preventDefault();e.stopPropagation();
+      const r=row.getBoundingClientRect(),from=drag;drag=null;
+      let dest=index+Number(e.clientY>r.top+r.height/2);
+      move(from,dest>from?dest-1:dest);
+    };
+    const remove=button('×',()=>{
+      if(!remove.disabled&&current()){rows.splice(index,1);write()}
+    });
+    remove.dataset.enumRemove='';row.append(grip,edit,remove);list.append(row);
+  }
+  field.refreshKind=()=>{
+    const fixed=new Set(creating?[]:JSON.parse(field.saved.value).map(r=>r.id));
+    if(shown!==raw.value){
+      shown=raw.value;list.replaceChildren();drag=null;
+      try{rows=JSON.parse(shown)}catch{rows=null}
+      const valid=Array.isArray(rows)&&rows.every(r=>typeof r?.id==='string'&&typeof r.name==='string'&&Object.keys(r).length===2);
+      host.hidden=!valid;raw.hidden=valid;
+      if(valid)rows.forEach(append);
+    }
+    field.confirmed.textContent=creating?'':'확정 v'+field.saved.version;
+    if(host.hidden){note.textContent='';return}
+    const locked=field.input.disabled,canAdd=creating||field.saved.allowKindAdd;
+    add.hidden=!canAdd;add.disabled=locked||rows.length>=64||!canAdd;
+    const names=new Set();let invalid=false;
+    for(const [i,row] of Array.from(list.children).entries()){
+      const r=rows[i],edit=row.querySelector('input'),remove=row.querySelector('button');
+      const bad=!r.name||r.name.trim()!==r.name||names.has(r.name)||/[\x00-\x1f\x7f-\x9f]/.test(r.name);
+      names.add(r.name);invalid||=bad;edit.disabled=locked;edit.setAttribute('aria-invalid',String(bad));
+      row.tabIndex=locked?-1:0;row.draggable=!locked;
+      row.setAttribute('aria-label',r.name+' 순서 이동 · 위아래 화살표 키');
+      remove.hidden=fixed.has(r.id);remove.disabled=locked||remove.hidden;
+      remove.setAttribute('aria-label',r.name+' 제거');
+    }
+    note.textContent=invalid?'항목 이름은 비어 있거나 중복될 수 없습니다.':
+      !rows.length?'항목을 하나 이상 추가하세요.':creating?'':'확정한 항목은 삭제할 수 없습니다.';
+    if(invalid||!rows.length)field.save.disabled=true;
+  };
+}
+function nativeKind(type){
+  return /^native:(single|multiple):enum:(.+)$/.exec(type);
+}
+function kindCaption(spec){
+  return '종류 · '+shortName(spec[2])+(spec[1]==='multiple'?' []':'');
+}
+function confirmedKind(field){
+  const input=field.input;
+  const contract=input.enumPicker?.contract||field.typedForm?.contract;
+  const id=input.enumId||contract?.type;
+  const options=enumOptions(id)||field.saved.members;
+  let value=field.saved.value;
+  if(!input.enumId){
+    try{value=JSON.parse(field.typedForm?value.text:value)}catch{return null}
+  }
+  if(!options||value==null)return null;
+  const names=new Map(options.map(o=>[o.id,o.name]));
+  const values=Array.isArray(value)?value:[value];
+  if(!values.every(v=>names.has(v)))return null;
+  return values.map(v=>names.get(v)).join(', ')||'[]';
+}
+function enumOptions(id){
+  return nominalAuthoringChoices.find(c=>c.type==='native:single:enum:'+id)?.options;
+}
+function enumSelect(options,value,select=document.createElement('select')){
+  select.replaceChildren();select.dataset.enumChoice='';
+  if(!options.some(o=>o.id===value)){
+    const unknown=new Option(value?'현재 항목을 확인하세요':'항목 선택','');unknown.disabled=true;select.append(unknown);
+  }
+  for(const item of options)select.append(new Option(item.name,item.id));
+  select.value=options.some(o=>o.id===value)?value:'';
+  return select;
+}
+// Native object fields and initial values use the same scalar/list picker.
+// Never select the first option on a contract change or reinterpret a stale ID.
+function renderEnumValue(raw,type,disabled){
+  const spec=nativeKind(type);
+  const options=spec&&enumOptions(spec[2]);
+  let box=raw.enumPicker;
+  if(!options){
+    if(box){box.remove();delete raw.enumPicker;raw.hidden=false}
+    return;
+  }
+  const many=spec[1]==='multiple';
+  if(!box){
+    raw.enumPicker=box=document.createElement('div');raw.after(box);
+  }
+  if(box.options!==options||box.text!==raw.value||box.type!==type){
+    box.contract={kind:'enum',type:spec[2],cardinality:spec[1]};
+    box.text=raw.value;box.options=options;box.type=type;box.replaceChildren();
+    let value;
+    try{value=JSON.parse(raw.value)}catch{}
+    const valid=many?Array.isArray(value)&&value.every(x=>typeof x==='string'):typeof value==='string';
+    // Preserve malformed legacy text for explicit correction.
+    raw.hidden=valid||['','0'].includes(raw.value);box.hidden=!raw.hidden;
+    if(box.hidden)return;
+    const items=valid?(many?value:[value]):many?[]:[''];
+    const write=next=>{
+      if(!box.isConnected||raw.disabled||raw.closest('fieldset:disabled')||box.text!==raw.value||box.options!==enumOptions(spec[2]))return;
+      raw.value=JSON.stringify(many?next:next[0]);raw.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    const choice=(item,index)=>{
+      const control=enumSelect(options,item);
+      control.setAttribute('aria-label',shortName(spec[2])+(many?' '+(index+1):''));
+      control.oninput=e=>{
+        e.stopPropagation();if(!options.some(o=>o.id===control.value))return;
+        const next=items.slice();next[index]=control.value;write(next);
+      };
+      return control;
+    };
+    items.forEach((item,i)=>{
+      const row=document.createElement('div');row.className='kind-row';row.append(choice(item,i));
+      if(many){const remove=button('×',()=>write(items.filter((_,j)=>j!==i)));remove.setAttribute('aria-label',(i+1)+'번 항목 제거');row.append(remove)}
+      box.append(row);
+    });
+    if(many&&items.length<512){const add=choice('',items.length);add.setAttribute('aria-label','항목 추가');box.append(add)}
+  }
+  for(const control of box.querySelectorAll('button,select'))control.disabled=disabled;
+}
+
 function kindCreateDraft(field){
   const form=field.kindCreateForm;
   if(!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value)||!form.members.value)return null;
@@ -7834,11 +8022,16 @@ function pickMemberReference(anchor,field,member,batch=null,slot=null){
 function renderTypedTree(field){
   const form=field.typedForm,root=form.visual;
   if(!root||!form.contract)return;
+  if(form.catalog!==nominalAuthoringChoices){
+    if(form.visual.querySelector('[data-enum-choice]'))form.visualText=null;
+    form.catalog=nominalAuthoringChoices;
+  }
   if(form.visualText===field.input.value){
     for(const control of root.querySelectorAll('input,select,button'))control.disabled=field.input.disabled;
     return;
   }
   form.visualText=field.input.value;root.replaceChildren();
+  if(form.contract.kind==='enum')field.input.hidden=false;
   let tree;
   try{tree=typedTree(field.input.value)}catch{
     if(!field.input.value){
@@ -7887,6 +8080,11 @@ function renderTypedTree(field){
       control=document.createElement('input');control.type='text';
       try{control.value=JSON.parse(raw)['$ref']??''}catch{control.value=''}
       write=()=>typedTree(JSON.stringify({'$ref':control.value}));
+    }else if(contract.kind==='enum'&&enumOptions(contract.type)){
+      let selected;
+      try{selected=JSON.parse(raw)}catch{}
+      control=enumSelect(enumOptions(contract.type),selected);
+      write=()=>typedTree(JSON.stringify(control.value));
     }else if(contract.type==='bool'){
       control=document.createElement('select');control.append(new Option('true','true'),new Option('false','false'));control.value=raw;
       write=()=>typedTree(control.value);
@@ -7918,6 +8116,8 @@ function renderTypedTree(field){
     }
   }
   visit(tree,form.contract,[],[],root);
+  if(form.contract.kind==='enum'&&enumOptions(form.contract.type))
+    field.input.hidden=!!root.querySelector('[data-enum-choice]')||form.contract.cardinality==='multiple'&&tree.kind==='[';
   for(const control of root.querySelectorAll('input,select,button'))control.disabled=field.input.disabled;
 }
 function typedDraft(field){
@@ -8898,6 +9098,7 @@ function setSaved(field,saved){
       field.base=saved.version;field.baseValue=saved.value;field.input.value=merged;
     }
   }
+  if(field.type==='kind-members'&&saved.allowKindAdd===undefined)saved={...saved,allowKindAdd:field.saved.allowKindAdd};
   field.saved=saved;if(typeof saved.canWrite==='boolean')field.canWrite=saved.canWrite;
   if(field.type==='variant-document')visualFinder.updateVariant(field);
   if(field.localEditor)refreshDocumentCatalog(field.row);
@@ -8934,7 +9135,7 @@ function addField(row,name,saved){
   if(name==='$module-requirements')label.textContent='규격에 기능 추가';
   if(name.startsWith('$module-override:'))label.textContent='객체 구현 재정의 · '+moduleName(name.slice('$module-override:'.length));
   if(name==='$module-attachment')label.textContent='모듈 규격';
-  if(name==='$kind-members')label.textContent='Kind 멤버 정의 (기존 ID 유지)';
+  if(name==='$kind-members')label.textContent='';
   if(saved.iconLabel)label.textContent=saved.iconLabel;
   if(saved.presentationLabel)label.textContent=saved.presentationLabel;
   if(name==='$view-composition-module')label.textContent='합성 View · 승인된 Module 재연결';
@@ -8945,7 +9146,7 @@ function addField(row,name,saved){
   if(name==='$editor-folder')label.textContent='분류 위치 (빈 값 = 최상위)';
   if(name==='$graph')label.textContent='Blueprint 그래프 (확정 구조)';
   if(name==='$serial-group')label.textContent='직렬 부수 효과 셀 그룹';
-  if((saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))&&!saved.type.startsWith('native:multiple:reference:'))label.textContent=name+' · 네이티브 JSON 값';
+  if((saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))&&!saved.type.startsWith('native:multiple:reference:'))label.textContent=name+' · '+(nativeKind(saved.type)?kindCaption(nativeKind(saved.type)):'네이티브 JSON 값');
   if(name.startsWith('$body-presence:'))label.textContent='타깃 전용 구현 제거 / Undo · '+name.slice('$body-presence:'.length)+' (확정 본문 보존)';
   if(saved.type==='private-owner-structure')label.textContent='새 소유 속성 + 상속 + Module (private 복사와 묶음 저장)';
   if(name.startsWith('$private-owner-value:'))label.textContent=name.slice('$private-owner-value:'.length);
@@ -9006,8 +9207,9 @@ function addField(row,name,saved){
   else if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
   else if(saved.type==='compound')input.append(new Option(name==='$serial-group'?'부수 효과 셀 포함 / Undo':'복합 셀 포함 / Undo','true'),new Option(name==='$serial-group'?'부수 효과 셀 그룹 삭제':'복합 셀과 자식 삭제','false'));
   else if(saved.type==='enum'){
-    label.textContent=name+' · '+saved.enumId;
-    for(const member of saved.members)input.append(new Option(member.name,member.id));
+    label.textContent=name+' · '+shortName(saved.enumId);
+    input.enumId=saved.enumId;
+    enumSelect(enumOptions(saved.enumId)||saved.members,saved.value,input);
   }else if(saved.type==='reference'){
     label.textContent=name==='Action'&&saved.value?.signature?'동작 · 기능 참조':name+' · '+(saved.referenceKind==='function'?'기능 구현 참조 ':'참조 ')+saved.referenceSchema;
     for(const id of saved.choices)input.append(new Option(id,id));
@@ -9037,15 +9239,14 @@ function addField(row,name,saved){
     for(const ns of saved.managedPacks||[])pack.append(new Option(ns,ns));add('소유 팩',pack);pack.parentElement.hidden=pack.options.length===1;
     contractForm={kind,name,definition,pack};
   }else if(saved.type==='kind-create'){
-    label.textContent='새 Kind (네이티브 멤버 ID / 이름)';
+    label.textContent='종류 생성';
     const name=document.createElement('input');name.dataset.part='kind-name';const members=document.createElement('textarea');
-    members.dataset.part='kind-members';members.rows=5;members.placeholder='[{"id":"ready","name":"Ready"}]';members.value='[]';
-    const title=document.createElement('label');title.textContent='Kind 이름';title.append(name);
-    const list=document.createElement('label');list.textContent='초기 멤버 JSON (ID는 확정 후 변경 불가)';list.append(members);
+    members.dataset.part='kind-members';members.value='[]';members.setAttribute('aria-label','기존 항목 초안');
+    const title=document.createElement('label');title.textContent='종류 이름';title.append(name);
     const pack=document.createElement('select');pack.dataset.part='kind-pack';pack.append(new Option('ProjectPack (기본)',''));
     for(const ns of saved.managedPacks||[])pack.append(new Option(ns,ns));
     const owner=document.createElement('label');owner.textContent='소유 팩';owner.append(pack);owner.hidden=pack.options.length===1;
-    input.append(title,list,owner);kindCreateForm={name,members,pack};
+    input.append(title,members,owner);kindCreateForm={name,members,pack};
   }else if(saved.type==='semantic-create'){
     label.textContent='새 카테고리 / 개념';
     const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
@@ -9262,6 +9463,7 @@ function addField(row,name,saved){
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
   const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,kindCreateForm,contractForm,compoundForm,bindingForm,bindingOwner:saved.bindingOwner,bindingName:saved.bindingName,bindingLabel:label,typedForm,viewForm,isTypedGroup:!!saved.isGroup,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,bodyGroupOwner:saved.bodyGroupOwner??null,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  if(kindCreateForm||saved.type==='kind-members')mountKindRows(field,label);
   if(contractForm||saved.type==='module-requirements'||saved.type==='information-fields'){
     field.contractRows=document.createElement('div');
     (contractForm?input:label).append(field.contractRows);
@@ -17483,6 +17685,7 @@ function writePropertyType(node,saved){
   if(typeof label==='string')node.prepend(appUI.label(document.createElement('span'),label),' · ')
 }
 function propertyType(saved){
+  const spec=nativeKind(saved.type);if(spec)return kindCaption(spec);
   if(saved.referenceList||saved.type?.startsWith('native:multiple:reference:'))
     return '참조 목록 · '+shortName(saved.dataType||saved.type.slice('native:multiple:reference:'.length));
   if(saved.dataContract)return [saved.dataContract.cardinality,saved.dataContract.kind,shortName(saved.dataContract.type)].join(' · ');
@@ -20028,6 +20231,21 @@ function mountPresentation(source,view=null,restoredId=null,opening=false,sessio
   // other new windows. Restored and startup placements keep their layout.
   viewInstances.set(id,row);showRow(row,true,false,!!view&&!restoredId&&!opening);pruneCache();return row;
 }
+// Window and table controls project the same live field and draft. A
+// declaration update can change labels without changing the selected ID.
+function syncMirrorValue(mirror){
+  const {field,input,typedMirror}=mirror;
+  if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
+  if(input.value!==field.input.value)input.value=field.input.value;
+  input.disabled=field.input.disabled;
+  if(field.input.enumPicker||input.enumPicker)renderEnumValue(input,field.type,input.disabled);
+  if(typedMirror){
+    const form=typedMirror.typedForm,actual=field.typedForm;
+    if(form.contract!==actual.contract){form.contract=actual.contract;form.visualText=null}
+    form.mode.value=actual.mode.value;form.mode.disabled=actual.mode.disabled;typedMirror.saved=field.saved;
+    renderTypedTree(typedMirror);
+  }
+}
 function renderViewInstance(row){
   const {source,sessionView}=row;
   const view=sessionView?.presentation??(row.propertyPlacement?null:availableProjectViews().find(item=>item.id===row.instanceView));
@@ -20060,7 +20278,7 @@ function renderViewInstance(row){
     if(sessionView&&field.name!==sessionView.output)continue;
     if(bodyOnly?!sourceBody(field)&&!cell:!isPropertyField(source,field))continue;
     wanted.add(field.name);
-    const editable=bodyOnly||(!field.references&&['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type)&&!field.bindingForm&&!field.compoundForm);
+    const editable=bodyOnly||!!field.input.enumPicker||(!field.references&&['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type)&&!field.bindingForm&&!field.compoundForm);
     let mirror=row.mirrors.get(field.name);
     if(!mirror||mirror.field!==field){
       mirror?.section.remove();
@@ -20107,16 +20325,8 @@ function renderViewInstance(row){
     if(mirror.still)syncSourceButton(field,mirror.still);
     section.dataset.dirty=String(field.dirty);
     if(input){
-      if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
-      if(input.value!==field.input.value)input.value=field.input.value;
-      input.disabled=field.input.disabled;
+      syncMirrorValue(mirror);
       if(bodyOnly)input.readOnly=field.input.readOnly;
-      if(mirror.typedMirror){
-        const facade=mirror.typedMirror,form=facade.typedForm,actual=field.typedForm;
-        if(form.contract!==actual.contract){form.contract=actual.contract;form.visualText=null}
-        form.mode.value=actual.mode.value;form.mode.disabled=actual.mode.disabled;facade.saved=field.saved;
-        renderTypedTree(facade);
-      }
     }
     confirmed.textContent=field.confirmed.textContent;state.textContent=field.state.textContent;
     for(const [key,control] of actions){const original=field[key];control.disabled=original.disabled;control.hidden=original.hidden;control.textContent=original.textContent}
@@ -21201,9 +21411,19 @@ function handle(event){
   }
   if(event.kind==='nominal-types-updated'){
     nominalAuthoringChoices=event.choices;
-    for(const row of documents.values())for(const field of row.fields.values()){
-      if(field.objectForm?.pair)refreshSchemaChoices(field.objectForm,row);
-      if(field.contractRows)render(field);
+    for(const row of documents.values()){
+      let refresh=false;
+      for(const field of row.fields.values()){
+        if(field.objectForm?.pair)refreshSchemaChoices(field.objectForm,row);
+        if(field.input.enumId&&enumOptions(field.input.enumId)){
+          enumSelect(enumOptions(field.input.enumId),field.input.value,field.input);
+          refresh=true;
+        }
+        if(field.input.enumPicker||field.typedForm?.visual.querySelector('[data-enum-choice]')){
+          render(field);refresh=true;
+        }else if(field.contractRows||field.objectForm)render(field);
+      }
+      if(refresh){refreshViewInstances(row);refreshInstantTableRow(row)}
     }
     return;
   }
@@ -22729,7 +22949,7 @@ function nativeTablePath(field){
 }
 function nativeTableValue(field){
   const value=field.saved.value;
-  if(field.references&&!field.typedForm)return value;
+  if(field.input.enumPicker||field.references&&!field.typedForm)return value;
   if(field.typedForm)return typeof value?.text==='string'?value.text:'null';
   if(['long','float','double'].includes(field.type))return typeof value==='string'?value:null;
   return value===undefined?null:JSON.stringify(value);
@@ -22751,7 +22971,7 @@ function tableOrigin(field,path){
 function nativeTableField(field,path){
   const descriptor=tableDescriptor(field),schema=field.row.schema||field.row.entry?.schema;
   const origin=tableOrigin(field,path);
-  const contract=field.typedForm?.contract||(field.references?{kind:'reference',
+  const contract=field.typedForm?.contract||field.input.enumPicker?.contract||(field.references?{kind:'reference',
     cardinality:'multiple',type:field.type.slice('native:multiple:reference:'.length)}:null);
   // Only known canonical metadata; don't manufacture a source origin or
   // claim that a local projection hash proves physical persistence.
@@ -23938,7 +24158,7 @@ function tableKey(field){
 function tableEligible(row,field){
   if(field.name==='SourceImage'&&widgetKind(row?.id)==='sprite')return false;
   return row&&isPropertyField(row,field)&&!field.bindingForm&&!field.compoundForm&&
-    (!!field.references||['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type));
+    (!!field.references||!!field.input.enumPicker||['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type));
 }
 function tableDocument(id){
   const row=documents.get(id);
@@ -24192,15 +24412,9 @@ function renderTableMirror(mirror){
   const cell=mirror.nativeKey&&nativeTableCell(field,mirror.nativeKey,mirror.logicalRow);
   if(cell){td.dataset.nativeTableCell=cell.state;confirmed.textContent=field.typedForm?((field.saved.value?.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(cell.state==='unset'?'(미설정)':cell.valueJson)):'확정값 '+cell.valueJson;confirmed.title=[cell.schemaOrigin,cell.valueOrigin].filter(Boolean).join(' · ')}
   else{delete td.dataset.nativeTableCell;confirmed.textContent=field.confirmed.textContent;confirmed.removeAttribute('title')}
+  if(field.input.enumId||field.input.enumPicker||field.typedForm?.contract?.kind==='enum')confirmed.textContent=field.confirmed.textContent;
   state.textContent=field.state.textContent;
-  if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
-  if(input.value!==field.input.value)input.value=field.input.value;
-  input.disabled=field.input.disabled;
-  if(mirror.typedMirror){
-    const facade=mirror.typedMirror,form=facade.typedForm,actual=field.typedForm;
-    if(form.contract!==actual.contract){form.contract=actual.contract;form.visualText=null}
-    form.mode.value=actual.mode.value;form.mode.disabled=actual.mode.disabled;facade.saved=field.saved;renderTypedTree(facade);
-  }
+  syncMirrorValue(mirror);
   mirror.compare?.();
   for(const [name,control] of actions){const original=field[name];control.disabled=original.disabled;control.hidden=original.hidden;control.textContent=original.textContent}
 }

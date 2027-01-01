@@ -55,12 +55,18 @@ internal sealed partial class TypedDataCatalog
 
     public bool AuthoringEnabled=>authoringEnabled;
     public bool IsNominalSchema(string id)=>nominalSchemas.Contains(id);
-    public sealed record TypeChoice(string Type,string Caption);
-    public TypeChoice[] TypeChoices()=>immutableSchemas.Concat(nominalSchemas).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+    public sealed record KindOption(string Id,string Name);
+    public sealed record TypeChoice(string Type,string Caption,KindOption[]? Options=null);
+    // Share one ordered list between scalar and array controls. The list is
+    // a projection of a readable, confirmed declaration, never a draft.
+    KindOption[] KindOptions(string id)=>EnumDefinition.Members(registry.Get(id,"enum"))
+        .Select(row=>new KindOption(row!["id"]!.GetValue<string>(),row["name"]!.GetValue<string>())).ToArray();
+    public TypeChoice[] TypeChoices(Func<string,bool> readable)=>immutableSchemas.Concat(nominalSchemas).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
         .SelectMany(id=>new[]{"compound","reference"}.SelectMany(kind=>new[]{"single","multiple"}
             .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,kind,id),kind+" "+id+(cardinality=="multiple"?" []":"")))))
         .Concat(kindIds.Order(StringComparer.Ordinal).SelectMany(id=>new[]{"single","multiple"}
-            .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,"enum",id),"Kind "+id+(cardinality=="multiple"?" []":""))))).ToArray();
+            .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,"enum",id),"Kind "+id+(cardinality=="multiple"?" []":""),
+                cardinality=="single"&&readable(id)?KindOptions(id):null)))).ToArray();
     public void EnableAuthoring()
     {
         if(authoringEnabled)return;

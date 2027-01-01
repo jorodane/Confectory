@@ -109,7 +109,7 @@ internal sealed partial class ObjectCreationSpec
     public bool NominalAuthoring=>typed?.AuthoringEnabled==true;
     public bool DynamicPaths {get;private set;}
     public void EnableDynamicPaths(){if(NominalAuthoring)DynamicPaths=true;}
-    public TypedDataCatalog.TypeChoice[] TypeChoices()=>NominalAuthoring?typed!.TypeChoices():[];
+    public TypedDataCatalog.TypeChoice[] TypeChoices(Func<string,bool> readable)=>NominalAuthoring?typed!.TypeChoices(readable):[];
     public void EnableNominal(TypedDataCatalog catalog)
     {
         if(!Pair||RemovalProof)return;

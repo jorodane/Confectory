@@ -48,6 +48,7 @@ internal sealed class KindAuthoring
     bool CanName(string name)=>managed?.Available(name,FileName)==true||Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)&&!names.Contains(name)&&!paths.Contains(FileName(name));
     public string? Marker(RevisionTarget target)=>target.ObjectId==Anchor&&target.FieldId.StartsWith(Prefix,StringComparison.Ordinal)&&
         CanName(target.FieldId[Prefix.Length..])?target.FieldId[Prefix.Length..]:null;
+    public bool CanExtend(string id)=>Known(id)&&additive&&!captured.Contains(id);
     public bool Known(string id)=>definitions.ContainsKey(id);
     public bool IsMemberTarget(RevisionTarget target)=>target.FieldId==Members&&Known(target.ObjectId);
     public RevisionTarget[] Claims(RevisionTarget target)=>Marker(target) is { } name?[new(Id(name),Claim)]:[];
@@ -104,7 +105,7 @@ internal sealed class KindAuthoring
             var members=EnumDefinition.Validate(text);
             if(members.Count is <1 or >64||members.Any(row=>row!.AsObject().Count!=2))return null;
             var candidate=JsonData.Clone(current);EnumDefinition.SetMembers(candidate,text);
-            return PreservesMembers(current,candidate,additive&&!captured.Contains(current.Id))?candidate:null;
+            return PreservesMembers(current,candidate,CanExtend(current.Id))?candidate:null;
         }
         catch(Exception error) when(error is BuildError or JsonException or ArgumentException or InvalidOperationException){return null;}
     }
@@ -122,7 +123,7 @@ internal sealed class KindAuthoring
         if(IsMemberTarget(commit.Changes[0].Target))
         {
             var element=Edit(definitions[commit.Changes[0].Target.ObjectId],commit.Changes[0].Value)??throw new InvalidDataException("Confirmed Kind identity changed");
-            definitions[element.Id]=element;typed.UpdateKind(element,additive&&!captured.Contains(element.Id));
+            definitions[element.Id]=element;typed.UpdateKind(element,CanExtend(element.Id));
         }
     }
     public string[] Ids()=>definitions.Keys.Order(StringComparer.Ordinal).ToArray();

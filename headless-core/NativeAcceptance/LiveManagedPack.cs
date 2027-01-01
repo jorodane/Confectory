@@ -159,7 +159,8 @@ sealed partial class Scenarios
             await p.Wait(Inside("catalogEntries.get("+J(o1+"::Entry")+")?.ownership==='managed-pack'"));
             string kf=await Form(p,"kind:new");
             await Fill(p,kf,"kind:new","[data-part=kind-name]","Status");
-            await Fill(p,kf,"kind:new","[data-part=kind-members]",J(new[]{new{id="ready",name="Ready"}}));
+            await p.Click(Inside(Page.Field(kf,"kind:new")+".querySelector('[data-enum-add]')"));
+            await Fill(p,kf,"kind:new","[data-enum-name]","Ready");
             await Fill(p,kf,"kind:new","[data-part=kind-pack]",o1);await p.Click(Inside(Page.State(kf,"kind:new")+".save"));
             await p.Wait(Inside("catalogEntries.get("+J(o1+"::Status")+")?.ownership==='managed-pack'"));
             string cf=await Form(p,"contract:new");
