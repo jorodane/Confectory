@@ -61,7 +61,7 @@ internal sealed partial class TypedDataCatalog
             _=>null
         };
     }
-    static bool Literal(string type,JsonElement input,out string literal)
+    internal static bool Literal(string type,JsonElement input,out string literal)
     {
         literal="";
         if(type=="int"&&input.ValueKind==JsonValueKind.Number&&input.TryGetInt32(out var i))literal=JsonSerializer.Serialize(i);
@@ -80,13 +80,18 @@ internal sealed partial class TypedDataCatalog
 
 internal sealed partial class FunctionCreation
 {
-    public sealed record ReferenceLink(string Owner,string Direct,string Schema,string Field,string Operation,ReadPort? Port=null);
+    public sealed record ReferenceLink(string Owner,string Direct,string Schema,string Field,string Operation,ReadPort? Port=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        RunSlot[]? Slots=null);
     TypedDataCatalog? referenceTypes;
     readonly Dictionary<string,Definition> references=new(StringComparer.Ordinal);
     internal Definition? Reference(string function)=>references.GetValueOrDefault(function);
     internal Definition? ReadReference(JsonElement request)
     {
         if(request.ValueKind==JsonValueKind.Object&&StringAt(request,"operation") is "read" or "method")return ProjectRead(request);
+        if(Shape(request,"operation","owner","schema","lifetime","values")&&StringAt(request,"operation")=="supply"&&
+           StringAt(request,"lifetime")=="run"&&StringAt(request,"owner") is {} owner&&StringAt(request,"schema") is {} schema)
+            return RunSupplier(owner,schema,request.GetProperty("values"));
         if(!Shape(request,"owner","schema","operation","field","initial")&&!Shape(request,"owner","schema","operation","field"))return null;
         if(request.EnumerateObject().Any(p=>p.Name!="initial"&&p.Value.ValueKind!=JsonValueKind.String))return null;
         string Get(string key)=>request.GetProperty(key).GetString()!;
@@ -136,14 +141,25 @@ internal sealed partial class TargetCollaborationProbe
             .Select(p=>new{field=p.Key,type=p.Value}).ToArray();
         var lists=model.Fields.Keys.Where(key=>VisibleList(role,new(id,key))&&typedData.PairLocked(ListSchema(new(id,key))))
             .Select(key=>new{field=key,schema=ListSchema(new(id,key))}).ToArray();
-        if(targets.Length==0||fields.Length+lists.Length==0)return null;
+        bool Visible(RevisionTarget t)=>McpTargetVisible(role,t);
+        var initializers=new List<object>();
+        if(typedData.RunOwner(id,direct))
+            foreach(var (field,type) in model.Fields.Where(p=>Visible(new(id,p.Key))))
+            {
+                if(type is "int" or "string" or "bool"){initializers.Add(new{field,type});continue;}
+                if(!CreatedValue.TryNominal(type,out var slot)||slot.Kind!="reference"||!ActiveEntry(role,slot.Id))continue;
+                var suppliers=functions!.RunChoices(slot.Id,Visible).ToArray();
+                if(suppliers.Length>0)initializers.Add(new{field,type=slot.Id,many=slot.Cardinality=="multiple",suppliers});
+            }
+        if(targets.Length==0||fields.Length+lists.Length+initializers.Count==0)return null;
         var receivers=functions!.ReadPorts(id,t=>McpTargetVisible(role,t)).ToArray();
-        return new{receivers,revision=journal.Revision,
+        return new{receivers,initializers,revision=journal.Revision,
+            lifetime="For shared state use reference={operation:'supply',owner,schema,lifetime:'run',values:{fieldName:value,...}}. Select one or more initializers. Use a scalar literal, {supplier:id}, or an ordered array of 0..128 such suppliers from the field's choices. Declaration locks the schema. Same binding shares one instance until exit. For read/method use this root owner/schema and copy receiver field, supplier, fieldHash, version and route (when offered).",
             placed=functions.Readers(t=>McpTargetVisible(role,t),id),
-            placement="Only on this exact owner. Use placed[].id, signature and typed pins for synchronous composition. Read/write operate on a fresh instance, not a saved field. A declaration does not execute it. No inferred provider from containment, inheritance or a data reference.",
+            placement="Only on this exact owner. Use placed[].id, signature and typed pins for synchronous composition. Read/write operate on live instances only. A declaration does not execute it. No inferred provider from containment, inheritance or a data reference.",
             methods=functions.MethodChoices(receivers,t=>McpTargetVisible(role,t),t=>MayWrite(new Session("",role),t)),
-            dispatch="Use the same receiver keys as read, operation:'method', plus method:{function,signature,input,write}. Copy an offered method including packVersion and binding for approved synchronous pack providers. write is $none for read-only or an explicit $return or named output. Other parameters are ordinary cell pins. One fresh receiver per call. The written output is read back on that same instance. Never edits saved data. Direct schema only.",
-            projection="For an approved receiver use reference={operation:'read',owner,schema,field,supplier,fieldHash,version}. One fresh instance per invocation. Direct initialized field only. Read-only scalar, no state write. Use widget.readers in linear calls after review.",tool="workspace_stage_function",site=functions!.Anchor,owner=id,schema=direct,targets,fields,lists,pack="Confectory.ObjectModel",
+            dispatch="Use the same receiver keys as read, operation:'method', plus method:{function,signature,input,write}. Copy an offered method including packVersion and binding for approved synchronous pack providers. write is $none for read-only or an explicit $return or named output. Other parameters are ordinary cell pins. The written output is read back on that same instance. Never edits saved data. Direct schema only.",
+            projection="For an approved receiver use reference={operation:'read',owner,schema,field,supplier,fieldHash,version}. For run suppliers also copy route exactly. Read-only scalar, no state write. Use widget.readers in linear calls after review.",tool="workspace_stage_function",site=functions!.Anchor,owner=id,schema=direct,targets,fields,lists,pack="Confectory.ObjectModel",
             reference="Use current revision and new name. reference={owner,schema,field,operation,initial}. supply: one explicit field literal, fresh instance, no saved values copied. For lists use element schema and omit initial: length(items) or same(items,left,right) by zero-based identity. Register separately via workspace_changes referenceOwner. No execution."};
     }
     // The same frozen owner, schema, provider, ABI and field-write checks

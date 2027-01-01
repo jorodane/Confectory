@@ -578,6 +578,7 @@ internal sealed partial class FunctionCreation
     string ImplementationSource(string name,Definition definition)=>
         $"implementation {Qualified(name+"_Body")} for {Qualified(name)} {definition.Signature.Format()} {{ "+
         (definition.Bound is {} call?ModuleImports(call,definition.Signature):"")+
+        (definition.Reference?.Slots is {} slots?RunImports(slots):"")+
         (definition.Reference?.Operation=="supply"?"import Confectory.ObjectModel::Create as Create (string, string[], object[]) -> object; ":"")+
         (definition.Reference?.Port is {} port?ReadImports(port):"")+
         (definition.Chain?.Imports??"")+(definition.Blueprint?$"blueprint common {JsonSerializer.Serialize(FileName(name,".graph.json"))}; }}\n":
@@ -636,7 +637,13 @@ internal sealed partial class FunctionCreation
             unbound.Add(id);
             if(IsUnboundMarker(first.Target))
             {
-                if(Shape(first.Value,"reference"))references.Add(id,Read(id,first.Value)!);
+                if(Shape(first.Value,"reference"))
+                {
+                    var confirmed=Read(id,first.Value)!;
+                    references.Add(id,confirmed);
+                    if(confirmed.Reference is {Operation:"supply",Slots:not null} link)
+                        referenceTypes!.MarkNominalConsumer(link.Schema);
+                }
                 else evolvable.Add(id);
             }
             if(IsScopedMarker(first.Target))

@@ -70,12 +70,12 @@ internal sealed partial class FunctionCreation
             var read=new MethodBinding(id,signature.Format(),input.Name,"$none",pack?.Version,pack==null?null:BindingKey(pack));
             if(!MethodAllowed(p,read,visible))continue;
             IEnumerable<string> writes=signature.Args.Where(a=>a.IsOut).Select(a=>a.Name).Prepend("$return");
-            yield return new{p.Supplier,method=read,implementation=pack?.Implementation,targets=pack?.Targets,writes=writable(new(p.Owner,p.Field))?
+            yield return new{p.Supplier,p.Route,method=read,implementation=pack?.Implementation,targets=pack?.Targets,writes=writable(new(p.Owner,p.Field))?
                 writes.Where(w=>MethodAllowed(p,read with{Write=w},visible)).ToArray():Array.Empty<string>()};
         }
     }
 
-    Definition? ProjectMethod(JsonElement data,ReferenceLink source,ReadPort port)
+    Definition? ProjectMethod(JsonElement data,ReferenceLink source,ReadPort port,string receiver)
     {
         bool external=Shape(data,"function","signature","input","write","packVersion","binding");
         if(!external&&!Shape(data,"function","signature","input","write")||
@@ -90,7 +90,7 @@ internal sealed partial class FunctionCreation
         string target=$"__cfTarget,{Q(port.Owner)},{Q(port.FieldId)},{Q(port.FieldHash)}";
         string read=$"({port.Type})calls.Read.Invoke({target})";
         string args=string.Join(",",fn.Args.Select(a=>a.Name==input?read:a.IsOut?"out @"+a.Name:"@"+a.Name));
-        string body=$"var __cfTarget=calls.Receiver.Invoke().Target;\nvar __cfResult=calls.Dispatch.Invoke({args});\n";
+        string body=$"var __cfTarget={receiver};\nvar __cfResult=calls.Dispatch.Invoke({args});\n";
         if(write!="$none")
         {
             string value=write=="$return"?"__cfResult":"@"+write;
@@ -111,7 +111,9 @@ internal sealed partial class TargetCollaborationProbe
     {
         if(functions?.Reference(id)?.Reference is not {} link||!role.Read.Contains(link.Owner)||
            !role.Read.Contains(link.Schema)||!CanReadField(role,new(link.Owner,link.Field)))return null;
-        return link.Port!=null&&!functions.CanReadPort(link.Port,t=>McpTargetVisible(role,t))?null:link;
+        bool Visible(RevisionTarget t)=>McpTargetVisible(role,t);
+        if(link.Operation=="supply"&&!functions.VisibleSupply(link,Visible))return null;
+        return link.Port!=null&&!functions.CanReadPort(link.Port,Visible)?null:link;
     }
 
     // Project only visible live property sites. Never include a descriptor's

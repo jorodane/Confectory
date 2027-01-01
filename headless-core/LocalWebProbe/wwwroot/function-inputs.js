@@ -3,10 +3,13 @@
 const FunctionInputs=(()=>{
   const controls=new WeakMap();
   const integer=text=>/^-?(0|[1-9]\d*)$/.test(text)&&Number(text)>=-2147483648&&Number(text)<=2147483647;
-  function scalar({name,type,enumIds},{kind,literal=false,item=false,initial}){
-    const input=document.createElement(enumIds||type==='bool'&&kind!=='toggle'?'select':item&&type==='string'?'textarea':'input');
+  function scalar({name,type,enumIds,choices},{kind,literal=false,item=false,initial}){
+    const input=document.createElement(choices||enumIds||type==='bool'&&kind!=='toggle'?'select':item&&type==='string'?'textarea':'input');
     input.setAttribute('aria-label',name);
-    if(enumIds)for(const id of enumIds)input.append(new Option(id||'선택 없음',id));
+    if(choices){
+      input.append(new Option('선택하세요',''));
+      for(const {id,label} of choices)input.append(new Option(label,id));
+    }else if(enumIds)for(const id of enumIds)input.append(new Option(id||'선택 없음',id));
     else if(type==='bool'){
       if(kind==='toggle')input.type='checkbox';
       else{
@@ -28,6 +31,10 @@ const FunctionInputs=(()=>{
     const draft=()=>input.type==='checkbox'?input.checked:input.value;
     function read(){
       const text=draft();
+      if(choices){
+        if(choices.some(c=>c.id===text))return text;
+        throw Error(name+' · 연결할 항목을 선택하세요.');
+      }
       if(enumIds){if(enumIds.includes(text))return text}
       else if(type==='bool'){
         if(input.type==='checkbox')return text;
@@ -86,7 +93,7 @@ const FunctionInputs=(()=>{
       refresh();row.line.focus();changed();
     }
     function append(value){
-      const field=scalar({name,type:type.slice(0,-2)},{item:true,initial:value});
+      const field=scalar({name,type:type.slice(0,-2),choices:pin.choices},{item:true,initial:value});
       const line=document.createElement('div'),index=document.createElement('span');
       const remove=command('×',()=>{
         const i=rows.indexOf(row);if(i<0)return;
@@ -124,7 +131,7 @@ const FunctionInputs=(()=>{
     })};
   }
   function create(pin,options={}){
-    const editor=(['int[]','bool[]','string[]'].includes(pin.type)?collection:scalar)(pin,options);
+    const editor=(['int[]','bool[]','string[]'].includes(pin.type)||pin.choices&&pin.type.endsWith('[]')?collection:scalar)(pin,options);
     controls.set(editor.input,editor);return editor;
   }
   function collect(fields){

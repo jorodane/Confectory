@@ -11,7 +11,7 @@ internal sealed partial class TypedDataCatalog
     internal FunctionCreation.ReadPort? ReadablePort(string supplier,FunctionCreation.ReferenceLink link)
     {
         if(!HasObjectFactory||link.Operation!="supply"||link.Direct!=link.Schema||
-           DirectSchema(link.Owner)!=link.Direct||!PairLocked(link.Direct)||!PairInstance(link.Direct,link.Owner))return null;
+           DirectSchema(link.Owner)!=link.Direct||(link.Slots==null?!PairLocked(link.Direct):!RunOwner(link.Owner,link.Direct))||!PairInstance(link.Direct,link.Owner))return null;
         try
         {
             var read=registry.Get(FeatureBlueprint.PropertyReader,"function");
@@ -37,7 +37,9 @@ internal sealed partial class FunctionCreation
 {
     public sealed record ReadPort(string Owner,string Schema,string Field,string Supplier,string FieldId,string FieldHash,string Type,string Version,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        MethodBinding? Method=null);
+        MethodBinding? Method=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? Route=null);
     bool VisibleReferenceFunction(string id,Func<RevisionTarget,bool> visible)
     {
         var name=id.Split("::").Last();
@@ -45,28 +47,32 @@ internal sealed partial class FunctionCreation
     }
     internal bool CanReadPort(ReadPort port,Func<RevisionTarget,bool> visible)=>
         visible(new(port.Owner,port.Field))&&VisibleReferenceFunction(port.Supplier,visible)&&
+        Reference(port.Supplier)?.Reference is {} source&&VisibleSupply(source,visible)&&
         (port.Method==null||MethodAllowed(port,port.Method,visible));
 
     internal IEnumerable<ReadPort> ReadPorts(string owner,Func<RevisionTarget,bool> visible)
     {
         foreach(var (id,d) in references)
-            if(d.Reference is {Operation:"supply"} link&&link.Owner==owner&&
-               referenceTypes?.ReadablePort(id,link) is {} port&&CanReadPort(port,visible))yield return port;
+            if(d.Reference is {Operation:"supply"} link&&link.Owner==owner&&VisibleReferenceFunction(id,visible)&&VisibleSupply(link,visible))
+                foreach(var projection in Projections(id,link))yield return projection.Port;
     }
     Definition? ProjectRead(JsonElement request)
     {
         bool method=StringAt(request,"operation")=="method";
-        if(!(method?Shape(request,"operation","owner","schema","field","supplier","fieldHash","version","method"):
-            Shape(request,"operation","owner","schema","field","supplier","fieldHash","version"))||
-           StringAt(request,"supplier") is not {} id||Reference(id)?.Reference is not {Operation:"supply"} source||
-           referenceTypes?.ReadablePort(id,source) is not {} p||StringAt(request,"owner")!=p.Owner||
-           StringAt(request,"schema")!=p.Schema||StringAt(request,"field")!=p.Field||
+        if(StringAt(request,"supplier") is not {} id||Reference(id)?.Reference is not {Operation:"supply"} source)return null;
+        var keys=new List<string>{"operation","owner","schema","field","supplier","fieldHash","version"};
+        if(method)keys.Add("method");
+        if(source.Slots!=null)keys.Add("route");
+        if(!Shape(request,keys.ToArray())||StringAt(request,"owner")!=source.Owner||StringAt(request,"schema")!=source.Schema||
+           Projections(id,source).SingleOrDefault(x=>x.Port.Route==StringAt(request,"route")) is not {Port:var p,Target:var target,RootField:var rootField}||
+           StringAt(request,"field")!=p.Field||
            StringAt(request,"fieldHash")!=p.FieldHash||StringAt(request,"version")!=p.Version)return null;
-        if(method)return ProjectMethod(request.GetProperty("method"),source,p);
+        source=source with{Slots=null,Field=rootField};
+        if(method)return ProjectMethod(request.GetProperty("method"),source,p,target);
         // Same explicit owner, stable field ID and contract hash as a native
         // property node. Project the typed reference's actual live Target once.
         string Q(string s)=>JsonSerializer.Serialize(s);
-        string code=$"var target=calls.Receiver.Invoke().Target;\nreturn ({p.Type})calls.Read.Invoke(target,{Q(p.Owner)},{Q(p.FieldId)},{Q(p.FieldHash)});";
+        string code=$"var target={target};\nreturn ({p.Type})calls.Read.Invoke(target,{Q(p.Owner)},{Q(p.FieldId)},{Q(p.FieldHash)});";
         return new(new([],p.Type),code,Reference:source with{Operation="read",Port=p});
     }
     string ReadImports(ReadPort p)=>
@@ -78,7 +84,7 @@ internal sealed partial class FunctionCreation
         def=Reference(id)!;
         return def?.Reference is {Port:{} p}&&Reference(p.Supplier)?.Reference is {} source&&
             (visible==null||VisibleReferenceFunction(id,visible)&&CanReadPort(p,visible))&&
-            referenceTypes?.ReadablePort(p.Supplier,source)==(p with{Method=null})&&
+            Projections(p.Supplier,source).Any(x=>x.Port==(p with{Method=null}))&&
             (p.Method==null||MethodAllowed(p,p.Method,visible));
     }
     // One callable projection for object editors, discovery and composition.
@@ -91,7 +97,7 @@ internal sealed partial class FunctionCreation
             var method=d.Reference!.Port!.Method;
             string? provider=method==null?null:packCalls.GetValueOrDefault(method.Function)?.Implementation??
                 BodyTarget(method.Function.Split("::").Last()).ObjectId;
-            return (object)new{id,provider,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
+            return (object)new{id,provider,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
                 inputs=d.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
                 outputs=d.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),receiver=d.Reference!.Port};
         }).ToArray();

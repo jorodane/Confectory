@@ -226,7 +226,11 @@ internal sealed partial class TypedDataCatalog
         AddSynthetic(NewSchema(id,fields));TrackTypes(fields);
         if(PackPaths.Namespace(id)==registry.Project.Namespace)Links.Register(id,fields);
         if(fields.Values.Any(CreatedValue.IsNominal))nominalSchemas.Add(id);
-        else if(PackPaths.Namespace(id)==registry.Project.Namespace&&fields.Count is >=1 and <=5&&fields.Values.All(t=>t is "bool" or "int" or "string"))referencePairs.Add(id);
+        // A direct local pair can also hold references to previously admitted
+        // pairs. No imported, embedded, mutable or cyclic schema is inferred.
+        if(PackPaths.Namespace(id)==registry.Project.Namespace&&fields.Count is >=1 and <=5&&fields.Values.All(t=>
+            t is "bool" or "int" or "string"||CreatedValue.TryNominal(t,out var slot)&&slot.Kind=="reference"&&PairLocked(slot.Id)))
+            referencePairs.Add(id);
     }
     public void RegisterCreatedObject(string id,string schema,bool direct=false)
     {

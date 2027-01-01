@@ -43,11 +43,13 @@ public static partial class Generation
             }
             """ + "\n";
     }
-    private static void AsyncBinding(StringBuilder lines, Element function, string name, string implementation, Element original)
+    private static void AsyncBinding(StringBuilder lines, Element function, string name, string implementation, Element original, bool scoped)
     {
         bool cooperative=BlueprintAsync.Cooperative(function);
         string contract=cooperative?BlueprintAsync.CancelInterface(function.Id):BlueprintAsync.Interface(function.Id);
         lines.AppendLine("internal sealed class " + name + " : " + contract); lines.AppendLine("{");
+        if(scoped) RunConstructor(lines, name);
+        string parameter = scoped ? "this.__cfRun" : "";
         lines.AppendLine("    " + RejectSynchronousEntry(function));
         if(original.Id!=function.Id){
             // Only the linker adapts the nominal result container. Preserve
@@ -67,12 +69,12 @@ public static partial class Generation
             }
             var target=cooperative?BlueprintAsync.CancelInterface(original.Id):BlueprintAsync.Interface(original.Id);
             lines.AppendLine("public async global::System.Threading.Tasks.Task<"+BlueprintAsync.Result(function)+"> InvokeAsync("+parameters+") {");
-            lines.AppendLine("var "+variable+" = await (("+target+")new "+implementation+"(new "+name+"Imports())).InvokeAsync("+args+").ConfigureAwait(false);");
+            lines.AppendLine("var "+variable+" = await (("+target+")new "+implementation+"(new "+name+"Imports("+parameter+"))).InvokeAsync("+args+").ConfigureAwait(false);");
             lines.AppendLine("return new "+BlueprintAsync.Result(function)+" { "+values+" }; } }");
             return;
         }
-        lines.AppendLine("    public global::System.Threading.Tasks.Task<" + BlueprintAsync.Result(function) + "> InvokeAsync(" + BlueprintAsync.InputParameters(function.Signature!) + ") => ((" + BlueprintAsync.Interface(function.Id) + ")new " + implementation + "(new " + name + "Imports())).InvokeAsync(" + BlueprintAsync.InputArguments(function.Signature!) + ");");
-        if(cooperative)lines.AppendLine("    public global::System.Threading.Tasks.Task<"+BlueprintAsync.Result(function)+"> InvokeAsync("+BlueprintAsync.WithToken(BlueprintAsync.InputParameters(function.Signature!))+") => (("+contract+")new "+implementation+"(new "+name+"Imports())).InvokeAsync("+BlueprintAsync.WithArgument(BlueprintAsync.Token,BlueprintAsync.InputArguments(function.Signature!))+");");
+        lines.AppendLine("    public global::System.Threading.Tasks.Task<" + BlueprintAsync.Result(function) + "> InvokeAsync(" + BlueprintAsync.InputParameters(function.Signature!) + ") => ((" + BlueprintAsync.Interface(function.Id) + ")new " + implementation + "(new " + name + "Imports(" + parameter + "))).InvokeAsync(" + BlueprintAsync.InputArguments(function.Signature!) + ");");
+        if(cooperative)lines.AppendLine("    public global::System.Threading.Tasks.Task<"+BlueprintAsync.Result(function)+"> InvokeAsync("+BlueprintAsync.WithToken(BlueprintAsync.InputParameters(function.Signature!))+") => (("+contract+")new "+implementation+"(new "+name+"Imports("+parameter+"))).InvokeAsync("+BlueprintAsync.WithArgument(BlueprintAsync.Token,BlueprintAsync.InputArguments(function.Signature!))+");");
         lines.AppendLine("}");
     }
 }

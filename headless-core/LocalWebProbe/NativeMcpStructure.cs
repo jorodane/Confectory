@@ -168,9 +168,9 @@ internal sealed partial class TargetCollaborationProbe
                 if(functions==null||!CanDeclareReference(role)||!value.TryGetProperty("reference",out var request)||
                     functions.ReadReference(request)?.Reference is not {} link||
                     ReferenceAuthoring(role,link.Owner,false)==null||!ActiveEntry(role,link.Schema)||
-                    link.Operation=="supply"&&!McpTargetVisible(role,new(link.Owner,link.Field))||
+                    link.Operation=="supply"&&!functions.VisibleSupply(link,t=>McpTargetVisible(role,t))||
                     link.Operation is "read" or "method"&&(link.Port==null||!functions.CanReadPort(link.Port,t=>McpTargetVisible(role,t)))||
-                    link.Port?.Method is {Write:not "$none"}&&!MayWrite(author,new(link.Owner,link.Field))||
+                    link.Port is {Method.Write:not "$none"} port&&!MayWrite(author,new(port.Owner,port.Field))||
                     link.Operation is not ("supply" or "read" or "method")&&!VisibleList(role,new(link.Owner,link.Field))||
                     functions.Plan(target,value,journal.Contains) is not {Length:3} provider||
                     !MayWrite(author,target)||!reservations.Available(target,journal.Contains))return null;

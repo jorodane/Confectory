@@ -6528,7 +6528,10 @@ function objectDraft(field){
     if(!(mode==='field'&&form.definition?.addOnly)&&(!/^[A-Z][a-z0-9]{0,31}$/.test(form.schemaName.value.split('/').at(-1))||(mode!=='field'&&form.schemaName.value===form.name.value)))return null;
     const fields=[],names=new Set();
     for(const row of form.rows){
-      const name=row.name.value,type=row.type.value,text=row.value.value;
+      const name=row.name.value,type=row.type.value,raw=row.value.value;
+      // A new row starts with the integer placeholder. Serialize the same
+      // empty ordered reference list the typed editor shows before the first add.
+      const text=type.startsWith('native:multiple:reference:')&&(raw==='0'||raw==='')?'[]':raw;
       if(!name){if(type!=='int'||text!=='0')return null;continue}
       if(!/^[A-Za-z_][A-Za-z_0-9]{0,63}$/.test(name)||names.has(name.toLowerCase()))return null;
       if(type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
@@ -6614,7 +6617,7 @@ function configureObjectForm(form,row){
   if(language){form.schemaStatus.textContent=languageName[definition.id.split('::')[1]]+' · 표시 이름은 참조 ID를 유지한 채 바꿀 수 있습니다.';return}
   form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.ownershipRevision!==undefined?' · 현재 소유 리비전 '+definition.ownershipRevision:'')+(definition.fixed?' · 고정 네이티브 계약 (기본값 복사 / JSON 값 명시)':'')+(definition.addOnly?(definition.retirementOnly?' · imported, fixed contract':definition.fieldLifecycle?' · imported, proven field lifecycle':' · imported, field addition')+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
-function initialObjectValue(type){return type.endsWith('[]')?'[]':['int','long','float','double'].includes(type)?'0':type==='bool'?'false':''}
+function initialObjectValue(type){return type.endsWith('[]')||type.startsWith('native:multiple:reference:')?'[]':['int','long','float','double'].includes(type)?'0':type==='bool'?'false':''}
 // A picker is a local projection of this exact edge's admitted call contracts.
 // No lookup by display name, cross-pack discovery or provisional graph writes.
 // Choices come exclusively from the graph owner's permitted call scope.
@@ -12782,17 +12785,17 @@ async function openReceiverEditor(row,slot){
     out.textContent='';
     line('h3','이 객체의 기능 · '+d.owner);
     line('p',d.schema+' · '+d.targets.join(', ')+' · r'+d.revision);
-    line('p','호출할 때마다 지정한 값으로 새 수신자를 만듭니다. 쓰기는 이번 호출에만 적용되며 저장된 객체 값은 유지됩니다.');
+    line('p','지정한 값으로 수신자를 만듭니다. 공유 수신자를 저장하면 스키마 구조가 고정됩니다. 실행 중 화면을 옮겨도 같은 수신자를 사용합니다. 종료하면 저장된 객체 값은 그대로 남습니다.');
     if(!slot)for(const f of d.placed){
       const entry=line('p',receiverCaption(f.receiver));
       entry.dataset.placed=f.id;
       entry.prepend(button(f.id+' '+f.signature,()=>{if(current()){dialog.close();openObject(f.id)}}),document.createElement('br'));
-      if(f.inputs.length)entry.append(button('호출 셀로 새 함수 작성',()=>{
+      if(f.inputs.length&&gameControlRoots().length)entry.append(button('호출 셀로 새 함수 작성',()=>{
         if(!current())return;
         dialog.close();editComposition(null,{seed:f,receiverOwner:row.id,current:valid});
       }));
     }
-    if(!d.fields.length){line('p','참조 목록에는 개별 속성을 연결할 수 없습니다.');return}
+    if(!d.fields.length&&!d.initializers.length&&!d.receivers.length){line('p','먼저 참조 대상에서 실행 중 공유할 수신자를 선언하세요.');return}
     line('h3','이 객체에 기능 추가');
     const control=(key,label,kind='select')=>{
       const field=document.createElement(kind),wrap=line('label',label+' ');
@@ -12801,43 +12804,73 @@ async function openReceiverEditor(row,slot){
     };
     const op=control('operation','선언'),name=control('name','기능 이름','input');
     name.placeholder='영문 대문자 시작, 이후 소문자·숫자';name.maxLength=32;
+    const lifetime=control('lifetime','수신자 유지');
+    const live=line('div',''),slots=[];
+    for(const f of d.initializers){
+      const wrap=document.createElement('div'),label=document.createElement('label'),use=document.createElement('input');
+      use.type='checkbox';use.checked=d.initializers.length===1;
+      label.append(use,' '+f.field+' · '+f.type+(f.many?' []':'')+' ');
+      const choices=f.suppliers?.map(s=>({id:s.id,label:s.id+' · '+s.owner}));
+      const editor=FunctionInputs.create({name:f.field,type:choices?(f.many?'reference[]':'reference'):f.type,choices});
+      editor.input.style.maxWidth='100%';
+      const value=document.createElement('div');value.append(editor.input);
+      use.onchange=()=>{value.hidden=!use.checked};use.onchange();
+      wrap.append(label,value);live.append(wrap);slots.push({use,f,editor});
+    }
     const field=control('field','직접 속성'),literal=control('initial','초기값','input');
     const supplier=control('supplier','수신자'),provider=control('provider','호출 기능과 입력'),write=control('write','실행 중 쓰기');
     const detail=line('p','');
     const set=(select,rows)=>select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)));
+    set(lifetime,[...(d.fields.length?[['call','호출할 때마다 새로 만들기']]:[]),...(slots.length?[['run','이번 실행 동안 공유']]:[])]);
     set(op,[['supply','수신자 제공'],...(d.receivers.length?[['read','속성 읽기']]:[]),...(d.methods.length?[['method','메서드 호출']]:[])]);
     if(slot){
       op.options[0].remove();
       line('p','기능은 즉시 저장되고 현재 셀은 초안으로 배치됩니다. 본문은 별도로 저장하세요.');
     }
     set(field,d.fields.map(f=>[f.field,f.field+' · '+f.type]));
-    set(supplier,d.receivers.map(p=>[p.supplier,receiverCaption(p)]));
+    set(supplier,d.receivers.map(p=>[p.route||p.supplier,receiverCaption(p)]));
+    const receiver=()=>d.receivers[supplier.selectedIndex];
     const selected=()=>d.methods[provider.value];
     function method(){
       const c=selected();
-      set(write,[['$none','읽기 전용'],...(c?.writes||[]).map(w=>[w,w+' → '+d.receivers.find(p=>p.supplier===supplier.value).field])]);
+      set(write,[['$none','읽기 전용'],...(c?.writes||[]).map(w=>[w,w+' → '+receiver().field])]);
       detail.textContent=!c?'':c.method.packVersion?'팩 v'+c.method.packVersion+' · '+c.implementation+' · '+Object.keys(c.targets).join(', '):'프로젝트 · 공통 구현';
     }
     function draw(){
       const supply=op.value==='supply',dispatch=op.value==='method';
-      field.parentElement.hidden=literal.parentElement.hidden=!supply;
+      const shared=lifetime.value==='run';
+      lifetime.parentElement.hidden=!supply||lifetime.options.length<2;
+      live.hidden=!supply||!shared;
+      field.parentElement.hidden=literal.parentElement.hidden=!supply||shared;
       supplier.parentElement.hidden=supply;provider.parentElement.hidden=write.parentElement.hidden=!dispatch;
-      const type=d.fields[field.selectedIndex].type;
+      const type=d.fields[field.selectedIndex]?.type||'';
       literal.placeholder=type==='bool'?'true 또는 false':type;
-      set(provider,d.methods.flatMap((c,i)=>dispatch&&c.supplier===supplier.value?[[String(i),c.method.function+' '+c.method.signature+' ← '+c.method.input]]:[]));
+      set(provider,d.methods.flatMap((c,i)=>dispatch&&(c.route||c.supplier)===supplier.value?[[String(i),c.method.function+' '+c.method.signature+' ← '+c.method.input]]:[]));
       method();save.disabled=dispatch&&!selected();
     }
     const save=button('기능 저장',()=>{
       if(!current()||workerGroup||tableGroup)return;
       if(!/^[A-Z][a-z0-9]{0,31}$/.test(name.value)){out.textContent='기능 이름은 영문 대문자로 시작하고 소문자와 숫자로 이어집니다.';return}
       const operation=op.value,reference={operation,owner:d.owner,schema:d.schema};
-      if(operation==='supply'){
+      if(operation==='supply'&&lifetime.value==='run'){
+        const values=Object.create(null);
+        try{
+          for(const {use,f,editor} of slots)if(use.checked){
+            const v=editor.read();
+            if(!f.suppliers&&f.type==='string'&&v.length>512)throw Error(f.field+' · 512자까지 입력하세요.');
+            values[f.field]=f.many?v.map(supplier=>({supplier})):f.suppliers?{supplier:v}:v;
+          }
+          if(!Object.keys(values).length)throw Error('초기화할 속성을 선택하세요.');
+        }catch(e){out.textContent=e.message;return}
+        Object.assign(reference,{lifetime:'run',values});
+      }else if(operation==='supply'){
         const f=d.fields[field.selectedIndex],s=literal.value;
         if(f.type==='int'&&(!/^-?(0|[1-9][0-9]*)$/.test(s)||Number(s)<-2147483648||Number(s)>2147483647)||
            f.type==='bool'&&!['true','false'].includes(s)){out.textContent='초기값 형식을 확인하세요 · '+f.type;return}
         Object.assign(reference,{field:f.field,initial:f.type==='int'?Number(s):f.type==='bool'?s==='true':s});
       }else{
-        const p=d.receivers.find(p=>p.supplier===supplier.value);
+        const p=receiver();
+        if(p.route)reference.route=p.route;
         Object.assign(reference,{supplier:p.supplier,field:p.field,fieldHash:p.fieldHash,version:p.version});
         if(operation==='method')reference.method={...selected().method,write:write.value};
       }
@@ -12846,12 +12879,12 @@ async function openReceiverEditor(row,slot){
     });
     if(slot)save.textContent='기능 저장 후 이 셀에 배치';
     save.id='receiver-save';dialog.append(save,out);
-    op.onchange=supplier.onchange=field.onchange=draw;provider.onchange=method;draw();
+    lifetime.onchange=op.onchange=supplier.onchange=field.onchange=draw;provider.onchange=method;draw();
   }catch(e){if(current())out.textContent=e.message}
 }
 function receiverCaption(r){
   const m=r.method;
-  return r.owner+' · '+r.field+' ('+r.type+') ← '+r.supplier+
+  return (r.route?r.route+' ('+r.type+') · 실행 중 공유':r.owner+' · '+r.field+' ('+r.type+') ← '+r.supplier)+
     (m?' → '+m.function+(m.packVersion?' · 팩 v'+m.packVersion:'')+' · '+m.input+(m.write==='$none'?' (읽기)':' · '+m.write+' → '+r.field+' (실행 중 쓰기)'):'');
 }
 // Use the same authorized contract projection as the call selector. Searching
@@ -12893,7 +12926,7 @@ function linearSearch(pick,contracts,owner,create){
         ...(f.inputs||[]).map(p=>p.type+' '+p.name),...(f.outputs||[]).map(p=>p.type+' '+p.name)];
       const text=finderFold([option.text,...detail].join(' '));
       if(terms.every(t=>text.includes(t)))matches.push({option,group,detail,
-        scope:f.receiver||f.moduleCall?(owner===(f.receiver||f.moduleCall).owner?'self':'other'):null});
+        scope:f.receiver||f.moduleCall?(owner===(f.declarationOwner??f.moduleCall?.owner)?'self':'other'):null});
     }
     for(const [id,name] of groups){
       const tab=tabs.querySelector('[data-function-category="'+id+'"]');
@@ -13912,7 +13945,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       pick.value=c.id;
       // Only a blank insertion slot in a new synchronous chain launched
       // from a confirmed object has a self. Never infer it from another call.
-      const owner=seed?.receiver?.owner;
+      const owner=seed?.declarationOwner;
       const insert=owner&&!scope&&!chain&&!branch&&!iteration&&!c.id?()=>{
         const row=documents.get(owner);
         if(!row||!dialog.open||workerGroup||!pick.isConnected||c.id)return;
@@ -13924,7 +13957,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
           try{
             const next=await call('/api/composition',{});
             if(!available())return;
-            const f=next.readers?.find(v=>v.id===saved.createdId&&v.receiver.owner===owner);
+            const f=next.readers?.find(v=>v.id===saved.createdId&&v.declarationOwner===owner);
             if(!f||fn(f.id)||saved.revision!==revision+1||next.compose?.linear?.revision!==saved.revision||!next.editComposition)
               throw Error('기능은 저장되었습니다. 연결하려면 최신 선언을 다시 확인하세요.');
             capture();options.push(f);data.compose.linear.revision=saved.revision;
@@ -13993,9 +14026,9 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         const r=active.receiver,info=document.createElement('p');
         info.dataset.receiver=key;
         info.textContent=receiverCaption(r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
-          (r.method?' · '+r.method.signature+' · 매 호출마다 새 수신자를 사용합니다. '+
+          (r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
             (r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
-            ' 프로젝트나 초안에는 쓰지 않습니다.':' · 호출마다 새 수신자의 초기화된 값만 읽습니다. 프로젝트 값은 변경하지 않습니다.');
+            ' 프로젝트나 초안에는 쓰지 않습니다.':' · 수신자의 초기화된 속성을 읽습니다. 프로젝트 값은 변경하지 않습니다.');
         group.append(info);
       }
       if(active&&(!active.frame||active.local)&&!iteration&&active.inputs.length>0&&active.inputs.length<=8){
@@ -14382,7 +14415,7 @@ async function editComposition(host,focus={}){
     const chain=creating?null:data.compositions?.find(x=>shared?x.id===row.sharedFlow:x.body===row.id);
     if(creating){
       if(!dialog.open||!current()||!data.editComposition||!data.compose?.linear)throw Error('순차 함수 생성 권한을 확인하세요.');
-      if(focus.seed&&![...data.functions,...(data.readers||[]).filter(f=>f.receiver.owner===focus.receiverOwner),...(data.outputFunctions||[]).filter(f=>!f.frame&&!f.managed)].some(f=>f.id===focus.seed.id&&f.signature===focus.seed.signature&&f.packVersion===focus.seed.packVersion))throw Error('원래 호출 계약이 바뀌었습니다.');
+      if(focus.seed&&![...data.functions,...(data.readers||[]).filter(f=>f.declarationOwner===focus.receiverOwner),...(data.outputFunctions||[]).filter(f=>!f.frame&&!f.managed)].some(f=>f.id===focus.seed.id&&f.signature===focus.seed.signature&&f.packVersion===focus.seed.packVersion))throw Error('원래 호출 계약이 바뀌었습니다.');
       editLinear(dialog,data,null,apply,focus.seed);return;
     }
     if(!dialog.open||!chain||!current()||!data.editComposition||!shared&&!exactExecution(chain,field))throw Error('권한 또는 확정 연결이 바뀌었습니다. 다시 여세요.');

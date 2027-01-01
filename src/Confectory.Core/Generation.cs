@@ -80,23 +80,56 @@ public static partial class Generation
     internal static string FinalSource(Planner plan,string? prologue)
     {
         var lines = new StringBuilder($"// Generated actual provider connections; {Abi}\n");
+        // A reference supplier may explicitly retain its result for one entry
+        // invocation. Keep distinct binding scopes apart, including overrides.
+        // The ordinary graph has no extra allocation or change to generated code.
+        var retained = plan.Bindings.Where(pair => {
+            var implementation = plan.Implementations[pair.Value.Implementation];
+            if (!implementation.Values.TryGetValue("referenceLifetime", out var lifetime)) return false;
+            var function = plan.Registry.Get(pair.Key.Function, "function");
+            var signature = function.Signature!;
+            if (lifetime.Value.ValueKind != JsonValueKind.String || lifetime.Value.GetString() != "run" ||
+                signature.Args.Count != 0 || !InformationReferences.IsType(signature.Return) ||
+                signature.Return.EndsWith("[]", StringComparison.Ordinal) || BlueprintAsync.Has(function) ||
+                BlueprintExecutionBranches.Has(function))
+                throw new BuildError("REFERENCE_LIFETIME", "Run lifetime requires a synchronous () -> single nominal reference supplier", lifetime.Loc);
+            return true;
+        }).Select(pair => pair.Key).ToHashSet();
+        bool scoped = retained.Count != 0;
+        string parameter = scoped ? "this.__cfRun" : "";
+        if (scoped)
+        {
+            lines.AppendLine("internal sealed class RunBindings {");
+            var initializers = new StringBuilder();
+            foreach (var key in retained.OrderBy(BindingSymbol, StringComparer.Ordinal))
+            {
+                var node = plan.Bindings[key];
+                string symbol = BindingSymbol(key), result = plan.Registry.Get(node.Function).Signature!.Return;
+                lines.AppendLine($"    internal readonly global::System.Lazy<{result}> {symbol};");
+                initializers.AppendLine($"        {symbol} = new global::System.Lazy<{result}>(() => (({Interface(plan.Implementations[node.Implementation].Function!)})new {Implementation(node.Implementation)}(new {symbol}Imports(this))).Invoke());");
+            }
+            lines.AppendLine("    internal RunBindings() {").Append(initializers).AppendLine("    }").AppendLine("}");
+        }
         foreach (var (key, node) in plan.Bindings.OrderBy(x => x.Key.Owner, StringComparer.Ordinal).ThenBy(x => x.Key.Function, StringComparer.Ordinal))
         {
             var fn = plan.Registry.Get(node.Function, "function"); var sig = fn.Signature!;
             string name = BindingSymbol(key), impl = Implementation(node.Implementation), prefix = sig.Return == "void" ? "" : "return ";
             bool execution = BlueprintExecutionBranches.Has(fn);
-            if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl, plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function"));
+            if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl, plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function"), scoped);
             else {
             lines.AppendLine($"internal sealed class {name} : {(execution ? BlueprintExecutionBranches.Interface(fn.Id) : Interface(fn.Id))}"); lines.AppendLine("{");
+            if (scoped) RunConstructor(lines, name);
             lines.AppendLine($"    public {sig.Return} Invoke({Parameters(sig)})"); lines.AppendLine("    {");
-            lines.AppendLine($"        {prefix}(({Interface(plan.Implementations[node.Implementation].Function!)})new {impl}(new {name}Imports())).Invoke({Arguments(sig)});");
+            if (retained.Contains(key)) lines.AppendLine($"        return this.__cfRun.{name}.Value;");
+            else lines.AppendLine($"        {prefix}(({Interface(plan.Implementations[node.Implementation].Function!)})new {impl}(new {name}Imports({parameter}))).Invoke({Arguments(sig)});");
             lines.AppendLine("    }");
-            if (execution) lines.AppendLine($"    public {BlueprintExecutionBranches.Result(fn.Id)} InvokeExecution({ExecutionParameters(sig)}) => (({BlueprintExecutionBranches.Interface(fn.Id)})new {impl}(new {name}Imports())).InvokeExecution({ExecutionArguments(sig)});");
+            if (execution) lines.AppendLine($"    public {BlueprintExecutionBranches.Result(fn.Id)} InvokeExecution({ExecutionParameters(sig)}) => (({BlueprintExecutionBranches.Interface(fn.Id)})new {impl}(new {name}Imports({parameter}))).InvokeExecution({ExecutionArguments(sig)});");
             lines.AppendLine("}");
             }
             lines.AppendLine($"internal sealed class {name}Imports : {impl}.IImports"); lines.AppendLine("{");
+            if (scoped) RunConstructor(lines, name + "Imports");
             foreach (var (alias, imported) in node.Imports.OrderBy(x => x.Key, StringComparer.Ordinal))
-                lines.AppendLine($"    public {(BlueprintAsync.Has(fn) ? ImportInterface(plan.Registry.Get(imported[1], "function")) : Interface(imported[1]))} {alias} => new {BindingSymbol(new(imported[0], imported[1]))}();");
+                lines.AppendLine($"    public {(BlueprintAsync.Has(fn) ? ImportInterface(plan.Registry.Get(imported[1], "function")) : Interface(imported[1]))} {alias} => new {BindingSymbol(new(imported[0], imported[1]))}({parameter});");
             lines.AppendLine("}");
         }
         string entry = plan.Registry.Project.Entry!;
@@ -112,6 +145,14 @@ public static partial class Generation
         }
         lines.AppendLine("    }"); lines.AppendLine("}");
         return lines.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+    private static void RunConstructor(StringBuilder lines, string name)
+    {
+        lines.AppendLine("    private readonly RunBindings __cfRun;");
+        // Standalone platform entry points also call the parameterless
+        // binding constructor. Only imports carry the existing run onward.
+        lines.AppendLine($"    internal {name}() : this(new RunBindings()) {{ }}");
+        lines.AppendLine($"    internal {name}(RunBindings run) {{ __cfRun = run; }}");
     }
     private static object PublicDatum(SchemaDatum datum) => new
     {

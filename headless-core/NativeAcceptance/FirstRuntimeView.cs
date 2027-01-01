@@ -8,7 +8,8 @@ sealed partial class Scenarios
     public Task FirstRuntimeView()=>FirstRuntimeView(false);
     public Task FirstPackView()=>FirstRuntimeView(true);
     public Task FirstObjectView()=>FirstRuntimeView(false,true);
-    async Task FirstRuntimeView(bool typed,bool objects=false)
+    public Task LiveObjectView()=>FirstRuntimeView(false,true,true);
+    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false)
     {
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
@@ -139,7 +140,16 @@ sealed partial class Scenarios
                 return Directory.GetFiles(dir,"*.dll").Select(file=>Path.GetFileName(file)+"="+
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
-            if(objects){
+            if(live){
+                await WireLive(client,scopeId,projectId,widget,Review);
+                var before=await Build();
+                var initial=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
+                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=18,
+                    changes=new[]{new{id=root,field="Initial",version=initial["version"].I(),value=4}}}),19,false);
+                That(before.Length>0&&before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Live initial edit rebuilt code");
+                Console.WriteLine("SCREEN retained graph, same "+before.Length+" DLLs, compile/link 0");
+            }
+            else if(objects){
                 await WireReceiver(client,scopeId,projectId,widget,Review);
                 That((await Build()).Length>0,"Missing receiver build");
             }
@@ -191,9 +201,11 @@ sealed partial class Scenarios
             }
             await host.GracefulQuit();
         }
+        byte[] ConfirmedHash()=>SHA256.HashData(File.ReadAllBytes(Path.Combine(store,"confirmed.journal")));
+        var saved=ConfirmedHash();
         await using(var host=await StartHome(config,environment:env))
         await using(var p=await Open(host,false)){
-            await p.Wait(model+".info.revision==="+(objects?8:5)+"&&"+model+".playerAvailable");
+            await p.Wait(model+".info.revision==="+(live?19:objects?8:5)+"&&"+model+".playerAvailable");
             await p.PointerClick(UI("run"));
             await p.Wait(model+".jobs.some(j=>j.state==='awaiting-approval')",90);
             string job=(await p.Eval(model+".jobs.find(j=>j.state==='awaiting-approval').id")).S();
@@ -205,6 +217,24 @@ sealed partial class Scenarios
             var session=(await browser.Send("Target.attachToTarget",new{targetId=player,flatten=true}))["sessionId"].S();
             await using var game=new Page(browser,session,null);
             await browser.Send("Page.bringToFront",session:session);
+            // The window title can arrive before Chromium has installed the
+            // document's execution context. Observe the main frame before
+            // evaluating readiness. Never replay a game input.
+            string main=(await browser.Send("Page.getFrameTree",session:session))["frameTree"]!["frame"]!["id"].S();
+            bool ready=false;
+            void Context(JsonNode message){
+                if(message["method"].S()=="Runtime.executionContextCreated"&&
+                    message["params"]!["context"]!["auxData"] is {} info&&
+                    info["isDefault"]?.GetValue<bool>()==true&&info["frameId"].S()==main)ready=true;
+            }
+            await browser.Send("Runtime.enable",session:session,observe:Context);
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            while(!ready&&timer.Elapsed.TotalSeconds<20){
+                await Task.Delay(50);
+                await browser.Send("Page.getFrameTree",session:session,observe:Context);
+            }
+            await browser.Send("Runtime.disable",session:session);
+            That(ready,"Missing Play document execution context");
             await game.Wait("!window.opener&&location.origin!=="+J(new Uri(host.Url).GetLeftPart(UriPartial.Authority))+
                 "&&document.readyState==='complete'&&typeof runOutput!=='undefined'&&runOutput?.surfaceCursor&&canvas.width==="+(typed?720:640)+"&&canvas.height==="+(typed?420:360)+"&&job?.frame?.inputEnabled&&document.activeElement===canvas",45);
             async Task Verify(int seq,string text){
@@ -213,9 +243,32 @@ sealed partial class Scenarios
                 Console.WriteLine("SCREEN Play "+seq+" "+text);
             }
             That((await game.Eval("canvas.getContext('2d').getImageData(18,"+(typed?81:101)+",1,1).data[0]!==canvas.getContext('2d').getImageData(0,0,1,1).data[0]"))!.GetValue<bool>(),"Unpainted control");
+            const string image="runOutput.tapImage?.sha256";
+            string previous=live?(await game.Eval(image)).S():"";
             await game.KeyPress("Enter","Enter",13);
-            await Verify(1,objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");
-            if(typed){
+            await Verify(1,live?"[Detail] = 12":objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");
+            if(live){
+                // A starts at 17, B at 5. Station adds B + current to A via
+                // World.Team.Roster[2]. Detail reads A via Team.Member, adds
+                // it to B and returns B + current. Each page writes the other
+                // page’s input, so a copy/reset on either edge changes results.
+                // An input receipt precedes the new screen's pixels. Click
+                // only once, on the newly displayed layout, never the old one.
+                async Task Painted(){
+                    await game.Wait(image+"&&"+image+"!=="+J(previous)+"&&!job.frame.inputPending&&runOutput.tapSend&&document.activeElement===canvas");
+                    previous=(await game.Eval(image)).S();
+                    Console.WriteLine("SCREEN painted "+previous[..12]);
+                }
+                async Task Return(){
+                    await Painted();
+                    var rect=await game.Eval("canvas.getBoundingClientRect().toJSON()");
+                    await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*40/640,rect["y"].D()+rect["height"].D()*104/360);
+                }
+                await Return();await Verify(2,"[Station] = 57");await Painted();
+                await game.KeyPress("Enter","Enter",13);await game.Wait("job.frame.inputAck===3");
+                await Return();await Verify(4,"[Station] = 259");await Painted();
+            }
+            else if(typed){
                 var r=await game.Eval("canvas.getBoundingClientRect().toJSON()");
                 await game.PointerClickAt(r!["x"].D()+r["width"].D()*184/720,r["y"].D()+r["height"].D()*96/420);
                 await Verify(2,"Inside = True");
@@ -234,10 +287,92 @@ sealed partial class Scenarios
             await p.Wait(model+".jobs.some(j=>j.id==="+J(job)+"&&j.state==='completed')");
             That(!(await browser.Send("Target.getTargets"))["targetInfos"]!.AsArray().Any(t=>t!["targetId"].S()==player),"Play window stayed open");
             Console.WriteLine("SCREEN player closed and Home completed");
-            That(Frames(store).Count==(objects?8:5),"Play mutated data");
+            That(Frames(store).Count==(live?19:objects?8:5)&&saved.SequenceEqual(ConfirmedHash()),"Play mutated data");
+            Console.WriteLine("SCREEN unchanged confirmed journal through restart and Play");
             await host.GracefulQuit();
         }
-        pass(objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+        pass(live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+    }
+
+    static async Task WireLive(NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
+        Func<JsonNode,int,bool,Task> review)
+    {
+        Task<JsonNode> Inspect(string id)=>client.Tool("workspace_inspect",new{scopeId,projectId,id});
+        async Task<JsonNode> Widget()=>(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
+        string root=widget["root"].S(),ns=root.Split("::")[0]+"::",owner=ns+"Actor",team=ns+"Team",world=ns+"World";
+        await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=2,schema="Stats",name="Actor",
+            fieldTypes=new{Count="int"},values=new{Count=91}}),3,true);
+        var target=(await Inspect(owner))["referenceTarget"]!;
+        var link=new JsonObject{["$ref"]=owner};
+        await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=3,schema="Group",name="Team",
+            fieldTypes=new{Member=target["type"].S(),Roster=target["listType"].S()},values=new{Member=link,Roster=new[]{link,link}}}),4,true);
+        var group=(await Inspect(team))["referenceTarget"]??throw new IOException("Missing group type");
+        await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=4,schema="Area",name="World",
+            fieldTypes=new{Team=group["type"].S()},values=new{Team=new JsonObject{["$ref"]=team}}}),5,true);
+        async Task<JsonNode> Offers(string id)=>(await Inspect(id))["referenceAuthoring"]??throw new IOException("No receiver on "+id);
+        string site=(await Offers(owner))["site"].S();
+        Task<JsonNode> Declare(int revision,string name,object reference,bool refused=false)=>
+            client.Tool("workspace_stage_function",new{scopeId,projectId,revision,site,name,reference},refused);
+        object Supplier(string id,string schema,object values)=>new{operation="supply",owner=id,schema=ns+schema,lifetime="run",values};
+        await review(await Declare(5,"Alpha",Supplier(owner,"Stats",new{Count=17})),6,true);
+        await review(await Declare(6,"Beta",Supplier(owner,"Stats",new{Count=5})),7,true);
+        var a=new{supplier=ns+"Alpha"};var b=new{supplier=ns+"Beta"};
+        await Declare(7,"Party",Supplier(team,"Group",new{Roster=new[]{link}}),true);
+        await Declare(7,"Party",Supplier(team,"Group",new{Member=new[]{a}}),true);
+        await Declare(7,"Party",Supplier(team,"Group",new{Member=new{supplier=owner}}),true);
+        await review(await Declare(7,"Party",Supplier(team,"Group",new{Member=a,Roster=new[]{b,a}})),8,true);
+        await Declare(8,"Room",Supplier(world,"Area",new{Team=a}),true);
+        await review(await Declare(8,"Room",Supplier(world,"Area",new{Team=new{supplier=ns+"Party"}})),9,true);
+        var offset=(await Widget())["functions"]!.AsArray().Single(x=>x!["id"].S()=="Confectory.IntegerOffset::Apply")!;
+        async Task Connect(int revision,string name,string id,string path,bool write){
+            var offers=await Offers(id);
+            var p=offers["receivers"]!.AsArray().Single(x=>x!["route"].S().Contains(path))!;
+            var request=new JsonObject{["operation"]=write?"method":"read",["owner"]=id,["schema"]=offers["schema"].S()};
+            foreach(string key in new[]{"field","supplier","fieldHash","version","route"})request[key]=p[key]!.DeepClone();
+            if(write){
+                var selection=offers["methods"]!.AsArray().Single(x=>x!["route"].S()==p["route"].S()&&
+                    x["method"]!["function"].S()==offset["id"].S()&&x["method"]!["input"].S()=="amount")!;
+                That(selection["writes"]!.AsArray().Any(w=>w.S()=="$return"),"Missing live write");
+                request["method"]=selection["method"]!.DeepClone();request["method"]!["write"]="$return";
+            }
+            var stale=request.DeepClone();stale["route"]=p["route"].S()+"[999]";
+            await Declare(revision,name,stale,true);
+            await review(await Declare(revision,name,request),revision+1,true);
+        }
+        await Connect(9,"Grow",world,".Roster[2]",true);
+        await Connect(10,"Other",team,".Roster[1]",false);
+        await Connect(11,"Leader",team,".Member",false);
+        await Connect(12,"Raise",team,".Roster[1]",true);
+        var readers=(await Widget())["readers"]!.AsArray();
+        async Task Compose(int revision,string name,string read,string write,bool first){
+            JsonNode Find(string local)=>readers.Single(x=>x!["id"].S()==ns+local)!;
+            var start=new{cell="step_read",id=ns+read,signature=Find(read)["signature"].S(),
+                parameters=new[]{new{name="current",type="int"}},arguments=new{}};
+            var sum=new{cell="step_sum",id=offset["id"].S(),signature=offset["signature"].S(),packVersion=offset["packVersion"].S(),
+                arguments=new{amount=new{input="current"},step=new{node=first?"step_read":"step_change"}}};
+            var change=new{cell="step_change",id=ns+write,signature=Find(write)["signature"].S(),
+                arguments=new{step=new{node=first?"step_sum":"step_read"}}};
+            object[] calls=first?[start,sum,change]:[start,change,sum];
+            await review(await client.Tool("workspace_stage_function",new{scopeId,projectId,revision,site=root,name,type="int",calls}),revision+1,true);
+        }
+        await Compose(13,"Forward","Other","Grow",true);
+        await Compose(14,"Backward","Leader","Raise",false);
+        var back=new JsonObject{["$ref"]=root,["navigate"]=true};
+        await review(await client.Tool("workspace_stage_screen",new{scopeId,projectId,revision=15,root,id="Detail",title="Detail",initial=12,
+            buttons=new[]{new{id="Return",label="Return",key="Enter",binding=back}}}),16,true);
+        async Task Bind(int revision,string name,bool first){
+            var graph=await Widget();
+            var button=graph["controls"]!.AsArray().Single(c=>(c!["screen"].S()==root)==first)!;
+            string next=graph["screens"]!.AsArray().Single(c=>(c!["id"].S()==root)!=first)!["id"].S();
+            var fn=graph["functions"]!.AsArray().Single(x=>x!["id"].S()==ns+name)!;
+            var action=new JsonObject{["$ref"]=fn["id"].S(),["signature"]=fn["signature"].S(),["next"]=next,
+                ["arguments"]=JsonNode.Parse(J(new[]{new{name="current",source=root}})),["result"]=root};
+            await review(await client.Tool("workspace_stage",new{scopeId,projectId,revision,
+                changes=new[]{new{id=button["id"].S(),field="Action",version=button["version"].I(),value=action}}}),revision+1,true);
+        }
+        await Bind(16,"Forward",true);await Bind(17,"Backward",false);
+        That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Count"}))["value"].I()==91,
+            "Live graph changed confirmed declaration");
     }
 
     static async Task WireReceiver(NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
