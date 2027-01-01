@@ -101,9 +101,16 @@ sealed partial class Scenarios
         await p.Fill(E("helper-text"),"careful");await p.Fill(E("helper-extra"),"layout");
         await p.PointerClick(E("helper-send"));await p.Wait(Tile("layout")+"!==null&&"+State+".pending===null");
         await p.PointerClick("document.querySelector('#helper-operations>summary')");
-        await p.PointerClick(Tile("chief"));
+        await p.Wait("editors.get('shared').helperSelected==='chief'&&!"+E("helper-panel")+".hidden");
+        await p.Fill(E("helper-chat-input"),"private follow-up");
+        await p.PointerClick(Tile("chief"));await p.Wait(E("helper-panel")+".hidden");
         await Command("assign-proposal",task:"assigned",target:obj,field:"Count",text:"Assigned object");
         await p.Wait(Tile("chief")+".querySelector('.worker-dot')!==null&&"+Inside("windows.get("+J(obj)+").titleElement.querySelector('[data-assigned-helper=chief]')!==null"));
+        await FlowPointer(p,Inside("windows.get("+J(obj)+").titleElement.querySelector('[data-assigned-helper=chief] button')"),"document to supervisor");
+        await p.Wait("document.activeElement==="+E("helper-chat-input")+"&&editors.get('shared').helperSelected==='chief'&&"+E("helper-chat-input")+".value==='private follow-up'");
+        await p.Capture(Path.Combine(tools.Evidence,"location-chat.png"));
+        await p.Fill(E("helper-chat-input"),"");
+        await p.PointerClick(Tile("chief"));await p.Wait(E("helper-panel")+".hidden");
         string secondObj=Id("Anchortwo");
         await Command("assign-proposal",task:"assigned-second",target:secondObj,field:"Count",text:"Second object task");
         await Command("start",task:"assigned");await Command("start",task:"assigned-second");

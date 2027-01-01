@@ -77,6 +77,7 @@ sealed partial class Scenarios
             await p.Fill(Inside(f1+".input"),"99");
             That((await client.Tool("workspace_read",new{scopeId=scope,projectId=project,id=one,field="Count"}))["value"].I()==before,"MCP read browser draft");
             long offset=host.Trace is null?0:new FileInfo(host.Trace).Length;
+            await p.PointerClick(UI("mcp-panel-close"));
             var stage=await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new[]{new{id=one,field="Count",version,value=42},new{id=two,field="Count",version=version2,value=43}}});
             string task=stage["task"].S();That(stage["reviewRequired"]!.GetValue<bool>()&&Frames(store).Count==0,"Stage committed project");
             await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new[]{new{id=one,field="Count",version,value="wrong"}}},error:true);
@@ -90,7 +91,25 @@ sealed partial class Scenarios
                 await p.Wait(UI("mcp-proposals")+".value==="+J(id)+"&&!"+UI("mcp-review-open")+".disabled");
                 await OpenFreshReview(p,"mcp-review-open",id,Model+".workerReview.mcp");
             }
-            await Review(task);
+            // Closed Review: no extra Helper process or private chat. Search
+            // the confirmed target and return to the owner's actual draft.
+            string At(string css)=>Inside("document.querySelector("+J(css)+")");
+            const string assigned="[data-assigned-helper=local-mcp] button";
+            string badge="windows.get("+J(one)+").titleElement.querySelector("+J(assigned)+")";
+            await p.Wait(Inside("helperAssignments.size===2&&!!"+badge));
+            That((await peer.Eval("!helperAssignments.size&&!document.querySelector("+J(assigned)+")"))!.GetValue<bool>(),"Owner proposal exposed to peer");
+            await FlowPointer(p,At("#find-placement"),"worker search");
+            await p.Fill(At(".find-placement select"),"workers");
+            await p.Fill(At(".find-placement input"),"Anchorone");
+            await p.Wait(Inside("document.querySelectorAll('.find-placement div button').length===1&&document.querySelector('.find-placement div strong').textContent==='MCP'"));
+            await p.Capture(Path.Combine(tools.Evidence,"location-search.png"));
+            await p.Enter();
+            await p.Wait(Inside("document.activeElement==="+f1+".input&&"+f1+".input.value==='99'"));
+            await p.Capture(Path.Combine(tools.Evidence,"location-owner.png"));
+            await FlowPointer(p,Inside(badge),"existing document to MCP Review");
+            await p.Wait(Model+".mcpOpen&&"+Model+".workerReview?.task==="+J(task)+"&&"+UI("mcp-proposals")+".value==="+J(task));
+            That(Frames(store).Count==0,"Navigation approved work");
+            await p.Capture(Path.Combine(tools.Evidence,"location-review.png"));
             That((await p.Eval(UI("worker-review-title")+".textContent.includes('MCP')&&"+UI("worker-group-review")+".textContent.includes('Anchorone / Count')&&"+UI("worker-group-review")+".textContent.includes('42')"))!.GetValue<bool>(),"Readable MCP group review missing");
             await p.Click(UI("worker-approve"));await p.Wait(UI("worker-review-status")+".textContent.includes('미저장 초안')");
             That((await p.Eval(Inside(f1+".dirty&&"+f1+".input.value==='99'")))!.GetValue<bool>()&&Frames(store).Count==0,"Review overwrote local draft");
@@ -106,9 +125,18 @@ sealed partial class Scenarios
             await Review(task);await p.Click(UI("worker-approve"));
             await p.Wait(Inside(f1+".saved.value===42&&"+f2+".saved.value===43"));
             await peer.Confirm(one,"Count",42);await peer.Confirm(two,"Count",43);
+            await p.Wait(Inside("!helperAssignments.size&&!"+badge));
             var group=Frames(store).Single().Commit;That(group["Changes"]!.AsArray().Count==2&&group["WorkerOrigin"]!["Helper"].S()=="local-mcp","MCP group provenance or atomicity differs");
+            // One ordinary owner edit invalidates the entire pending basis,
+            // including locations in documents whose own version did not move.
+            var title=await client.Tool("workspace_read",new{scopeId=scope,projectId=project,id=other,field="Name"});
+            await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new object[]{
+                new{id=other,field="Name",version=title["version"].I(),value="pending title"},
+                new{id=two,field="Count",version=version2+1,value=48}}});
+            await p.Wait(Inside("helperAssignments.has("+J(other)+")&&helperAssignments.has("+J(two)+")"));
             await Open(other);string human=Page.State(other,"Name");
             await p.Fill(Inside(human+".input"),"ordinary human");await p.Click(Inside(human+".save"));await p.Wait(Inside(human+".saved.value==='ordinary human'"));
+            await p.Wait(Inside("!helperAssignments.size&&"+f2+".saved.value===43"));
             That(Frames(store).Count==2&&Frames(store).Last().Commit["WorkerOrigin"] is null,"Human Save acquired review provenance");
             var sourceRead=await client.Tool("workspace_read",new{scopeId=scope,projectId=project,id=body,field="body:common"});
             That(sourceRead["proposalKind"].S()=="literal-source"&&sourceRead["value"].S()=="return 2;","Literal source contract missing");
@@ -132,10 +160,24 @@ sealed partial class Scenarios
             await p.Click(UI("worker-approve"));await p.Wait(Inside(Page.State(folderA,edge)+".saved.value===false"));
             That(Frames(store).Count==5,"Relation proposal not confirmed once");
             var reject=await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new[]{new{id=one,field="Count",version=version+1,value=44}}});
-            await Review(reject["task"].S());await p.Click(UI("worker-reject"));await p.Wait(Model+".mcpState.proposals.some(x=>x.task==="+J(reject["task"].S())+"&&x.rejected)");
+            await p.PointerClick(UI("mcp-panel-close"));await p.Viewport(1360,880);
+            await p.Fill(At("#catalog-search"),"Anchorone");
+            string fromList=At("[data-browse-id='"+one+"']")+"?.parentElement.querySelector('"+assigned+"')";
+            await p.Wait("!!("+fromList+")");
+            await p.Capture(Path.Combine(tools.Evidence,"location-browser.png"));
+            await FlowPointer(p,fromList,"browser to pending Review");
+            await p.Wait(Model+".workerReview?.task==="+J(reject["task"].S()));
+            await p.Click(UI("worker-reject"));await p.Wait(Model+".mcpState.proposals.some(x=>x.task==="+J(reject["task"].S())+"&&x.rejected)");
+            await p.Wait(Inside("!helperAssignments.size")+"&&!("+fromList+")");
             That(Frames(store).Count==5,"Rejected MCP changed project");
+            await client.Tool("workspace_stage",new{scopeId=scope,projectId=project,changes=new[]{new{id=one,field="Count",version=version+1,value=45}}});
+            await p.Wait(Inside("!!"+badge));
+            await p.Eval(Inside("window.oldLocation="+badge+";true"));
             await p.Click(UI("mcp-revoke"));await p.Wait("!"+Model+".mcpState.active");
             await client.Tool("workspace_read",new{scopeId=scope,projectId=project,id=one,field="Count"},error:true);
+            await p.Wait(Inside("!helperAssignments.size&&!"+badge));
+            await p.Eval(Inside("oldLocation.click()"));
+            That((await p.Eval("!"+Model+".workerReview"))!.GetValue<bool>()&&Frames(store).Count==5,"Stale location retained review");
             if(host.Trace is { } trace)
             {
                 string activity=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)offset));

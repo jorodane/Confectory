@@ -78,6 +78,8 @@ button:disabled{opacity:.5}
 #yogi-items,.yogi-received{display:grid;gap:.25rem}
 #yogi-box small{overflow-wrap:anywhere}
 #chat-input{display:block;width:100%;min-height:2.5rem}.helper-assignment{color:#92ddc9;font-size:.8rem;overflow-wrap:anywhere}
+.helper-assignment button{font:inherit;color:inherit;padding:.15rem .35rem;margin:.1rem;max-width:100%;overflow-wrap:anywhere}
+.browse-row>.helper-assignment{max-width:32%;align-self:center}
 #workspace-shell{display:grid;grid-template-columns:minmax(16rem,22rem) minmax(0,1fr);gap:1rem;align-items:start}
 #finder{position:sticky;top:1rem;border:1px solid var(--edge);border-radius:.6rem;padding:.8rem;background:var(--surface)}
 #finder h2{font-size:1.05rem;margin:0 0 .6rem}
@@ -113,7 +115,7 @@ button:disabled{opacity:.5}
 .browse-drill{margin:0}
 #browse-list[data-density=compact] .browse-open{display:grid;grid-template-columns:1.6rem minmax(0,1fr);align-items:center;gap:.15rem .35rem}
 #browse-list[data-density=compact] .semantic-icon{grid-column:1;grid-row:1/3}
-#browse-list[data-density=compact] .browse-open strong,#browse-list[data-density=compact] .browse-open small,#browse-list[data-density=compact] .helper-assignment{grid-column:2}
+#browse-list[data-density=compact] .browse-open strong,#browse-list[data-density=compact] .browse-open small{grid-column:2}
 .density-tools{display:flex;gap:6px;align-items:end}.density-tools label{flex:1;min-width:0}#finder-density{display:flex;flex:none;gap:0;align-items:center;touch-action:none;padding:0;width:36px;height:27px}
 #finder #finder-density button{display:flex;align-items:end;justify-content:center;min-width:0;width:6px;flex:none;margin:0;height:27px;border:0;border-radius:0;background:transparent;padding:0}
 #finder-density span{display:block;flex:none;width:6px;pointer-events:none;background:#8f7a5c}
@@ -10596,16 +10598,52 @@ function pruneCache(){
     if(!windows.has(id)&&!conceptState?.references.has(id)&&!(layoutState.open&&(layoutState.ids.has(id)||layoutState.contentIds.has(id)))&&!finderData.ids.includes(id)&&!(tableState.open&&(tableState.ids.includes(id)||tableState.relatedIds.has(id)))&&![...viewInstances.values()].some(instance=>instance.source===row)&&![...windows.values()].some(parent=>viewContainsSource(parent,row)||parent.sheet?.words?.has(id))&&!busy(row)&&!row.reloading)documents.delete(id);
   }
 }
+function assignmentStage(task){
+  return ({ready:'배정 대기',dispatching:'시작 중',running:'작업 중','awaiting-verification':'검증 대기'})[task.status];
+}
 function helperBadge(id,entry){
   const active=helperAssignments.get(id)||[],badge=document.createElement('span');badge.className='helper-assignment';
-  if(active.length){badge.dataset.assignedHelper=[...new Set(active.map(x=>x.helper))].join(',');badge.textContent=' ◉ '+[...new Set(active.map(x=>x.controller||x.helper+' (감독 연결 끊김)'))].join(', ');badge.title=active.map(x=>x.helper+' · '+x.field+' · '+x.status+(x.controller!==x.helper?' / '+(x.controller||'감독 연결 끊김'):'')).join('\n')}
-  else if(entry?.responsibleHelper){badge.dataset.workerHelper=entry.responsibleHelper;badge.textContent=entry.responsibleHelper==='local-mcp'?' MCP':' ◉ '+entry.responsibleHelper;badge.title=(entry.responsibleHelper==='local-mcp'?'최근 MCP 검토 확정 r':'최근 Worker 확정 r')+entry.workerRevision}
+  if(active.length){
+    badge.dataset.assignedHelper=[...new Set(active.map(x=>x.helper))].join(',');
+    const shown=new Set();
+    for(const task of active){
+      // One portrait per current supervisor, or one link per distinct
+      // owner review. Historical credits never authorize navigation.
+      const key=task.mcp?task.assignment:task.controller||task.helper;
+      if(shown.has(key))continue;
+      shown.add(key);
+      if(!task.mcp&&!task.controller){badge.append(' ◉ '+task.helper+' (감독 연결 끊김)');continue}
+      const name=task.supervisor||task.controller;
+      const targets=active.filter(t=>task.mcp?t.assignment===key:t.controller===key);
+      const label=name+(task.mcp?' · 제안 검토':' · 대화 열기')+' · '+
+        targets.map(t=>deskFind.fieldName(t.field)+' · '+assignmentStage(t)).join(', ');
+      const link=button(task.mcp?'MCP':'◉ '+name,event=>{
+        event.stopPropagation();
+        if(!link.isConnected||!homeActive||!connected||!catalogEntries.has(id))return;
+        void parent.followAssignment(window,task,true);
+      });
+      link.type='button';link.title=label;link.setAttribute('aria-label',label);
+      link.dataset.assignment=task.assignment;
+      badge.append(link);
+    }
+  }else if(entry?.responsibleHelper){badge.dataset.workerHelper=entry.responsibleHelper;badge.textContent=entry.responsibleHelper==='local-mcp'?' MCP':' ◉ '+entry.responsibleHelper;badge.title=(entry.responsibleHelper==='local-mcp'?'최근 MCP 검토 확정 r':'최근 Worker 확정 r')+entry.workerRevision}
   else badge.hidden=true;
   return badge;
 }
+function browserAssignment(row,entry){
+  const prior=row.querySelector(':scope > .helper-assignment');
+  if(!entry?.responsibleHelper&&!helperAssignments.has(entry?.id)){prior?.remove();return}
+  const next=helperBadge(entry.id,entry);
+  if(!prior)row.append(next);
+  else if(prior.outerHTML!==next.outerHTML)prior.replaceWith(next);
+}
 function renderHelperBadge(row){
   if(!row.titleElement)return;const source=row.source||row,entry=catalogEntries.get(source.id)||source.entry,next=helperBadge(source.id,entry),prior=row.titleElement.querySelector('.helper-assignment');
-  if(prior&&prior.outerHTML===next.outerHTML)return;if(prior)prior.replaceWith(next);else row.titleElement.append(next);
+  if(prior&&prior.outerHTML===next.outerHTML)return;
+  // Keep the live link beside the name, before schema and pack details
+  // that can wrap below the fold of a compact floating window.
+  if(prior)prior.replaceWith(next);
+  else row.titleElement.insertBefore(next,row.titleElement.querySelector(':scope > small'));
 }
 function renderPanelStatus(row){
   if(row.blueprintUI){
@@ -17667,6 +17705,8 @@ if(homeProjectId&&window.parent!==window){
         renderHelperBadge(row);
         row.blueprintUI?.containers.forEach(item=>{if(item.taskLink)refreshCellTask(row,item.taskLink.dataset.cellTask,item)});
       }
+      for(const open of document.querySelectorAll('.browse-row [data-finder-open]'))
+        browserAssignment(open.closest('.browse-row'),catalogEntries.get(open.dataset.finderOpen));
       deskFind.tasksChanged();scheduleBrowser();
     }
     if(event.data.kind==='home-worker-location'){
@@ -19450,7 +19490,7 @@ function renderCategoryFinder(row,updateTree=true,reveal=null){
     };
     if(allowsPlacement(entry))bindObjectPlacement(open,id,{finder:row});
     describeBrowserItem(entry,open,call);
-    item.append(mark,open);
+    item.append(mark,open);browserAssignment(item,entry);
     if(!f.root&&term)callFinder.append(item,id,term,call,!!area||!!f.kind.value);
     if(reveal===id||prior?.dataset.finderOpen===id)restore=open;
     if(prior?.dataset.finderSelect===id)restore=mark;
@@ -20133,7 +20173,6 @@ function describeBrowserItem(entry,open,call){
   name.textContent=call?.c.label||view?.title||entry.displayName||shortName(entry.id);open.append(name);
   const localized=conceptSummary(entry);
   if(localized){const hint=document.createElement('small');hint.dataset.conceptDisplay='';conceptSummary(entry,hint);open.append(hint)}
-  if(entry.responsibleHelper||helperAssignments.has(entry.id))open.append(helperBadge(entry.id,entry));
   const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+(sourcePack(entry)||namespaceOf(entry.id))+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='managed-pack'?' · 관리 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');
   if(call){sub.textContent=PressInput.summary(call.c.key)+' · '+(call.c.action?shortName(call.c.action)+' · ':'')+call.summary;open.title=entry.id}
   if(entry.canWrite===false&&entry.ownership!=='registered-pack')sub.textContent+=' · 읽기 전용';
@@ -20174,7 +20213,7 @@ function browserEntry(entry,mode,density,parents,scoped){
         const summary=document.createElement('small'),schema=schemaBootstrap.get(entry.schema||entry.id);
         summary.textContent=schema?(schema.definition.fields||[]).map(field=>field.name+' : '+shortName(field.type)).join(', ')||'빈 스키마':'선택한 창에서 확정 데이터 조회';open.append(summary);
       }
-      const mark=document.createElement('input');mark.type='checkbox';mark.checked=finderSelection.has(entry.id);mark.dataset.selectId=entry.id;mark.setAttribute('aria-label',shortName(entry.id)+' 선택');mark.onchange=()=>{if(mark.checked){if(finderSelection.size>=32){mark.checked=false;status('최대 32개 선택');return}finderSelection.add(entry.id)}else finderSelection.delete(entry.id);renderSelection()};row.append(mark,open);
+      const mark=document.createElement('input');mark.type='checkbox';mark.checked=finderSelection.has(entry.id);mark.dataset.selectId=entry.id;mark.setAttribute('aria-label',shortName(entry.id)+' 선택');mark.onchange=()=>{if(mark.checked){if(finderSelection.size>=32){mark.checked=false;status('최대 32개 선택');return}finderSelection.add(entry.id)}else finderSelection.delete(entry.id);renderSelection()};row.append(mark,open);browserAssignment(row,entry);
       if(!$('map-open').hidden)open.oncontextmenu=event=>{event.preventDefault();openContextMenu(entry.id,event)};
       if(projectViewFor(entry.id)||homeProjectId&&(entry.kind==='category'||entry.kind==='object'&&(contextActions.length||contextOwners.has(entry.id)||embeddedWorkspace&&canWrite)||eligibleCopy([entry.id]))){
         const menu=button(entry.kind==='object'?'기능…':'작업…',event=>openContextMenu(entry.id,event));menu.dataset.contextFor=entry.id;row.append(menu);
@@ -35971,6 +36010,7 @@ const deskFind=(()=>{
       }
       const assigned=()=>!item.task||helperAssignments.get(item.id)?.includes(item.task);
       if(!permitted(item.id)||!assigned())return false;
+      if(item.task?.mcp&&(!await parent.followAssignment(window,item.task)||!valid()||!assigned()))return false;
       if(item.task?.nodeTask){
         const section=await returnToTaskCell(item.task,()=>valid()&&assigned());
         if(!section||!valid()||!assigned())return false;
@@ -36026,11 +36066,11 @@ const deskFind=(()=>{
       for(const [id,assignments] of helperAssignments){
         if(!permitted(id))continue;
         for(const task of assignments){
-          const stage=({ready:'배정 대기',dispatching:'시작 중',running:'작업 중','awaiting-verification':'검증 대기'})[task.status];
+          const stage=assignmentStage(task);
           if(!stage)continue;
           const entry=catalogEntries.get(id);
           const title=task.supervisor||'담당 도우미',detail=[stage,task.summary,caption(entry),fieldName(task.field),context(entry)].filter(Boolean).join(' · ');
-          if((!query||first(title+' '+detail,query))&&!add({title,detail,id,field:task.field,task}))break;
+          if((!query||first(title+' '+detail,query))&&!add({title,detail,id,field:task.field,version:task.mcp?task.version:undefined,task}))break;
         }
         if(results.length>limit)break;
       }

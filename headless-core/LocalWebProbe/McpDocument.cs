@@ -6,6 +6,19 @@ internal sealed partial class TargetCollaborationProbe
     bool McpDocumentVisible(Role role,string id)=>
         role.Read.Contains(id)&&CatalogContains(id)&&semantic?.Retired(id)!=true;
 
+    // An owner can follow a pending change to its existing document. A group
+    // loses all locations as soon as any one of its targets stops matching.
+    internal bool HasDocumentLocations(WorkerScalarProposal proposal)
+    {
+        lock(gate){
+            if(!McpAvailable||journal.IsUncertain||!proposal.ExternalMcp||proposal.Native!=null||
+               proposal.Media!=null||proposal.Results!=null||proposal.OutputSources!=null)return false;
+            var role=McpRole();
+            return proposal.Deltas.All(d=>McpDocumentVisible(role,d.Target.Id)&&
+                McpTargetVisible(role,new(d.Target.Id,d.Target.Field)))&&CurrentWorker(proposal);
+        }
+    }
+
     internal long DocumentRevision(string id)
     {
         lock(gate){
@@ -41,6 +54,26 @@ internal sealed partial class LocalMcpBridge
             return new{opened=true,visit.ObjectId};
         }catch(TimeoutException){throw new McpRefusal("operation_refused");}
         finally{lock(gate){if(scope?.Visit==visit)scope.Visit=null;}}
+    }
+
+    // Only serialized to the local Home. No proposal contents, client
+    // identifiers, chat, tool output or review capability enter the editor.
+    object? OwnerLocations(Scope? current)
+    {
+        if(current is not {ReadOnly:false,Channel:null}||current.Proposals.Count==0)return null;
+        var rows=current.Proposals.Values
+            .Where(p=>!current.Rejected.Contains(p.Task)&&current.State.HasDocumentLocations(p))
+            .SelectMany(p=>p.Deltas.Select(d=>new{assignment=p.Task,d.Target.Id,d.Target.Field,d.Target.Version}))
+            .ToArray();
+        return rows.Length==0?null:new{scopeVersion,expiresAt=current.Expires.ToUnixTimeMilliseconds(),rows};
+    }
+
+    internal object? PendingLocations(string id,TargetCollaborationProbe state)
+    {
+        lock(gate){
+            Expire();
+            return scope?.Project==id&&scope.State==state?OwnerLocations(scope):null;
+        }
     }
 
     internal object? PendingVisit(string id,TargetCollaborationProbe state)

@@ -2251,9 +2251,10 @@ async function refreshStatus(id,epoch){
   if(selected!==id||epoch!==statusEpoch)return;
   let statusChecked=false;
   try{
-    const editor=editors.get(id),generation=editor.jobEpoch;
+    const editor=editors.get(id),generation=editor.jobEpoch,locationEpoch=editor.mcpEpoch;
     const result=await request('/home/status?id='+encodeURIComponent(id));if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
     statusChecked=true;editor.info=result.info;editor.commitPending=false;recordJobs(editor,result.jobs);
+    if(editor.mcpAvailable&&!editor.mcpSending&&locationEpoch===editor.mcpEpoch)setMcpLocations(editor,result.locations);
     if(result.visit)void visitFromHelper(editor,epoch,result.visit);
     $('revision').textContent='확정 r'+editor.info.revision+' · 초안 제외';
     // Publish counters before awaiting log, roster or frame requests.
@@ -2269,7 +2270,7 @@ async function refreshStatus(id,epoch){
     }
     if(editor.mcpOpen&&editor.mcpAvailable&&!editor.mcpSending){
       const mcpEpoch=editor.mcpEpoch;const mcp=await request('/home/mcp/status?id='+encodeURIComponent(id));if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
-      if(editor.mcpOpen&&!editor.mcpSending&&editor.mcpEpoch===mcpEpoch)editor.mcpState=mcp;
+      if(editor.mcpOpen&&!editor.mcpSending&&editor.mcpEpoch===mcpEpoch)acceptMcpStatus(editor,mcp);
     }
     const active=activeJob(editor);
     if(editor.conversation.open&&editor.conversation.tab==='logs'&&!$('logs').hidden&&selected===editor.id&&active?.kind==='frame'&&jobLogVersions.get(active.id)!==active.logVersion){
@@ -3030,7 +3031,10 @@ function notifyProjectVisibility(){
   helperCompanions.update();
   // A pack visit resolves a document immediately after selecting its project.
   // Apply visibility in the same turn. New frames receive it again on ready.
-  for(const row of editors.values())row.frame.contentWindow?.setHomeVisibility?.(row.id,row.id===selected);
+  for(const row of editors.values()){
+    if(row.id!==selected&&row.locations)setMcpLocations(row,null);
+    row.frame.contentWindow?.setHomeVisibility?.(row.id,row.id===selected);
+  }
 }
 function closeHelperHover(){clearTimeout(helperHoverTimer);helperHoverTimer=null;helperHoverAnchor=null;const card=$('helper-profile-hover');if(card.matches(':popover-open'))card.hidePopover();card.hidden=true}
 function leaveHelperHover(){clearTimeout(helperHoverTimer);helperHoverTimer=setTimeout(closeHelperHover,250)}
@@ -4002,6 +4006,48 @@ function selectHelper(editor,actor,load=true){
     else editor.helperContextWanted=actor;
   }
 }
+// A proposal is a location for the owner, never a simulated Worker or a
+// personal Helper. Recheck the live grant before either direction of travel.
+function setMcpLocations(editor,next){
+  if(editor.id!==selected||!editor.ready||!(next?.expiresAt>Date.now()))next=null;
+  if(JSON.stringify(editor.locations??null)===JSON.stringify(next))return;
+  clearTimeout(editor.locationTimer);editor.locations=next;
+  if(next)editor.locationTimer=setTimeout(()=>setMcpLocations(editor,null),next.expiresAt-Date.now());
+  publishHelperAssignments(editor);
+}
+function acceptMcpStatus(editor,state){
+  editor.mcpState=state;setMcpLocations(editor,state.locations);
+}
+async function followAssignment(source,target,review=false){
+  const editor=editors.get(selected),epoch=statusEpoch;
+  const current=()=>editor?.ready&&editor.frame.contentWindow===source&&statusEpoch===epoch&&editors.get(selected)===editor;
+  const matches=t=>t.id===target.id&&t.field===target.field;
+  if(!current()||!target?.assignment)return false;
+  if(!target.mcp){
+    const rt=editor.helperState?.runtime;
+    const task=liveWorkerTasks(rt).find(t=>t.task===target.assignment&&workerTaskTargets(t).some(matches));
+    if(!task||!target.controller||workerSupervisor(rt,task)!==target.controller||!mayPinOwner(editor,target.controller))return false;
+    openHelperCard(editor,target.controller);return true;
+  }
+  const active=()=>current()&&editor.locations?.expiresAt>Date.now()&&editor.locations.scopeVersion===target.scopeVersion&&
+    editor.locations.rows.some(t=>matches(t)&&t.assignment===target.assignment&&t.version===target.version);
+  if(!active()||editor.mcpSending||!editor.mcpAvailable)return false;
+  const stamp=editor.mcpEpoch,visit=editor.reviewVisit;
+  let state;
+  try{state=await request('/home/mcp/status?id='+encodeURIComponent(editor.id))}
+  catch{return false}
+  if(!current()||editor.mcpEpoch!==stamp||editor.mcpSending||visit!==editor.reviewVisit)return false;
+  setMcpLocations(editor,state.locations);
+  if(!active())return false;
+  if(review){
+    editor.mcpEpoch++;editor.mcpState=state;
+    showMcpPanel(editor);$('mcp-proposals').value=target.assignment;
+    if($('mcp-proposals').value!==target.assignment)return false;
+    renderMcpPanel(editor);await openWorkerReview(target.assignment,true);
+    if(active()&&editor.mcpOpen&&editor.workerReview?.task===target.assignment)$('mcp-proposals').focus({preventScroll:true});
+  }
+  return true;
+}
 function publishHelperAssignments(editor){
   const rt=editor.helperState?.state==='ready'?editor.helperState.runtime:null,assignments=[];
   const routes=editor.taskPlacements??=new Map();
@@ -4019,6 +4065,10 @@ function publishHelperAssignments(editor){
         ...(editor.localSupervision?{supervisor:rt.helpers?.find(h=>h.helper===workerCard(rt,task))?.name||workerCard(rt,task),
           summary:task.specification?.goal?.slice(0,200)}:{})});
     }
+  }
+  if(editor.locations&&selected===editor.id){
+    for(const row of editor.locations.rows)assignments.push({...row,mcp:true,scopeVersion:editor.locations.scopeVersion,
+      helper:'local-mcp',supervisor:'MCP',status:'awaiting-verification'});
   }
   const tasks=work.filter(reviewableWorker).map(t=>({task:t.task,helper:t.ownerHelper,goal:t.specification.goal}));
   const issueKey=JSON.stringify(tasks);if(editor.ready&&editor.issueKey!==issueKey){editor.issueKey=issueKey;editor.frame.contentWindow.postMessage({kind:'home-issue-worker',id:editor.id,tasks},location.origin)}
@@ -7281,7 +7331,7 @@ async function refreshMcp(editor,review=false){
   // the status request so an early click cannot be silently ignored.
   if(selected===editor.id&&editor.mcpOpen)renderMcpPanel(editor);
   try{
-    editor.mcpState=await request('/home/mcp/status?id='+encodeURIComponent(editor.id));
+    acceptMcpStatus(editor,await request('/home/mcp/status?id='+encodeURIComponent(editor.id)));
     if(review&&editor.workerReview?.mcp){
       if(!editor.mcpState.active){editor.workerReview=null;editor.workerSelection=null}
       else{
@@ -7293,10 +7343,14 @@ async function refreshMcp(editor,review=false){
   }catch(error){status(error.message)}
   finally{editor.mcpSending=false;if(selected===editor.id)renderLocalPanels(editor)}
 }
+function showMcpPanel(editor){
+  editor.mcpOpen=true;editor.helperOpen=false;editor.participantsOpen=false;editor.resourceOpen=false;
+  renderResources(editor);renderLocalPanels(editor);
+}
 $('mcp-toggle').onclick=async()=>{
-  const editor=editors.get(selected);if(!editor?.mcpAvailable)return;editor.mcpOpen=!editor.mcpOpen;
-  if(editor.mcpOpen){editor.helperOpen=false;editor.participantsOpen=false;editor.resourceOpen=false;renderResources(editor)}
-  renderLocalPanels(editor);if(editor.mcpOpen)await refreshMcp(editor);
+  const editor=editors.get(selected);if(!editor?.mcpAvailable)return;
+  if(editor.mcpOpen){editor.mcpOpen=false;renderLocalPanels(editor);return}
+  showMcpPanel(editor);await refreshMcp(editor);
 };
 $('mcp-panel-close').onclick=()=>$('mcp-toggle').click();
 $('mcp-readonly').onchange=()=>{const editor=editors.get(selected);if(editor){editor.mcpReadOnly=$('mcp-readonly').checked;editor.mcpShareStatus=editor.mcpActions=false;editor.mcpAdditional=[];editor.mcpContext=null;renderMcpPanel(editor)}};
@@ -7327,12 +7381,12 @@ $('mcp-minutes').onchange=()=>{const editor=editors.get(selected);if(editor)edit
 $('mcp-grant').onclick=async()=>{
   const editor=editors.get(selected);if(!editor||editor.mcpSending||editor.mcpState?.active)return;
   editor.mcpSending=true;editor.mcpEpoch++;renderMcpPanel(editor);
-  try{editor.mcpState=await request('/home/mcp/grant',{id:editor.id,minutes:editor.mcpMinutes||15,readOnly:editor.mcpReadOnly!==false,shareStatus:!!editor.mcpShareStatus,allowActions:!!editor.mcpActions,context:editor.mcpActions?editor.mcpContext:null,additional:editor.mcpActions&&editor.mcpContext?editor.mcpAdditional:undefined});editor.mcpAdditional=[];editor.mcpShareStatus=editor.mcpActions=false;editor.mcpContext=editor.contextChoices=null;}
+  try{acceptMcpStatus(editor,await request('/home/mcp/grant',{id:editor.id,minutes:editor.mcpMinutes||15,readOnly:editor.mcpReadOnly!==false,shareStatus:!!editor.mcpShareStatus,allowActions:!!editor.mcpActions,context:editor.mcpActions?editor.mcpContext:null,additional:editor.mcpActions&&editor.mcpContext?editor.mcpAdditional:undefined}));editor.mcpAdditional=[];editor.mcpShareStatus=editor.mcpActions=false;editor.mcpContext=editor.contextChoices=null;}
   catch(error){status(error.message)}finally{editor.mcpSending=false;if(selected===editor.id)renderLocalPanels(editor)}
 };
 $('mcp-revoke').onclick=async()=>{
   const editor=editors.get(selected);if(!editor||editor.mcpSending)return;editor.mcpSending=true;editor.mcpEpoch++;
-  try{editor.mcpState=await request('/home/mcp/revoke',{id:editor.id});if(editor.workerReview?.mcp){editor.workerReview=null;editor.workerSelection=null}}
+  try{acceptMcpStatus(editor,await request('/home/mcp/revoke',{id:editor.id}));if(editor.workerReview?.mcp){editor.workerReview=null;editor.workerSelection=null}}
   catch(error){status(error.message)}finally{editor.mcpSending=false;if(selected===editor.id)renderLocalPanels(editor)}
 };
 $('mcp-review-open').onclick=()=>{
@@ -7684,7 +7738,7 @@ $('worker-reject').onclick=async()=>{
     try{
       const next=await request('/home/mcp/reject',{id:editor.id,task:editor.workerReview.task});
       if(!reviewCurrent(editor,visit))return;
-      editor.mcpState=next;editor.workerReview=null;editor.workerSelection=null;
+      editor.mcpEpoch++;acceptMcpStatus(editor,next);editor.workerReview=null;editor.workerSelection=null;
     }
     catch(error){if(reviewCurrent(editor,visit))editor.workerReviewMessage=error.message}
     if(selected===editor.id)renderLocalPanels(editor);return;
@@ -8241,7 +8295,7 @@ window.addEventListener('message',async event=>{
     requestRun(true,{context:event.data.context});
   }
   if(event.data.kind==='home-editor-close'){
-    if(event.data.closed===true){if(editor.mcpAvailable)void request('/home/mcp/revoke',{id:editor.id}).catch(error=>status('MCP 범위 해제 확인 필요: '+error.message));clearTimeout(editor.helperTimer);closeHelperHover();if(helperFormEditor===editor.id){helperFormEditor=null;helperRosterKey='';$('helper-chat-input').removeAttribute('data-owner')}editor.frame.remove();editors.delete(editor.id);helperCompanions.update();homePacks.forget(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}
+    if(event.data.closed===true){if(editor.mcpAvailable)void request('/home/mcp/revoke',{id:editor.id}).catch(error=>status('MCP 범위 해제 확인 필요: '+error.message));clearTimeout(editor.helperTimer);clearTimeout(editor.locationTimer);closeHelperHover();if(helperFormEditor===editor.id){helperFormEditor=null;helperRosterKey='';$('helper-chat-input').removeAttribute('data-owner')}editor.frame.remove();editors.delete(editor.id);helperCompanions.update();homePacks.forget(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}
     else status('미저장 초안 또는 진행 중 작업이 있습니다. 저장 또는 취소 후 닫으세요.');
   }
 });

@@ -1597,7 +1597,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         // The sidebar needs no policy, invitations, permission graph or audit.
         var contacts=slot.Unlocked&&state.LanAvailable?state.ContactSummaries():null;
         var visit=slot.Unlocked?mcp?.PendingVisit(id,state):null;
-        return Results.Json(new{info=state.HomeInfo(),contacts,resourceRevision,visit,jobs=active.Select(job=>job.Info()).ToArray()});
+        return Results.Json(new{info=state.HomeInfo(),contacts,resourceRevision,visit,locations=slot.Unlocked?mcp?.PendingLocations(id,state):null,jobs=active.Select(job=>job.Info()).ToArray()});
     }
     static async Task<(string Text,bool Truncated)> ReadFrameOutput(Job job,StreamReader reader,CancellationTokenSource timeout)
     {
