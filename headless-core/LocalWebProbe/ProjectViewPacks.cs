@@ -8,10 +8,11 @@ using System.Text;
 internal static class ProjectViewPacks
 {
     static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface"];
-    static readonly string[] Functions=["integer-range","integer-offset","integer-scale","language"];
+    static readonly string[] ValuePacks=["integer-range","integer-offset","integer-scale","language"];
+    static readonly string[] Functions=[..ValuePacks,"timing","object-model"];
     static readonly Lazy<(Manifest Pack,string Folder,Dictionary<string,byte[]> Files)[]> Packages=new(()=>Folders.Concat(Functions).Select(folder=>{
         var assembly=typeof(ProjectViewPacks).Assembly;
-        string prefix=(folder is "runtime-base" or "base-ui"?"NativeElementView.packs/":"ProjectPacks.")+folder+"/";
+        string prefix=folder=="object-model"?"PropertyFixture.":(folder is "runtime-base" or "base-ui"?"NativeElementView.packs/":"ProjectPacks.")+folder+"/";
         var files=assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal))
             .ToDictionary(name=>name[prefix.Length..],name=>{
                 using var stream=assembly.GetManifestResourceStream(name)!;
@@ -23,10 +24,10 @@ internal static class ProjectViewPacks
     }).ToArray());
     internal static string[] Contracts=>Packages.Value.Take(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
     internal static string[] Optional=>Packages.Value.Skip(Folders.Length).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
-    internal static void Register(Dictionary<string,byte[]> files,bool functions=false)
+    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false)
     {
         var registry=new StringBuilder();
-        foreach(var (pack,folder,entries) in Packages.Value.Take(functions?Packages.Value.Length:Folders.Length)){
+        foreach(var (pack,folder,entries) in Packages.Value.Take(Folders.Length+(legacyValues?ValuePacks.Length:functions?Functions.Length:0))){
             string dir="packs/"+folder+"/";
             foreach(var (name,bytes) in entries)files.Add(dir+name,bytes);
             registry.Append($"  registry {pack.Namespace} \"{dir}pack.cpack\"; dependency {pack.Namespace} version \"{pack.Version}\";\n");
@@ -36,9 +37,9 @@ internal static class ProjectViewPacks
         string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
         files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports()));
     }
-    internal static string Approval(string name,bool functions=false){
+    internal static string Approval(string name,bool functions=false,bool legacyValues=false){
         var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
-        Register(files,functions);
+        Register(files,functions,legacyValues);
         return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
             path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
     }

@@ -88,7 +88,7 @@ internal sealed partial class TargetCollaborationProbe
                 if(ValueArrayContract.Supports(type)&&ArrayField(key)==type)
                 {
                     var entry=journal.Get(key);
-                    var items=TypedDataCatalog.EffectiveNative(entry.Value)!.Value;
+                    var items=CollectionItems(key,entry.Value)!.Value;
                     _=ValueArrayContract.Decode(type,items);
                     if(!checkOnly)fields[name]=new(name,type,entry.Version,items.Clone());
                     return;

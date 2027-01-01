@@ -28,7 +28,7 @@ internal sealed partial class FunctionCreation
             foreach(var row in doc.RootElement.EnumerateArray()){
                 if(!Shape(row,"id","state","type","x","y","width","format")||
                    StringAt(row,"id") is not {} id||!ScreenName(id)||
-                   StringAt(row,"state") is not {} source||StringAt(row,"type") is not ("int" or "string" or "bool")||
+                   StringAt(row,"state") is not {} source||!StateTypes.Contains(StringAt(row,"type"))||
                    StateName(source,StringAt(row,"type")!)==null||
                    StringAt(row,"format") is not {} fmt||!SafeLabel(fmt)||fmt.Split("{value}").Length!=2||
                    fmt.Replace("{value}","").IndexOfAny(['{','}'])>=0)return null;
@@ -61,7 +61,7 @@ internal sealed partial class FunctionCreation
             var draw=new List<string>();var words=new List<string>();
             foreach(var d in items){
                 var symbol=StateName(d.State,d.Type)!;
-                string v="state_"+symbol;
+                string v=StateText("state_"+symbol,d.Type);
                 var parts=d.Format.Split("{value}");
                 string Data(string field,object value)=>publish?.Invoke(Root(p)+"#label:"+draw.Count+":"+field,value is int?"int":"string",JsonSerializer.SerializeToElement(value))??JsonSerializer.Serialize(value);
                 string word=Data("prefix",parts[0])+"+("+v+")+"+Data("suffix",parts[1]);

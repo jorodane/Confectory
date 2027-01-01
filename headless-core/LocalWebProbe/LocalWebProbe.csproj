@@ -77,6 +77,9 @@
     <EmbeddedResource Include="../../packs/integer-scale/*.cpack;../../packs/integer-scale/*.celem;../../packs/integer-scale/*.csbody">
       <LogicalName>ProjectPacks.integer-scale/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/timing/*.cpack;../../packs/timing/*.celem;../../packs/timing/*.json">
+      <LogicalName>ProjectPacks.timing/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/language/*.cpack;../../packs/language/*.celem;../../packs/language/*.csbody">
       <LogicalName>ProjectPacks.language/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

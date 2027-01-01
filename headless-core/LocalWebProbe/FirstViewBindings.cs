@@ -13,21 +13,30 @@ internal sealed partial class FunctionCreation
     IEnumerable<(string Id,FunctionSignature Signature,PackCall? Provider)> FirstFunctions(Func<RevisionTarget,bool>? visible)
     {
         foreach(var (id,provider) in packCalls.OrderBy(p=>p.Key,StringComparer.Ordinal))
-            if(provider.Frame==null&&!referenceCalls.ContainsKey(id)&&Dependencies(id,visible)!=null)
+            if(!referenceCalls.ContainsKey(id)&&!virtualTables.ContainsKey(id)&&Dependencies(id,visible)!=null)
                 yield return (id,provider.Signature,provider);
         foreach(var (id,fn) in widgetFunctions.OrderBy(p=>p.Key,StringComparer.Ordinal))
-            if(!frameFunctions.ContainsKey(id)&&Dependencies(id,visible)!=null&&
+            if(Dependencies(id,visible)!=null&&
                fn.Signature.Args.All(a=>Primitive(a.Type)||composed.ContainsKey(id)&&ValueArrayContract.Supports(a.Type)))
                 yield return (id,fn.Signature,null);
     }
     object[] FirstContracts(Func<RevisionTarget,bool> visible)=>FirstFunctions(visible).Select(f=>(object)new{
         id=f.Id,signature=f.Signature.Format(),packVersion=f.Provider?.Version,targets=f.Provider?.Targets,
+        frame=(f.Provider??frameFunctions.GetValueOrDefault(f.Id))?.Frame,
         inputs=f.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
         outputs=f.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),result=f.Signature.Return
     }).ToArray();
 
+    // Expose only previously admitted state declarations, never arbitrary
+    // object IDs or drafts. Names are local to this one declaration.
+    bool StateVisible(string id,Func<RevisionTarget,bool> visible)=>
+        visible(new(id,"Initial"))&&visible(new(id,"State"))&&visible(new(id,"Type"));
+    object[] FirstStates(Func<RevisionTarget,bool> visible)=>instances
+        .Where(row=>!Archived(row.Key)&&StateVisible(row.Key,visible))
+        .Select(row=>(object)new{id=row.Key,name=row.Value.Label+" ["+row.Value.Id+"]",type=row.Value.Type}).ToArray();
+
     internal bool VisibleFirstPanel(Panel p,Func<RevisionTarget,bool> visible)=>
-        p.Wiring!=null?p.Buttons.All(b=>FirstFunctions(visible).Any(f=>f.Id==b.Function)):
+        p.Wiring!=null?instances.Keys.All(id=>Archived(id)||StateVisible(id,visible))&&p.Buttons.All(b=>FirstFunctions(visible).Any(f=>f.Id==b.Function)):
         p.Buttons is [var first]&&FirstActions(visible).Contains((first.Function,first.Input,p.ExistingSignature!));
 
     RevisionChange[]? FirstPanelPlan(Panel p,FirstWiring wiring,Func<RevisionTarget,bool> contains,RevisionValue entry)
@@ -38,7 +47,9 @@ internal sealed partial class FunctionCreation
         var namesUsed=new HashSet<string>(StringComparer.Ordinal){p.Screen};
         if(!namesUsed.Add(p.State))return null;
         var slots=new Dictionary<string,(string Id,string Type,string Symbol)>(StringComparer.Ordinal){
-            [p.State]=(Root(p),"int",p.State)};
+            [p.State]=(Root(p),p.Type,p.State)};
+        foreach(var (id,prior) in instances)
+            if(!Archived(id)&&contains(new(id,"Initial")))slots.Add(id,(id,prior.Type,Symbol(prior)));
         List<RevisionChange> stateRows=[];
         foreach(var state in wiring.States){
             if(state==null||!namesUsed.Add(state.Id)||StatePlan(state,contains,_=>entry) is not {} plan)return null;
@@ -58,8 +69,9 @@ internal sealed partial class FunctionCreation
                !Keys.Contains(b.Key)||b.Input!=""||b.Expression!=""||b.Literals!=null||
                binding.ValueKind!=JsonValueKind.Object||StringAt(binding,"$ref")!=b.Function||
                !FirstFunctions(null).Any(f=>f.Id==b.Function)||i==0&&StringAt(binding,"signature")!=p.ExistingSignature||
-               binding.EnumerateObject().Any(x=>x.Name is not ("$ref" or "signature" or "packVersion" or "arguments" or "outputs" or "result")))return null;
+               binding.EnumerateObject().Any(x=>x.Name is not ("$ref" or "signature" or "packVersion" or "arguments" or "outputs" or "result" or "frameContract" or "cancelOnRepeat" or "cancelAfterMilliseconds" or "waitMilliseconds" or "enabledWhen")))return null;
             var call=JsonSerializer.SerializeToNode(binding)!.AsObject();
+            if(call.ContainsKey("enabledWhen")&&!Expand(call,"enabledWhen"))return null;
             if(!Expand(call,"result")||call["arguments"] is not JsonArray args)return null;
             foreach(var input in args)
                 if(input is not JsonObject arg||arg.ContainsKey("source")&&!Expand(arg,"source"))return null;

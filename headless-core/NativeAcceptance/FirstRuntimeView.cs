@@ -7,7 +7,8 @@ sealed partial class Scenarios
 {
     public Task FirstRuntimeView()=>FirstRuntimeView(false);
     public Task FirstPackView()=>FirstRuntimeView(true);
-    async Task FirstRuntimeView(bool typed)
+    public Task FirstObjectView()=>FirstRuntimeView(false,true);
+    async Task FirstRuntimeView(bool typed,bool objects=false)
     {
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
@@ -28,7 +29,7 @@ sealed partial class Scenarios
                 That(!Directory.Exists(source)&&!Directory.Exists(store),"Opening Home created a project");
                 await p.PointerClick(card+".querySelector('summary')");
                 await p.PointerClick(card+".querySelector('[data-project-packs]')");
-                if(typed)await p.PointerClick(card+".querySelector('[data-function-packs]')");
+                if(typed||objects)await p.PointerClick(card+".querySelector('[data-function-packs]')");
             }
             await p.PointerClick(card+".querySelector('[data-open-project]')");
             await p.Wait(model+"?.ready===true",60);
@@ -68,26 +69,45 @@ sealed partial class Scenarios
             const string stage="workspace_stage_widget";
             if(typed){
                 var spec=(await List())["blankPanel"]!;
+                That(spec["stateTypes"]!.AsArray().Any(t=>t.S()=="int[]")&&spec["widgetButtonCounts"]!.AsArray().Any(n=>n.I()==4),
+                    "Missing value arrays or layout capacity");
+                var create=new{scopeId,projectId,revision=0,root=spec["entry"].S(),id="Axis",label="Axis",type="int",initial=15};
+                await client.Tool("workspace_stage_state",create with{type="object"},true);
+                await Review(await client.Tool("workspace_stage_state",create),1);
+                spec=(await List())["blankPanel"]!;
+                string axis=spec["states"]!.AsArray().Single()!["id"].S();
                 JsonNode Contract(string id)=>spec["functions"]!.AsArray().Single(f=>f!["id"].S()==id)!;
                 var format=Contract("Confectory.Language::NumberText");
                 var hit=Contract("Confectory.BaseUI::RoundedHit");
+                var delay=Contract("Confectory.Timing::DelayValue");
+                var wait=new JsonObject{["$ref"]=delay["id"].S(),["signature"]=delay["signature"].S(),["packVersion"]=delay["packVersion"].S(),
+                    ["frameContract"]=delay["frame"]!["contract"].S(),["cancelOnRepeat"]=true,
+                    ["arguments"]=JsonNode.Parse(J(new object[]{new{name="amount",literal=21},new{name="milliseconds",literal=1400}})),
+                    ["result"]="Length"};
                 var number=new JsonObject{["$ref"]=format["id"].S(),["signature"]=format["signature"].S(),["packVersion"]=format["packVersion"].S(),
                     ["arguments"]=JsonNode.Parse(J(new object[]{new{name="number",literal=123456},new{name="locale",literal="ko"}})),
                     ["result"]="Text",["outputs"]=JsonNode.Parse(J(new[]{new{name="length",state="Length"}}))};
                 var inside=new JsonObject{["$ref"]=hit["id"].S(),["signature"]=hit["signature"].S(),["packVersion"]=hit["packVersion"].S(),
-                    ["arguments"]=JsonNode.Parse(J(new object[]{new{name="bounds",literal=new[]{0,0,30,30}},new{name="radius",literal=2},
-                        new{name="x",source="Length"},new{name="y",literal=15}})),["result"]="Inside"};
-                var draft=new{scopeId,projectId,revision=0,entry=spec["entry"].S(),screen="Meter",state="Length",type="int",initial=3,
-                    states=new object[]{new{id="Text",label="Text",type="string",initial="-"},new{id="Inside",label="Inside",type="bool",initial=false}},
-                    buttons=new[]{new{id="Format",label="Format",key="Enter",binding=number},new{id="Check",label="Check",key="Space",binding=inside}}};
-                await client.Tool(stage,draft with{revision=1},true);
+                    ["arguments"]=JsonNode.Parse(J(new object[]{new{name="bounds",source="Bounds"},new{name="radius",literal=2},
+                        new{name="x",source="Length"},new{name="y",source=axis}})),["result"]="Inside"};
+                var draft=new{scopeId,projectId,revision=1,entry=spec["entry"].S(),screen="Meter",state="Length",type="int",initial=3,
+                    states=new object[]{new{id="Text",label="Text",type="string",initial="-"},new{id="Inside",label="Inside",type="bool",initial=false},
+                        new{id="Bounds",label="Bounds",type="int[]",initial=new[]{0,0,30,30}}},
+                    buttons=new[]{new{id="Format",label="Format",key="Enter",binding=number},new{id="Check",label="Check",key="Space",binding=inside},
+                        new{id="Wait",label="Wait",key="KeyA",binding=wait}}};
+                await client.Tool(stage,draft with{revision=0},true);
                 foreach(var path in new[]{("signature","bad"),("packVersion","wrong"),("result","Missing"),("result","Inside")}){
                     var copy=number.DeepClone().AsObject();copy[path.Item1]=path.Item2;
                     await client.Tool(stage,draft with{buttons=[draft.buttons[0] with{binding=copy},draft.buttons[1]]},true);
                 }
-                var wrong=inside.DeepClone().AsObject();wrong["arguments"]![0]!["literal"]![2]="30";
+                var wrong=inside.DeepClone().AsObject();wrong["arguments"]![0]!["source"]="Length";
                 await client.Tool(stage,draft with{buttons=[draft.buttons[0],draft.buttons[1] with{binding=wrong}]},true);
-                await Review(await client.Tool(stage,draft),1);
+                wrong=inside.DeepClone().AsObject();wrong["arguments"]![3]!["source"]="Foreign::Axis";
+                await client.Tool(stage,draft with{buttons=[draft.buttons[0],draft.buttons[1] with{binding=wrong}]},true);
+                var invalid=wait.DeepClone().AsObject();invalid["frameContract"]="changed";
+                await client.Tool(stage,draft with{buttons=[draft.buttons[0],draft.buttons[1],draft.buttons[2] with{binding=invalid}]},true);
+                await client.Tool(stage,draft with{states=[draft.states[0],draft.states[1],new{id="Bounds",label="Bounds",type="int[]",initial=new object[]{0,0,"30",30}}]},true);
+                await Review(await client.Tool(stage,draft),2);
             }else{
                 var catalog=await List();var declaration=catalog["declareFunction"]!;
                 await Review(await client.Tool(declaration["operation"].S(),new{scopeId,projectId,revision=0,site=declaration["site"].S(),
@@ -103,7 +123,7 @@ sealed partial class Scenarios
             }
             var widget=(await List())["widget"]!;
             string root=widget["root"].S();
-            That(Frames(store).Count==(typed?1:2)&&widget["controls"]!.AsArray().Count==(typed?2:1),"Wrong initial View");
+            That(Frames(store).Count==2&&widget["controls"]!.AsArray().Count==(typed?3:1),"Wrong initial View");
             var jobs=new HashSet<string>();
             async Task<string[]> Build(){
                 await p.Wait("!"+UI("build")+".disabled");await p.PointerClick(UI("build"));
@@ -119,25 +139,41 @@ sealed partial class Scenarios
                 return Directory.GetFiles(dir,"*.dll").Select(file=>Path.GetFileName(file)+"="+
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
-            var before=await Build();
-            if(typed){
-                string id=widget["controls"]![0]!["id"].S();
-                var top=await client.Tool("workspace_read",new{scopeId,projectId,id,field="Y"});
-                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,
-                    changes=new[]{new{id,field="Y",version=top["version"].I(),value=90}}}),2,false);
-                That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Position rebuilt code");
-                Console.WriteLine("SCREEN Y 100 → 90, same DLLs, compile/link 0");
+            if(objects){
+                await WireReceiver(client,scopeId,projectId,widget,Review);
+                That((await Build()).Length>0,"Missing receiver build");
             }
-            var field=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
-            await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=2,
-                changes=new[]{new{id=root,field="Initial",version=field["version"].I(),value=5}}}),3,false);
-            That(before.Length>0&&before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Data change rebuilt code");
-            Console.WriteLine("SCREEN Initial 3 → 5, same "+before.Length+" DLLs, compile/link 0");
+            else{
+                var before=await Build();
+                if(typed){
+                    string id=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="Enter")!["id"].S();
+                    var top=await client.Tool("workspace_read",new{scopeId,projectId,id,field="Y"});
+                    await Review(await client.Tool("workspace_stage",new{scopeId,projectId,
+                        changes=new[]{new{id,field="Y",version=top["version"].I(),value=90}}}),3,false);
+                    That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Position rebuilt code");
+                    Console.WriteLine("SCREEN Y 80 → 90, same DLLs, compile/link 0");
+                }
+                var field=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
+                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=typed?3:2,
+                    changes=new[]{new{id=root,field="Initial",version=field["version"].I(),value=5}}}),typed?4:3,false);
+                That(before.Length>0&&before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Data change rebuilt code");
+                Console.WriteLine("SCREEN Initial 3 → 5, same "+before.Length+" DLLs, compile/link 0");
+                if(typed){
+                    string bounds=widget["states"]!.AsArray().Single(s=>s!["type"].S()=="int[]")!["id"].S();
+                    var a=await client.Tool("workspace_read",new{scopeId,projectId,id=bounds,field="Initial"});
+                    That(a["collection"]!["items"]!.AsArray().Count==4,"Missing array state");
+                    await client.Tool("workspace_stage",new{scopeId,projectId,changes=new[]{new{id=bounds,field="Initial",version=a["version"].I(),value=new object[]{0,"0",20,20}}}},true);
+                    await Review(await client.Tool("workspace_stage",new{scopeId,projectId,
+                        changes=new[]{new{id=bounds,field="Initial",version=a["version"].I(),value=new[]{0,0,20,20}}}}),5,false);
+                    That(before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Array rebuilt code");
+                    Console.WriteLine("SCREEN array whole-field replacement, same DLLs, compile/link 0");
+                }
+            }
             await host.GracefulQuit();
         }
         await using(var host=await StartHome(config,environment:env))
         await using(var p=await Open(host,false)){
-            await p.Wait(model+".info.revision===3&&"+model+".playerAvailable");
+            await p.Wait(model+".info.revision==="+(objects?8:typed?5:3)+"&&"+model+".playerAvailable");
             await p.PointerClick(UI("run"));
             await p.Wait(model+".jobs.some(j=>j.state==='awaiting-approval')",90);
             string job=(await p.Eval(model+".jobs.find(j=>j.state==='awaiting-approval').id")).S();
@@ -155,10 +191,14 @@ sealed partial class Scenarios
                 await game.Wait("job.frame.inputAck==="+seq+"&&(()=>{const data=canvas.getContext('2d').getImageData(0,0,480,1).data;let w=0;while(w<480&&data[w*4]===32&&data[w*4+1]===208)w++;return w==="+(score*8)+"})()",25);
                 Console.WriteLine("SCREEN Play "+seq+" = "+score);
             }
-            await Score(0,5);await game.KeyPress("Enter","Enter",13);await Score(1,typed?7:9);
+            await Score(0,objects?3:5);await game.KeyPress("Enter","Enter",13);await Score(1,objects?20:typed?7:9);
             if(typed){
                 await game.KeyPress(" ","Space",32);
                 await Score(2,7);
+                await game.KeyPress("a","KeyA",65);await Score(3,7);
+                await game.KeyPress("a","KeyA",65);await Score(4,7);
+                await Task.Delay(1600);await Score(4,7);
+                await game.KeyPress("a","KeyA",65);await Score(5,21);
             }
             await game.Capture(Path.Combine(tools.Evidence,"function-screen.png"));
             Console.WriteLine("SCREEN closing player");
@@ -167,9 +207,52 @@ sealed partial class Scenarios
             await p.Wait(model+".jobs.some(j=>j.id==="+J(job)+"&&j.state==='completed')");
             That(!(await browser.Send("Target.getTargets"))["targetInfos"]!.AsArray().Any(t=>t!["targetId"].S()==player),"Play window stayed open");
             Console.WriteLine("SCREEN player closed and Home completed");
-            That(Frames(store).Count==3,"Play mutated data");
+            That(Frames(store).Count==(objects?8:typed?5:3),"Play mutated data");
             await host.GracefulQuit();
         }
-        pass(typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+        pass(objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+    }
+
+    static async Task WireReceiver(NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
+        Func<JsonNode,int,bool,Task> review)
+    {
+        Task<JsonNode> Inspect(string id)=>client.Tool("workspace_inspect",new{scopeId,projectId,id});
+        async Task<JsonNode> Widget()=>(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
+        string root=widget["root"].S(),ns=root.Split("::")[0]+"::",owner=ns+"Actor";
+        await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=2,schema="Stats",name="Actor",
+            fieldTypes=new{Count="int"},values=new{Count=91}}),3,true);
+        var target=(await Inspect(owner))["referenceTarget"]!;
+        var link=new JsonObject{["$ref"]=owner};
+        await review(await client.Tool("workspace_stage_object",new{scopeId,projectId,revision=3,schema="Group",name="Team",
+            fieldTypes=new{Member=target["type"].S(),Roster=target["listType"].S()},values=new{Member=link,Roster=new[]{link,link}}}),4,true);
+        async Task<JsonNode> Offers()=>(await Inspect(owner))["referenceAuthoring"]??throw new IOException("Object provider absent");
+        var site=(await Offers())["site"].S();
+        Task<JsonNode> Declare(int revision,string name,object reference,bool refused=false)=>
+            client.Tool("workspace_stage_function",new{scopeId,projectId,revision,site,name,reference},refused);
+        await review(await Declare(4,"Spawn",new{operation="supply",owner,schema=ns+"Stats",field="Count",initial=17}),5,true);
+        var port=(await Offers())["receivers"]!.AsArray().Single()!;
+        var read=new{operation="read",owner,schema=ns+"Stats",field="Count",supplier=port["supplier"].S(),
+            fieldHash=port["fieldHash"].S(),version=port["version"].S()};
+        await Declare(5,"Points",read with{fieldHash="stale"},true);
+        await Declare(5,"Points",read with{owner=ns+"Team"},true);
+        await review(await Declare(5,"Points",read),6,true);
+        var graph=await Widget();
+        var reader=graph["readers"]!.AsArray().Single()!;
+        var add=graph["functions"]!.AsArray().Single(x=>x!["id"].S()=="Confectory.IntegerOffset::Apply")!;
+        var cells=new object[]{
+            new{cell="step_points",id=reader["id"].S(),signature=reader["signature"].S(),
+                parameters=new[]{new{name="current",type="int"}},arguments=new{}},
+            new{cell="step_total",id=add["id"].S(),signature=add["signature"].S(),packVersion=add["packVersion"].S(),
+                arguments=new{amount=new{input="current"},step=new{node="step_points"}}}};
+        await review(await client.Tool("workspace_stage_function",new{scopeId,projectId,revision=6,
+            site=root,name="Total",type="int",calls=cells}),7,true);
+        var total=(await Widget())["functions"]!.AsArray().Single(x=>x!["id"].S()==ns+"Total")!;
+        var button=graph["controls"]!.AsArray().Single()!;
+        var action=new JsonObject{["$ref"]=total["id"].S(),["signature"]=total["signature"].S(),
+            ["arguments"]=JsonNode.Parse(J(new[]{new{name="current",source=root}})),["result"]=root};
+        await review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=7,
+            changes=new[]{new{id=button["id"].S(),field="Action",version=button["version"].I(),value=action}}}),8,true);
+        That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Count"}))["value"].I()==91,
+            "Supplier changed confirmed object data");
     }
 }

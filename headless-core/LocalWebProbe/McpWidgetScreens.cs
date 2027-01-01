@@ -42,7 +42,7 @@ internal sealed partial class FunctionCreation
                 fn.Signature.Return!="int"||fn.Signature.Args.Count!=1||fn.Signature.Args[0].Type!="int")return null;
             controls.Add(new(spec.Id,spec.Label,spec.Key,fn.Name,fn.Signature.Args[0].Name,""));
         }
-        return new(Anchor,d.Id,d.Id,"int",d.Initial,controls.ToArray(),true);
+        return new(Anchor,d.Id,d.Id,"int",JsonSerializer.SerializeToElement(d.Initial),controls.ToArray(),true);
     }
     IEnumerable<RevisionChange> PageRows(Panel p,int index,ScreenDefinition d)
     {
@@ -121,9 +121,9 @@ internal sealed partial class FunctionCreation
         var caption=new System.Text.StringBuilder();
         void Variable(string id,string name,string type,string? label){
             vars.AppendLine(type+" state_"+name+"="+initialize(id)+";");
-            if(label!=null)caption.Append("+"+Q(" / "+label+" = ")+"+state_"+name);
+            if(label!=null)caption.Append("+"+Q(" / "+label+" = ")+"+"+StateText("state_"+name,type));
         }
-        foreach(var page in docs)Variable(Root(page),DefaultSymbol(page),"int",null);
+        foreach(var page in docs)Variable(Root(page),DefaultSymbol(page),page.Type,null);
         foreach(var (id,d) in instances)if(!Archived(id))Variable(id,Symbol(d),d.Type,d.Label==d.Id?d.Id:d.Label+" ["+d.Id+"]");
         foreach(var link in bindings.Where(b=>b.Source==null))
             Variable(Control(installed!,link.Button),link.State,link.Type,link.State);
@@ -189,8 +189,8 @@ internal sealed partial class FunctionCreation
         int[] owners={ {{string.Join(",",buttons.Select(x=>x.n))}} };
         int[] positions={ {{string.Join(",",buttons.Select(x=>Data(x.id,"Y","int")))}} };
         int[] heights={ {{string.Join(",",buttons.Select(x=>x.height))}} };
-        int Current()=>page switch { {{Each(p=>"state_"+DefaultSymbol(p))}}, _=>throw new InvalidOperationException() };
-        string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = ")))}}, _=>"" })+Current(){{caption}}{{display.Extra}};
+        int Current()=>page switch { {{Each(p=>p.Type=="int"?"state_"+DefaultSymbol(p):"0")}}, _=>throw new InvalidOperationException() };
+        string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = "))+"+"+StateText("state_"+DefaultSymbol(p),p.Type))}}, _=>"" }){{caption}}{{display.Extra}};
         string Label(int i)=>i switch { {{string.Join(",",labels.Select((s,i)=>i+" => "+s))}}, _=>"" };
         string Legend(){
             string line="";

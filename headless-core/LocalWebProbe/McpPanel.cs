@@ -12,7 +12,7 @@ internal sealed partial class FunctionCreation
     static JsonElement ButtonFunction(Button button)=>JsonSerializer.SerializeToElement(new{
         parameters=new[]{button.Input}.Concat((button.Literals??[]).Select(x=>x.Name)).Select(name=>new{name,type="int"}),
         returns="int",source="return "+button.Expression+";" });
-    internal sealed record Panel(string Entry,string Screen,string State,string Type,int Initial,Button[] Buttons,
+    internal sealed record Panel(string Entry,string Screen,string State,string Type,JsonElement Initial,Button[] Buttons,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Widget=false,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ExistingSignature=null,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FirstWiring? Wiring=null);
@@ -68,16 +68,16 @@ internal sealed partial class FunctionCreation
         }
     }
     internal object PanelSpec(Func<RevisionTarget,bool> visible)=>new{entry=Anchor,
-        functions=FirstContracts(visible),stateLimit=managed==null?StateLimit-instances.Count:0,
-        wiring="For one or two buttons use binding {$ref, signature, packVersion for packs, arguments, result, outputs if declared}. Use local state names in source/result/state. Optional states [{id,label,type,initial}].",
-        actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?new[]{1,2}:null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
+        functions=FirstContracts(visible),states=FirstStates(visible),stateTypes=StateTypes,stateLimit=managed==null?StateLimit-instances.Count:0,
+        wiring="For typed buttons up to widgetButtonCounts use binding {$ref, signature, packVersion for packs, arguments, result, outputs if declared}. Use local names or confirmed states[].id in source/result/state. For async bindings use frameContract from frame.contract and optional cancelOnRepeat or cancelAfterMilliseconds only for cooperative calls. Optional states [{id,label,type,initial}].",
+        actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?Enumerable.Range(1,InitialCapacity).ToArray():null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
         names="[A-Z][a-z0-9]{0,31} distinct within screen",input="[a-z][A-Za-z0-9_]{0,31}",
         expression="Named int inputs -> int. Decimal integers, (), + - * comparisons, bool tests and ?: only.",
-        widgetInputs=ProjectWidgetScope?"workspace_stage_widget: use one or two buttons. Start with one to add existing project or pack actions via workspace_stage_button after approval. input reads state. Put editable numeric settings in buttons[].literals as [{name,literal}] (1-3 unique extra int32 arguments). Use their names in expression. After approval edit widget.controls[].binding.arguments via workspace_stage or Home.":null,
+        widgetInputs=ProjectWidgetScope?"workspace_stage_widget: use widgetButtonCounts for typed bindings or one or two inline buttons. Start with one to add existing project or pack actions via workspace_stage_button after approval. input reads state. Put editable numeric settings in buttons[].literals as [{name,literal}] (1-3 unique extra int32 arguments). Use their names in expression. After approval edit widget.controls[].binding.arguments via workspace_stage or Home.":null,
         imports=PanelImports};
     internal RevisionChange[]? PanelPlan(Panel panel,Func<RevisionTarget,bool> contains,RevisionValue entry)
     {
-        if(!EmptyPanel(entry)||panel.Entry!=Anchor||panel.Type!="int"||panel.Buttons is not {Length:1 or 2}||
+        if(!EmptyPanel(entry)||panel.Entry!=Anchor||!StateInitial(panel.Type,panel.Initial)||panel.Wiring==null&&panel.Type!="int"||panel.Buttons is not {Length:>=1 and <=InitialCapacity}||panel.Wiring==null&&panel.Buttons.Length>2||
             (!panel.Widget&&panel.Buttons.Length!=2)||panel.Buttons.Any(b=>b==null||(panel.Widget&&b.Id=="Viewport"))||
             panel.Buttons.Select(b=>b.Key).Distinct().Count()!=panel.Buttons.Length)return null;
         if(panel.Wiring!=null)return FirstPanelPlan(panel,panel.Wiring,contains,entry);
@@ -209,7 +209,7 @@ internal sealed partial class FunctionCreation
         var a=panel.Buttons[0];var b=panel.Buttons[1];
         Binding[] prepareLayout(Binding[] links)=>initialize==null?links:links.Select(b=>b with{Initial=null}).ToArray();
         string Dispatch(int index,string state)=>routes?[index]??state+"=calls."+panel.Buttons[index].Function+".Invoke("+state+");";
-        string spec=tops==null?JsonSerializer.Serialize(panel):JsonSerializer.Serialize(new{panel=initialize==null?panel:panel with{Initial=0},tops});
+        string spec=tops==null?JsonSerializer.Serialize(panel):JsonSerializer.Serialize(new{panel=initialize==null?panel:panel with{Initial=JsonSerializer.SerializeToElement(0)},tops});
         string top=tops==null?"h*(i+1)/3":$"((i==0?{tops[0]}:{tops[1]})*(h-54)/246)";
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string more="",keys="",labels="",ids="",cases="",summary="",lines="",height="54",offset="15",count="2";
@@ -243,7 +243,7 @@ internal sealed partial class FunctionCreation
         var guard=ButtonGuard(enabledStates);
         string draw=lines.Length==0?"Text(labels[i],"+top+"+15);":lines;
         return (tops==null?Header+spec:"// widget-document-v1 compiled")+"\n"+($$"""
-        {{more}}{{guard.Source}}int state_{{panel.State}} = {{initialize?.Invoke(Root(panel))??panel.Initial.ToString(System.Globalization.CultureInfo.InvariantCulture)}};
+        {{more}}{{guard.Source}}int state_{{panel.State}} = {{initialize?.Invoke(Root(panel))??panel.Initial.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture)}};
         var keys=new[]{ {{Q(a.Key)}}, {{Q(b.Key)}}{{keys}} };
         var labels=new[]{ {{Q(a.Key+"  "+a.Label)}}, {{Q(b.Key+"  "+b.Label)}}{{labels}} };
         string Caption()=>{{Q(panel.Screen+"  /  "+panel.State+" = ")}}+state_{{panel.State}}{{summary}};

@@ -450,6 +450,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     createTarget: (target,value) => rigAssets?.Initial(creation,target,value)==true||functions?.PrivateSlots?.Shape(target,value)==true||typedData?.OwnedTrees?.Shape(target,value)==true||presentation.JournalLabel(target,value)||presentation.Valid(target,value)||projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true||semantic?.JournalGroupShape(target,value)==true, onApplied: commit=>{rigAssets?.Observe(commit);projectConfig?.ObserveApplied(commit);if(projectConfig is not null&&commit.Changes.Any(change=>projectConfig.IsReusable(change.Target)))blueprints.SyncReusable(projectConfig.Reusable.Select(row=>row.Value));catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit,presentation.IsDisplayReceipt(commit));contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);functions?.PrivateSlots?.ObserveApplied(commit);blueprints.ObserveApplied(commit,presentation.IsDisplayReceipt(commit));semantic?.ObserveApplied(commit);if(typedData?.OwnedTrees?.ObserveApplied(commit,presentation.IsDisplayReceipt(commit))!=true)typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);presentation.ObserveDeclarations(commit,creation,functions);presentation.ObserveContracts(commit);presentation.ObserveGraph(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>functions?.PortGraphTouch(commit,target)==true||functions?.PrivateSlots?.AllowsTouch(commit,target)==true||typedData?.OwnedTrees?.AllowsTouch(commit,target)==true||typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target)||creation?.AllowsGroupedTouch(commit,target)==true,
                     checkpoint:checkpoint?.Input,fastCheckpointReceipt:FastReceipt,fastCheckpointApplied:commit=>{blueprints.ObserveApplied(commit);typedData?.OwnedTrees?.ObserveApplied(commit,false);},checkpointStatus:checkpoint?.Status??checkpointStatus,validateUnmaterializedWorkerDependency:presentation.WorkerVirtualCompoundDependency,
                     projectedContract:(frame,state)=>functions?.Adoption(frame,state)==true,
+                    expandedDeclaration:frame=>functions?.UsesExistingAction(frame)==true,
                     exactWorkerBundle:(frame,state)=>functions?.Adoption(frame,state)==true?true:functions?.IsRewire(frame.Changes[0].Target)==true?functions.ExactRewire(frame,state):functions?.ValidPanel(frame,state)==true||contracts?.ReviewedModule(frame,state)==true,
                     declarationDefault:frame=>functions?.DisplayDefault(frame));
                 }
@@ -3017,6 +3018,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 basis.Dependencies==null&&delta.Projection==null&&JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&
                 TypedDataCatalog.FixedShape(delta.After)&&MemberChange(target,TypedDataCatalog.NativeText(delta.After),out var list)&&
                 JsonElement.DeepEquals(list,delta.After);
+        if(externalMcp&&StateCollection(target))
+            return CanReplaceCollection(target)&&basis.Type==descriptors[target].Type&&Version(target)==basis.Version&&
+                basis.Source==null&&basis.Dependencies==null&&delta.Projection==null&&
+                JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&!JsonElement.DeepEquals(basis.Before,delta.After)&&Valid(target,delta.After);
         if(externalMcp&&basis.Type==TypedDataCatalog.Type&&(CollectionType(target)!=null||ListField(target)))
         {
             if(Version(target)!=basis.Version||basis.Source!=null||basis.Dependencies!=null||
@@ -3187,7 +3192,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     bool McpTargetVisible(Role role,RevisionTarget target,bool allowManaged=false)=>!DirectMedia(target)&&
         !(!allowManaged&&target.FieldId=="Action"&&journal.Contains(target)&&FunctionCreation.IsManagedCall(journal.Get(target).Value))&&!(target.FieldId=="SourceImage"&&Widgets?.IsSprite(target.ObjectId)==true)&&role.Read.Contains(target.ObjectId)&&CatalogContains(target.ObjectId)&&semantic?.Retired(target.ObjectId)!=true&&
         journal.Contains(target)&&CanReadField(role,target)&&creation?.Available(target,journal)!=false&&
-        descriptors.TryGetValue(target,out var field)&&(field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference" or AuthoredSourceTarget.Type or TypedDataCatalog.Type or OverlayCompound.Type||field.Type==ContractAuthoring.AttachmentType&&MenuOwner(role)||McpReferenceField(role,target)||VisibleList(role,target));
+        descriptors.TryGetValue(target,out var field)&&(field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference" or AuthoredSourceTarget.Type or TypedDataCatalog.Type or OverlayCompound.Type||StateCollection(target)||field.Type==ContractAuthoring.AttachmentType&&MenuOwner(role)||McpReferenceField(role,target)||VisibleList(role,target));
     bool McpMetadataAllowed(RevisionTarget target)
     {
         var role=roles[Tokens["writerA"]];
@@ -3339,7 +3344,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 throw new InvalidOperationException("Propose independent scalar edits separately");
             string worker=Guid.NewGuid().ToString("N");
             // Preserve typed JSON across Home Review. The single scalar path edits a text box.
-            bool collection=deltas[0].Target.Type==TypedDataCatalog.Type||typedData?.ListReference(deltas[0].Target.Type)==true;
+            var first=deltas[0].Target;
+            bool collection=StateCollection(new(first.Id,first.Field))||first.Type==TypedDataCatalog.Type||typedData?.ListReference(first.Type)==true;
             return new("mcp-"+worker,worker,"local-mcp",deltas[0],"awaiting-verification",
                 collection||deltas.Count>1?deltas.ToArray():null,ExternalMcp:true){Atomic=referenceGroup||collection};
         }
@@ -4531,7 +4537,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 {
                     if(FullRole(recipient.Role))
                         Emit(recipient,change.Target,new{kind="committed",proposal=p.Id,id=change.Target.ObjectId,field=change.Target.FieldId,saved.Version,saved.Value,
-                            previousValue=AuthoredList(change.Target)!=null?PriorAuthoredList(recipient.Role,change.Target):(CollectionType(change.Target)!=null||ListField(change.Target))?typedData!.Previous(change.Target):null,canWrite=MayWrite(recipient,change.Target),participant=author.Role.Name,revision=commit.Revision});
+                            previousValue=AuthoredList(change.Target)!=null?PriorAuthoredList(recipient.Role,change.Target):(!StateCollection(change.Target)&&CollectionType(change.Target)!=null||ListField(change.Target))?typedData!.Previous(change.Target):null,canWrite=MayWrite(recipient,change.Target),participant=author.Role.Name,revision=commit.Revision});
                     else Emit(recipient,change.Target,new{kind="scope-refresh",id=change.Target.ObjectId});
                 }
             }

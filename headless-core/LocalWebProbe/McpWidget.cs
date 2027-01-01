@@ -26,7 +26,7 @@ internal sealed partial class FunctionCreation
     {
         if(Archived(target.ObjectId))return false;
         if(instances.TryGetValue(target.ObjectId,out var state))
-            return target.FieldId=="Initial"&&InitialValue(state.Type,value);
+            return target.FieldId=="Initial"&&StateInitial(state.Type,value);
         if(!WidgetSchemas.TryGetValue(target.ObjectId,out var kind))return false;
         if(target.FieldId=="Action"&&Navigation(value) is {} dest)return AllPages().Any(page=>Root(page)!=dest&&PageButtons(page).Any(b=>Control(page,b)==target.ObjectId));
         if(target.FieldId=="Action"&&value.ValueKind==JsonValueKind.Object&&
@@ -34,7 +34,7 @@ internal sealed partial class FunctionCreation
                 PageButtons(page).Any(btn=>Control(page,btn)==target.ObjectId)))return false;
         if(kind==WidgetLayouts.Panel)return target.FieldId switch{
             DisplayField=>Displays(value)!=null,
-            "Initial"=>value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out _),
+            "Initial"=>StateInitial(ValueType(target.ObjectId),value),
             "DocumentTitle"=>value.ValueKind==JsonValueKind.String&&WidgetLayouts.ValidDocumentTitle(value.GetString())&&
                 value.GetString()!.IndexOfAny(['\u2028','\u2029'])<0,_=>false};
         return kind==WidgetLayouts.Button&&(target.FieldId switch{
@@ -110,9 +110,9 @@ internal sealed partial class FunctionCreation
             yield return Item(id,"Id",i+1);
             yield return Item(id,"Order",i);
             yield return Item(id,"Width",b==null?480:448);
-            yield return Item(id,"Height",b==null?300:54);
+            yield return Item(id,"Height",b==null?PanelHeight:ButtonHeight);
             yield return Item(id,"X",b==null?0:16);
-            yield return Item(id,"Y",i*100);
+            yield return Item(id,"Y",InitialTop(p.Buttons.Length,i));
             foreach(var key in new[]{"AnchorX","AnchorY","PivotX","PivotY"})yield return Item(id,key,0);
             if(b==null){
                 yield return Item(id,"ParentId",0);
@@ -159,11 +159,13 @@ internal sealed partial class FunctionCreation
         string Initialize(string id)
         {
             var value=Read(id,"Initial");
-            return publication==null?JsonSerializer.Serialize(value):Published(id,ValueType(id),value);
+            if(publication!=null)return Published(id,ValueType(id),value);
+            return Confectory.Headless.Legacy.ValueArrayContract.Supports(ValueType(id))
+                ?"new "+ValueType(id)+"{"+string.Join(",",value.EnumerateArray().Select(v=>JsonSerializer.Serialize(v)))+"}":JsonSerializer.Serialize(value);
         }
         Call? Route(string id,JsonElement value)=>publication==null?ResolveCall(value):
             ResolveCall(value,publish:(pin,type,literal)=>Published(id+"#argument:"+pin,type,literal));
-        if(p.ExistingSignature!=null||Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
+        if(instances.Values.Any(s=>Confectory.Headless.Legacy.ValueArrayContract.Supports(s.Type))||p.ExistingSignature!=null||Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
             Buttons(p).Any(b=>Read(Control(p,b),"Action").TryGetProperty("waitMilliseconds",out _)||Read(Control(p,b),"Action").TryGetProperty("frameContract",out _))||Displays(Read(Root(p),DisplayField)) is {Length:>0})return EmitPages(Read,Initialize,Route,publication==null?null:Published);
         var calls=new List<string?>();
         var enabled=new List<string?>();
@@ -181,7 +183,7 @@ internal sealed partial class FunctionCreation
             return b with{Literals=null,Label=Read(id,"Text").GetString()!,Function=selected};
         }).ToArray();
         var tops=Buttons(p).Select(b=>Read(Control(p,b),"Y").GetInt32()).ToArray();
-        return EmitPanel(p with {Screen=Read(Root(p),"DocumentTitle").GetString()!,Initial=Read(Root(p),"Initial").GetInt32(),Buttons=buttons},tops,
+        return EmitPanel(p with {Screen=Read(Root(p),"DocumentTitle").GetString()!,Initial=Read(Root(p),"Initial"),Buttons=buttons},tops,
             bindings.Select(b=>b with{State=StateName(b.Source??Control(p,b.Button),b.Type)!,
                 Initial=Read(b.Source??Control(p,b.Button),"Initial")}).ToArray(),calls.ToArray(),
             instances.Where(kv=>!Archived(kv.Key)).Select(kv=>kv.Value with{Initial=Read(kv.Key,"Initial")}).ToArray(),destinations.ToArray(),enabled.ToArray(),publication==null?null:Initialize);
@@ -195,7 +197,7 @@ internal sealed partial class FunctionCreation
             if(Archived(row.Key))continue;
             yield return new(row.Key,row.Select(c=>{
                 var value=journal.Get(c.Target).Value;
-                string type=value.ValueKind switch{JsonValueKind.True or JsonValueKind.False=>"bool",JsonValueKind.Number=>"int",JsonValueKind.Object=>"reference",_=>"string"};
+                string type=c.Target.FieldId=="Initial"?ValueType(row.Key):value.ValueKind switch{JsonValueKind.True or JsonValueKind.False=>"bool",JsonValueKind.Number=>"int",JsonValueKind.Object=>"reference",_=>"string"};
                 return new TargetProjectField(c.Target.FieldId,type,WidgetValue(c.Target,value),value);
             }).ToArray());
         }

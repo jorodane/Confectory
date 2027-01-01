@@ -1046,7 +1046,7 @@ function card(project){
     functions.type='checkbox';functions.dataset.functionPacks=project.id;
     functions.checked=!!project.includeFunctions;functions.disabled=toggle.disabled||!toggle.checked;
     functions.onchange=()=>{project.includeFunctions=functions.checked};
-    extra.append(functions,' 계산과 언어 · '+project.functionPacks.join(' · '));
+    extra.append(functions,' 계산과 언어 · 시간 · 객체 · '+project.functionPacks.join(' · '));
     toggle.onchange=()=>{
       project.includePacks=toggle.checked;functions.disabled=!toggle.checked;
       if(!toggle.checked)project.includeFunctions=functions.checked=false;
@@ -7354,6 +7354,9 @@ function renderWorkerReview(editor){
           $('worker-review-title').textContent='MCP 제안 · 목록 연결 변경';
           $('worker-after').textContent='원본 객체 삭제 및 실행 권한 변경 없음';
           line.textContent=d.subject+' ['+d.target+'] / '+d.field+' v'+d.version+' · '+d.before+' → '+d.after;
+        }else if(Array.isArray(d.before)&&Array.isArray(d.after)){
+          $('worker-review-title').textContent='MCP 제안 · 배열 전체 변경';
+          line.textContent=d.subject+' / '+d.field+' v'+d.version+' · '+JSON.stringify(d.before)+' → '+JSON.stringify(d.after);
         }else if(d.type==='typed-data'&&d.after?.local&&d.before?.local){
           $('worker-review-title').textContent='MCP 제안 · 배열 전체 변경';
           line.textContent=d.subject+' ['+d.target+'] / '+d.field+' v'+d.version+' · '+d.before.text+' → '+d.after.text;

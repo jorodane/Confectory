@@ -42,6 +42,9 @@ public sealed class RevisionJournal
     readonly Func<RevisionCommit,RevisionChange?>? declarationDefault;
     readonly Action<RevisionCommit>? onApplied;
     readonly Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? projectedContract;
+    // Larger native declarations must also satisfy exactWorkerBundle and validateCommit.
+    public const int MaxDeclarationRows=144;
+    readonly Func<RevisionCommit,bool>? expandedDeclaration;
     readonly Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? exactWorkerBundle;
     readonly Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch;
     readonly Func<RevisionCommit,RevisionWorkerDependency,bool>? validateUnmaterializedWorkerDependency;
@@ -66,9 +69,11 @@ public sealed class RevisionJournal
         Func<RevisionCommit,RevisionWorkerDependency,bool>? validateUnmaterializedWorkerDependency=null,
         Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? exactWorkerBundle=null,
         Func<RevisionCommit,RevisionChange?>? declarationDefault=null,
-        Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? projectedContract=null)
+        Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? projectedContract=null,
+        Func<RevisionCommit,bool>? expandedDeclaration=null)
     {
         this.projectedContract=projectedContract;
+        this.expandedDeclaration=expandedDeclaration;
         this.stream = stream;
         this.validate = validate;
         this.validateCommit = validateCommit;
@@ -324,7 +329,7 @@ public sealed class RevisionJournal
         if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
             revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
         if(commit.WorkerOrigin is { } origin&&
-            (commit.Author!="owner"||commit.Changes.Length>64||!Identity(origin.Task)||!Identity(origin.Helper)||
+            (commit.Author!="owner"||commit.Changes.Length>MaxDeclarationRows||!Identity(origin.Task)||!Identity(origin.Helper)||
                 !Guid.TryParseExact(origin.Worker,"N",out _)||!Guid.TryParseExact(origin.Review,"N",out _)||workerCommits.ContainsKey(origin.Worker)))return false;
         // Existing dependencies always use their actual committed version.
         // An absent version-zero dependency is invalid unless the host has
@@ -357,6 +362,7 @@ public sealed class RevisionJournal
                   !(projected??=projectedContract?.Invoke(commit,state)==true))) || JsonElement.DeepEquals(prior.Value, change.Value)&&
                 !(commit.Changes.Length>1&&validateCommit is not null&&allowGroupedTouch?.Invoke(commit,change.Target)==true)) return false;
         }
+        if(commit.WorkerOrigin!=null&&commit.Changes.Length>64&&expandedDeclaration?.Invoke(commit)!=true)return false;
         // Ordinary worker submissions remain capped at eight. A larger
         // signed-off native recipe needs exact reconstruction on every replay.
         if(commit.WorkerOrigin!=null&&commit.Changes.Length>8&&

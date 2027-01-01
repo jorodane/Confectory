@@ -1,14 +1,27 @@
 using System.Text.Json;
 using Confectory.Headless.Core;
 
-// Independently declared, project-owned scalar state. Its creation receipt
+// Independently declared, project-owned typed state. Its creation receipt
 // is on the game entry, while later edits target only the object's Initial.
 // A label is never an identifier, including in the compiled player.
 internal sealed partial class FunctionCreation
 {
     const string StatePrefix="$widget-state-v1:";
     internal sealed record StateDefinition(string Root,string Id,string Label,string Type,JsonElement Initial);
-    const int StateLimit=16;
+    internal const int StateLimit=16;
+    // Only data with a supported Play ABI can be materialized from a value.
+    // A reference needs a live supplier, never a string containing its ID.
+    internal static readonly string[] StateTypes=["int","bool","string","int[]","bool[]","string[]"];
+    static bool StateInitial(string type,JsonElement value)
+    {
+        if(!StateTypes.Contains(type))return false;
+        if(InitialValue(type,value))return true;
+        if(!Confectory.Headless.Legacy.ValueArrayContract.Supports(type))return false;
+        try{ContextValueContract.ProjectInput(type).Normalize(value,[],false);return true;}
+        catch(InvalidDataException){return false;}
+    }
+    static string StateText(string expression,string type)=>Confectory.Headless.Legacy.ValueArrayContract.Supports(type)
+        ?"global::System.Text.Json.JsonSerializer.Serialize("+expression+")":expression;
     readonly Dictionary<string,StateDefinition> instances=new(StringComparer.Ordinal);
     internal bool GameObject(string id)=>WidgetSchemas.ContainsKey(id)||instances.ContainsKey(id);
     internal string? InstanceLabel(string id)=>instances.GetValueOrDefault(id)?.Label;
@@ -18,7 +31,7 @@ internal sealed partial class FunctionCreation
     static string Symbol(StateDefinition d)=>"instance_"+d.Id;
 
     internal object? NewStateSpec()=>managed==null&&instances.Count<StateLimit?new{
-        tool="workspace_stage_state",root=Anchor,types=new[]{"int","bool","string"},remaining=StateLimit-instances.Count,
+        tool="workspace_stage_state",root=Anchor,types=StateTypes,remaining=StateLimit-instances.Count,
         rule="Supply this root, revision, id [A-Z][a-z0-9]{0,31}, display label and typed initial. Read widget.states[].id after approval for connections."}:null;
 
     internal RevisionChange[]? StatePlan(StateDefinition d,Func<RevisionTarget,bool> contains,Func<RevisionTarget,RevisionValue> get)
@@ -26,7 +39,7 @@ internal sealed partial class FunctionCreation
         if(managed!=null||d.Root!=Anchor||instances.Count>=StateLimit||
             (installed is {} p?get(EntryBody).Value.GetString()!=WidgetEntry(p):!EmptyPanel(get(EntryBody)))||d.Id is not {Length:>=1 and <=32}||
             !char.IsAsciiLetterUpper(d.Id[0])||!d.Id.Skip(1).All(c=>char.IsAsciiLetterLower(c)||char.IsAsciiDigit(c))||
-            !SafeLabel(d.Label)||string.IsNullOrWhiteSpace(d.Label)||!InitialValue(d.Type,d.Initial))return null;
+            !SafeLabel(d.Label)||string.IsNullOrWhiteSpace(d.Label)||!StateInitial(d.Type,d.Initial))return null;
         string id=InstanceId(d);
         if(GameObject(id)||names.Contains(id)||names.Contains(id[(projectNamespace.Length+2)..]))return null;
         RevisionChange[] changes=[

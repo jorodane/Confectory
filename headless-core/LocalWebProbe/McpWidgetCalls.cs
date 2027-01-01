@@ -73,7 +73,7 @@ internal sealed partial class FunctionCreation
     {
         if(installed==null||id==null||Archived(id))return null;
         if(instances.TryGetValue(id,out var state))return type==state.Type?Symbol(state):null;
-        if(AllPages().FirstOrDefault(p=>Root(p)==id) is {} page)return type=="int"?DefaultSymbol(page):null;
+        if(AllPages().FirstOrDefault(p=>Root(p)==id) is {} page)return type==page.Type?DefaultSymbol(page):null;
         return Extra(id) is {Source:null} owner&&owner.Type==type?owner.State:null;
     }
     static string? StringAt(JsonElement item,string key)=>item.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
@@ -215,8 +215,13 @@ internal sealed partial class FunctionCreation
                     ",Format="+JsonSerializer.Serialize(r.Format)+"}");
             }
             else if(ValueArrayContract.Supports(a.Type)){
-                // A literal snapshot, never a path, reference or expression.
-                if(!composed.ContainsKey(id)&&!packCalls.ContainsKey(id)||!Shape(row,"name","literal"))return null;
+                if(!composed.ContainsKey(id)&&!packCalls.ContainsKey(id))return null;
+                // A pack cannot mutate the caller's state through an input alias.
+                if(Shape(row,"name","source")&&variable(StringAt(row,"source"),a.Type) is {} snapshot){
+                    inputs.Add("("+a.Type+")state_"+snapshot+".Clone()");
+                    continue;
+                }
+                if(!Shape(row,"name","literal"))return null;
                 try{
                     var values=ValueArrayContract.Decode(a.Type,row.GetProperty("literal"));
                     inputs.Add(publish?.Invoke(a.Name,a.Type,row.GetProperty("literal"))??

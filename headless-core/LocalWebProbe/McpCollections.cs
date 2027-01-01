@@ -13,12 +13,17 @@ internal sealed partial class TargetCollaborationProbe
     // Existing typed-data stores a whole ordered field. Never expose element
     // indices as revision targets, accept envelope metadata or clear inheritance.
     const int CollectionLimit=ValueArrayContract.Limit;
-    string? CollectionType(RevisionTarget t)=>typedData?.Find(t) is
+    bool StateCollection(RevisionTarget t)=>t.FieldId=="Initial"&&functions?.GameObject(t.ObjectId)==true&&
+        ValueArrayContract.Supports(functions.ValueType(t.ObjectId));
+    JsonElement? CollectionItems(RevisionTarget t,JsonElement value)=>StateCollection(t)?value:TypedDataCatalog.EffectiveNative(value);
+    string? CollectionType(RevisionTarget t)=>StateCollection(t)?functions!.ValueType(t.ObjectId)[..^2]:typedData?.Find(t) is
         {IsDefault:false,RawRoot:false,Contract:{Kind:"general",Cardinality:"multiple",Type:"int" or "string" or "bool"} c}
         &&t.FieldId.StartsWith(TypedDataCatalog.Prefix,StringComparison.Ordinal)?c.Type:null;
     bool CanReplaceCollection(RevisionTarget t)
     {
-        if(CollectionType(t)==null||!McpMetadataBase(t)||typedData!.IsGrouped(t)||!journal.Contains(t))return false;
+        if(CollectionType(t)==null||!McpMetadataBase(t)||!journal.Contains(t))return false;
+        if(StateCollection(t))return true;
+        if(typedData!.IsGrouped(t))return false;
         var saved=journal.Get(t).Value;
         return TypedDataCatalog.Local(saved)&&TypedDataCatalog.EffectiveNative(saved) is {ValueKind:JsonValueKind.Array} a&&
             a.GetArrayLength()<=CollectionLimit;
@@ -87,14 +92,18 @@ internal sealed partial class TargetCollaborationProbe
         }
         if(CollectionType(t) is not {} elementType)return null;
         var saved=journal.Get(t).Value;
-        var items=TypedDataCatalog.EffectiveNative(saved);
-        return new{kind="values",elementType,ordered=true,duplicates=true,empty=true,local=TypedDataCatalog.Local(saved),length=items?.GetArrayLength(),
+        var items=CollectionItems(t,saved);
+        return new{kind="values",elementType,ordered=true,duplicates=true,empty=true,local=StateCollection(t)||TypedDataCatalog.Local(saved),length=items?.GetArrayLength(),
             limit=CollectionLimit,canReplace=!readOnly&&CanReplaceCollection(t),unit="whole-field",items=read?items:null};
     }
     JsonElement CollectionValue(RevisionTarget t,JsonElement items)
     {
         if(!CanReplaceCollection(t)||items.ValueKind!=JsonValueKind.Array||items.GetArrayLength()>CollectionLimit)
             throw new InvalidOperationException("A bounded direct collection is required");
+        if(StateCollection(t)){
+            if(!Valid(t,items)||JsonElement.DeepEquals(journal.Get(t).Value,items))throw new InvalidOperationException("Changed state array required");
+            return items.Clone();
+        }
         var type=CollectionType(t)!;
         var shape=ContextValueContract.Shape(type,[]);
         var values=items.EnumerateArray().Select(v=>shape.Normalize(v,[],false)).ToArray();
