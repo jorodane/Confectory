@@ -168,6 +168,10 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
         try
         {
             string raw=await Frame(stream,timeout.Token);
+            // Bound frame I/O independently. Waiting for the project lock or
+            // planning targets must not consume the reply's write deadline.
+            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+            timeout.Token.ThrowIfCancellationRequested();
             var request=JsonNode.Parse(raw) as JsonObject??throw new InvalidDataException();
             Shape(request,"instance","operation","payload");
             if(Text(request,"instance",32)!=instance||request["payload"] is not JsonObject payload)throw new InvalidDataException();
@@ -195,6 +199,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
         {reply=new(){["ok"]=false,["code"]="operation_refused"};}
         byte[] bytes=Encoding.UTF8.GetBytes(reply.ToJsonString()+"\n");
         if(bytes.Length>MaxFrame)bytes=Encoding.UTF8.GetBytes("{\"ok\":false,\"code\":\"operation_refused\"}\n");
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
         await stream.WriteAsync(bytes,timeout.Token);await stream.FlushAsync(timeout.Token);
     }
     internal sealed class McpRefusal(string code):Exception{public string Code=>code;}

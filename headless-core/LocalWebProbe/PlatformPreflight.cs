@@ -137,6 +137,11 @@ internal sealed partial class TargetCollaborationProbe
                 int virtuals=0;
                 foreach(var use in functions?.ApprovalPackCalls(journal)??[]){
                     if(functions!.HasDispatch(use.Id))virtuals++;
+                    if(projectConfig?.GameProvider(use) is {Binary:{} binary}){
+                        if(!visible.Contains(binary.Namespace)||!projectConfig.MatchesProvider(binary,use,target))
+                            return new("공급 팩의 실행 DLL이 선택한 타깃 또는 계약과 일치하지 않습니다.",[]);
+                        continue; // target implementation attached to the detached build only
+                    }
                     var ns=PackPaths.Namespace(use.Id);
                     if(!visible.Contains(ns)||!registry.Packs.TryGetValue(ns,out var pack)||pack.Version!=use.Version||
                         !use.Targets.TryGetValue(target,out var variant))

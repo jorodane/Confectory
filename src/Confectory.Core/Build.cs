@@ -388,6 +388,10 @@ public sealed partial class Builder
         string key = JsonData.Digest(new object[] { ArtifactLayout, Generation.Abi, Tool.Identity, "implementations", ns,
             sources.Select(x => new[] { x.Id, x.Code }).ToArray(),
             refs.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new[] { x.Key, x.Value["key"]!.GetValue<string>() }).ToArray() });
+        var provider=ProviderFor(ns,selected);
+        if(provider!=null)key=JsonData.Digest(new{key,provider.Target,provider.TargetId,provider.Receipt,
+            provider.Version,provider.Signature,entry=Path.GetFileName(provider.Entry),
+            units=provider.Files.Select(f=>new{name=Path.GetFileName(f.Path),f.Hash})});
         var propertyRefs=PropertyInformationReferences(selected);
         if(propertyRefs.Count>0)key=JsonData.Digest(new object[]{key,"native-property-information-v1",propertyRefs.Select(pair=>new[]{pair.Key,pair.Value!["key"]!.ToString()}).ToArray()});
         if(singleton)key=JsonData.Digest(new{layout=DevelopmentArtifactLayout,unit=selected[0].Id,inputs=unitInputs,key});
@@ -412,7 +416,7 @@ public sealed partial class Builder
                 sources = sources.Select(x => WriteSource(Path.Combine(work, Generation.Symbol(x.Id) + ".cs"), x.Code)).ToArray(),
                 // Preserve the exact original compiler payload on a miss.
                 blueprintNodes = packNodes,
-                references = refs.Values.Select(x => x["reference"]!.GetValue<string>()).Concat(InformationFiles(refs.Values, "reference")).Concat(propertyRefs.Select(pair=>pair.Value!["reference"]!.ToString())).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+                references = refs.Values.Select(x => x["reference"]!.GetValue<string>()).Concat(provider==null?Array.Empty<string>():[provider.Entry]).Concat(InformationFiles(refs.Values, "reference")).Concat(propertyRefs.Select(pair=>pair.Value!["reference"]!.ToString())).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
             })["artifacts"]!.AsObject();
             try { artifact = packCache.Produce(key, Compile); }
             catch (Exception error) when (!ReferenceEquals(packCache,cache) && error is IOException or UnauthorizedAccessException)
@@ -518,6 +522,13 @@ public sealed partial class Builder
         PrepareContracts(plan.Implementations.Values.SelectMany(e => new[] { e.Function! }.Concat(e.Imports.Values.Select(x => x.Id))).Concat(plan.Bindings.Values.Select(x => x.Function)));
         if(propertyInformation.Values.Any(types=>types.Length!=0))foreach(var definition in informationTypes.Values)plan.Visit(definition.Id,definition.Kind=="reference"?"schema":definition.Kind,active:false);
         foreach (var group in plan.Implementations.Values.GroupBy(x => PackPaths.Namespace(x.Id)).OrderBy(x => x.Key, StringComparer.Ordinal)) packs[group.Key] = CompilePack(group.Key, group, fixedSources);
+        if(Providers!=null)foreach(var (ns,provider) in Providers){
+            if(!packs.TryGetValue(ns,out var pack))continue; // never ship unreachable units
+            if(fixedApplication||!separate||!plan.Implementations.ContainsKey(provider.Implementation))
+                throw new BuildError("PROVIDER_LAYOUT","External providers require a matching desktop assembly build");
+            var assemblies=pack["assemblies"]!.AsArray();
+            foreach(var file in provider.Files)assemblies.Add(file.Path);
+        }
         foreach (var node in plan.Bindings.Values) Contract(node.Function);
         string code = Generation.FinalSource(plan);
         var catalogData = Generation.PublicCatalog(plan, packs, Contracts, Target, modsEnabled);
@@ -585,6 +596,8 @@ public sealed partial class Builder
                 result=codeKey==null?LinkCode():LinkApplication(codeKey,work,references,catalog,fixedApplication,connectionPresentation!=null,LinkCode);
                 foreach (var temporary in sources.Skip(1)) File.Delete(temporary);
             }
+            if(Providers!=null)foreach(var (ns,provider) in Providers)
+                if(packs.ContainsKey(ns))CheckFiles(provider,work);
             if (result["run"] is not JsonArray runArray || runArray.Count == 0 || runArray.Any(x => x is not JsonValue v || !v.TryGetValue<string>(out _))) throw new BuildError("TOOL_PROTOCOL", "Link tool must return an executable command");
             if (result["artifacts"] is not JsonObject artifacts || !artifacts.ContainsKey("application")) throw new BuildError("TOOL_PROTOCOL", "Link tool must return an application artifact");
             foreach (var (_, value) in artifacts)

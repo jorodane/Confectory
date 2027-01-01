@@ -1797,6 +1797,10 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         foreach(var arg in args)info.ArgumentList.Add(arg);
         bool desktopBuild=args[0] is "--execute-home-run-snapshot" or "--execute-home-build-cache" or
             "--execute-home-run-snapshot-resources" or "--execute-home-run-snapshot-all-resources";
+        info.Environment.Remove(GameProviders.Selected);
+        if((desktopBuild||args[0]=="--execute-home-function-build-snapshot")&&
+           job.Slot.State?.GamePublications(job.Revision,job.Target,job.Slot.Profile) is {} receipts)
+            info.Environment[GameProviders.Selected]=receipts;
         if(desktopBuild&&job.ModsEnabled)info.ArgumentList.Add("--mods-enabled");
         // No home/project bearer token is placed in process arguments or env.
         foreach(string key in new[]{"TMPDIR","TEMP","TMP"})info.Environment[key]=args[1];

@@ -87,7 +87,7 @@ internal sealed partial class FunctionCreation
             functions=CallOptions(visible,siteVisible??visible),
             receiverScopes=DispatchOptions(visible),
             receiverScopeRule="Optional receiverScope on a pack cell or an attached frame module requirement. The frame binding pins the contract, not the current override. Copy the exact record for the function. Resolves the selected object and inherited provide at build. All uses of this function in one implementation must agree.",
-            outputFunctions=packCalls.Values.Where(f=>visible(EntryBody)&&(referenceCalls.ContainsKey(f.Id)?
+            outputFunctions=packCalls.Values.Where(f=>(owner||write||!binaryCalls.Contains(f.Id))&&visible(EntryBody)&&(referenceCalls.ContainsKey(f.Id)?
                     owner&&UsedPackCalls(journal).Contains(f):f.Frame!=null&&(!virtualTables.ContainsKey(f.Id)||VirtualTable(f.Id,siteVisible??visible)!=null)||f.Frame==null&&f.Signature.Args.Any(a=>a.IsOut)))
                 .OrderBy(f=>f.Id,StringComparer.Ordinal).Select(f=>(object)new{id=f.Id,signature=f.Signature.Format(),
                     origin="pack",pack=PackPaths.Namespace(f.Id),packVersion=f.Version,implementation=f.Implementation,targets=f.Targets,

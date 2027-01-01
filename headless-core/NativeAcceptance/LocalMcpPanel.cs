@@ -31,7 +31,7 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false,string? buildTarget=null)
     {
         const string project="shared",model="editors.get('shared')",field="body:common";
         string ns=consumer?"Local.Other::":"Blank.Panel::",entry=ns+"Entry",
@@ -143,7 +143,7 @@ sealed partial class Scenarios
         var env=McpEnvironment();
         string Inside(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
         string UI(string id)=>"document.querySelector("+J("#"+id)+")";
-        string target=OperatingSystem.IsLinux()?"linux":"windows";
+        string target=buildTarget??(OperatingSystem.IsLinux()?"linux":"windows");
         async Task<Page> Owner(HomeHost host,Browser? profile=null)
         {
             await host.ParticipantReply("owner shared "+secret,true);
@@ -293,7 +293,13 @@ sealed partial class Scenarios
             }
             bool routed=widgets&&!channel;
             await State(0,initial);
-            if(projectSlot){
+            if(binary&&consumer){
+                await game.KeyPress("Enter","Enter",13);await State(1,initial+2);
+                await game.KeyPress(" ","Space",32);await State(2,(initial+2)*2);
+                await game.Capture(Path.Combine(tools.Evidence,"function-provider.png"));
+                Console.WriteLine("GAME Play on restart: direct call 5 -> 7, two cells via bonus -> 14");
+            }
+            else if(projectSlot){
                 await game.KeyPress("Enter","Enter",13);await State(1,initial+7);
                 await game.Capture(Path.Combine(tools.Evidence,"function-play.png"));
                 await game.KeyPress(" ","Space",32);await State(2,(initial+7)*3);
@@ -1292,10 +1298,14 @@ sealed partial class Scenarios
                         await client.Tool("workspace_stage_view",bad,true);
                     var taskId=(await client.Tool("workspace_stage_view",place))["task"].S();
                     await Confirm(taskId,registration+1);revisionExpected=registration+1;
+                    if(binary)revisionExpected=await ProviderGame(client,scopeId,store,target,binaryId!,Review,p,host,async r=>{
+                        revisionExpected=r;
+                        await p.Click(UI("build"));return await host.Artifact(await Job(host,p,"build"));
+                    });
                     await host.GracefulQuit();
                     await using var second=await StartHome(config,environment:env);
                     await using var ui2=await Owner(second);
-                    await ReopenWorkshop(second,ui2,Job,instances,ns+"Receiver",binaryId??identifier,example,target,"expired",registration+1,13);
+                    await ReopenWorkshop(second,ui2,Job,instances,ns+"Receiver",binaryId??identifier,example,target,"expired",revisionExpected,13);
                     if(binary){
                         var timing=second.ActionTiming().Last();
                         That(timing["Compiled"].I()==0&&timing["Reused"].I()==3&&timing["UnitSource"].S()=="registered-pack","Provider was recompiled "+timing);
@@ -1313,8 +1323,13 @@ sealed partial class Scenarios
                     await ui2.Wait(Part("menu")+".value==='@inherit'");
                     await ui2.Click(Inside(Page.State(formOwner,"view:new")+".save"));
                     await ui2.Wait(Inside("availableProjectViews().some(v=>v.id==="+J(ns+"Localview")+"&&v.template==="+J(installed)+"&&v.renderer==='base-ui-grid')"));
-                    That(Frames(store).Count==registration+2,"Owner save needs one confirmed edit");
-                    Console.WriteLine("TRANSFER owner Finder, inherited layout, direct Save r"+(registration+2));
+                    That(Frames(store).Count==revisionExpected+1,"Owner save needs one confirmed edit");
+                    Console.WriteLine("TRANSFER owner Finder, inherited layout, direct Save r"+(++revisionExpected));
+                    if(binary&&buildTarget==null){
+                        // Wait for the outer Home to observe the editor's Save before Run.
+                        await ui2.Wait(model+".info.revision==="+revisionExpected);
+                        await Play(second,ui2,5);
+                    }
                     Same(source,original);
                     pass("Local View pack installed and bound with independently approved function and new project data");
                     return;

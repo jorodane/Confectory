@@ -18,7 +18,7 @@ internal sealed partial class FunctionCreation
            !AllPages().Any(page=>PageButtons(page).Any(b=>Control(page,b)==owner)))return null;
         var value=journal.Get(field).Value;
         if(ResolveCall(value)==null||!packCalls.TryGetValue(StringAt(value,"$ref")!,out var pack)||
-           pack.Frame!=null||!pack.Targets.ContainsKey(target)||!ApprovalPackCalls(journal).Contains(pack))return null;
+           binaryCalls.Contains(pack.Id)||pack.Frame!=null||!pack.Targets.ContainsKey(target)||!ApprovalPackCalls(journal).Contains(pack))return null;
         var sig=pack.Signature;
         var inputs=sig.Args.Where(p=>p.Mode==null).ToArray();
         var outputs=sig.Args.Where(p=>p.IsOut).ToArray();

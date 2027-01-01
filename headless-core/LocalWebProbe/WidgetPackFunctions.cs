@@ -82,6 +82,8 @@ internal sealed partial class FunctionCreation
             // Other native bodies keep their original ordinary call surface.
         }
     }
+    static string PackAlias(string id)=>"WidgetPack_"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                        System.Text.Encoding.UTF8.GetBytes(id)))[..24];
     void AdmitPackCalls(ReconstructionInputs inputs,string? preview=null)
     {
         if(!ProjectWidgetScope||inputs.Approval==null||!ValidPanelImports())return;
@@ -150,8 +152,7 @@ internal sealed partial class FunctionCreation
                     // Shared buttons have no target-specific fallback or disabled variant.
                     if(targets.Count!=project.Targets.Count||managed!=null&&
                        sites.Append(id).Any(s=>managed.Owners().Contains(PackPaths.Namespace(s))))continue;
-                    string alias="WidgetPack_"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                        System.Text.Encoding.UTF8.GetBytes(id)))[..24];
+                    string alias=PackAlias(id);
                     if(aliases.Contains(alias)||packCalls.Values.Any(p=>p.Alias==alias))continue;
                     var path=PackPaths.Owned(Path.GetDirectoryName(registry.Paths[ns])!,pack.Elements[name].Path);
                     var source=Confectory.Headless.Legacy.LegacyRead.Decode(inputs.Files[Path.GetRelativePath(root,path).Replace('\\','/')]);

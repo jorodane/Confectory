@@ -586,6 +586,9 @@ internal static class OverlayBuild
         if(attachedPictures&&(snapshotApproval is null||resourceRevision!=approvedResources!.Revision||context is not null||interactiveStage))
             throw new InvalidDataException("Exact approved native picture snapshot required");
         var clock=System.Diagnostics.Stopwatch.StartNew();
+        string? selected=Environment.GetEnvironmentVariable(GameProviders.Selected);
+        Environment.SetEnvironmentVariable(GameProviders.Selected,null);
+        ReusablePackExport.Admission[] providers=[];
         string? requested=Environment.GetEnvironmentVariable(NativeReuse);
         Environment.SetEnvironmentVariable(NativeReuse,null);
         // Exact desktop replay has no dependency on the mutable editor tree.
@@ -716,6 +719,8 @@ internal static class OverlayBuild
             var objects = creation is null ? [] : creation.Created(journal).Where(key=>!creation.WidgetRemoved(creation.Id(key))).Select(name => (Name:name, Present:creation.Present(journal,name), Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>OutputValue(new(creation.Id(name),field.Name),field.Value),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
             var targetBodies=TargetBodySpec.Admit(captured,functions);
+            if(context==null&&projectConfiguration!=null)
+                providers=projectConfiguration.GameProviders(functions,journal,target);
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).Where(row=>!deletedIds.Contains(row.Schema)).ToArray() ?? [],creation?.ImportedRemovals(journal).Where(row=>!deletedIds.Contains(row.Schema)).ToArray()??[], deleted, functions, functions?.Created(journal).ToArray()??[],functions?.UsedPackCalls(journal)??[],functions?.AdditionalProviders()??[],functions?.AdditionalProviders().SelectMany(functions.ProviderAuthored).ToDictionary(source=>source.Target,source=>journal.Get(source.Target).Value.GetString()!)??new Dictionary<RevisionTarget,string>(),
                 targetBodies,targetBodies?.Created(journal).ToArray()??[],targetBodies?.Removed(journal)??[],blueprints.TargetGraphs.MaterializedEntries(journal).ToArray(),semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal).Where(edit=>edit.Field!=SemanticDeclarationCreation.Parent||functions?.PrivateSlots?.Structure.Record(edit.Id) is null).ToArray()??[],semantic?.DeletedExisting(journal)??[],nativeDeleted,typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),viewSettings.Edits(journal).Where(edit=>!nativeDeleted.Contains(edit.Id,StringComparer.Ordinal)).ToArray(),projectConfiguration,configChoice,(captured.RigAssets()?.References(journal)??[]).Concat(typed?.Widgets?.Pictures(journal)??[]).Concat(functions?.CallPictures(journal)??[]).Concat(ReusablePackExport.RegisteredPictures(captured)).Concat(projectConfiguration?.Reusable.SelectMany(row=>row.Value.Assets).Select(item=>new RigAssetCatalog.PictureRef(item.Id,item.Hash))??[]).Distinct().ToArray(),(typed?.Widgets?.Sounds(journal)??[]).Concat(functions?.CallSounds(journal)??[]).Distinct().ToArray(),activeTransfer,presentation.Edits(journal,deletedIds.Concat(typed?.Widgets?.RemovedIds??[]).Concat(semantic?.DeletedExisting(journal)??[])
@@ -1182,6 +1187,7 @@ internal static class OverlayBuild
             targetSpec?.Materialize(root,specializedBodies,removedBodies,files);
             if(configChoice is not null)projectConfiguration!.Materialize(manifest,files,configChoice);
             if(projectConfiguration is not null)foreach(var reusableRegistration in projectConfiguration.Reusable)ReusablePackExport.MaterializeNew(manifest,files,reusableRegistration.Value.Snapshot);
+            var linkedProviders=GameProviders.Materialize(manifest,files,providers,selected);
             long editedMs=clock.ElapsedMilliseconds;
             byte[] ReadApprovedAction(string path)
             {
@@ -1595,7 +1601,7 @@ internal static class OverlayBuild
                 compiler=new Builder(compileManifest,target,cache?.Artifacts,cache?.Artifacts,profile,
                     cache is null?null:(implementation,body,path)=>cache.PrepareFunctionBody(manifest,implementation,body,path,files),
                     sparse?snapshot.Registry:null,sparse?ReadCaptured:null,cache==null?null:cache.SelectUnit)
-                    { PublicationValues=publicationValues,PublicationRevision=snapshotApproval!=null&&scenePlan==null&&context==null&&!interactiveStage?revision:null };
+                    { Providers=linkedProviders,PublicationValues=publicationValues,PublicationRevision=snapshotApproval!=null&&scenePlan==null&&context==null&&!interactiveStage?revision:null };
                 report=fixedApplication?compiler.BuildFixed(""):compiler.Build(modsEnabled,"",scenePlan?.OmittedRoots?.ToHashSet(StringComparer.Ordinal));
                 }
             }

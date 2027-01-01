@@ -3,6 +3,12 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    public async Task LocalMcpBinaryWindows()
+    {
+        await PanelScenario(false,named:true,workshop:true,binary:true,buildTarget:"windows");
+        await PanelScenario(false,named:true,workshop:true,consumer:true,binary:true,buildTarget:"windows");
+    }
+
     public async Task LocalMcpBinary()
     {
         await PanelScenario(false,named:true,workshop:true,binary:true);

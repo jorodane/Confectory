@@ -302,10 +302,14 @@ internal sealed partial class ProjectConfiguration
         }
         if(commit.Changes is [var reusable]&&IsReusable(reusable.Target))
         {
-            if(RemovalDigest(reusable.Value) is not null)activeReusable.Remove(reusable.Target);
+            if(RemovalDigest(reusable.Value) is not null){
+                widgetFunctions?.SetProvider(knownReusable[reusable.Target],false);
+                activeReusable.Remove(reusable.Target);
+            }
             else
             {
                 var admission=InspectReusable(ReusablePackExport.Registration.Decode(reusable.Value)??throw new InvalidDataException("Invalid reusable registration"));
+                widgetFunctions?.SetProvider(admission,true);
                 knownReusable[reusable.Target]=admission;activeReusable.Add(reusable.Target);inspectedTemplate=null;
             }
         }
