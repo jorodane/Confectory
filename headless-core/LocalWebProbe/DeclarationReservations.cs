@@ -69,7 +69,8 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
             if(commit.Changes.Any(change=>kinds.Marker(change.Target) is not null))
                 return kinds.ValidateCreation(commit,state);
             if(commit.Changes.Any(change=>kinds.IsMemberTarget(change.Target)))
-                return commit.Changes is [var edit]&&kinds.ValidEdit(edit.Target,edit.Value);
+                return commit.Changes is [var edit]&&kinds.ValidEdit(edit.Target,edit.Value)&&
+                    !kinds.InUse(edit.Target,edit.Value,()=>state.Keys,t=>state[t].Value);
             if(commit.Changes.Any(change=>change.Target.FieldId.StartsWith("kind:create:",StringComparison.Ordinal)||
                 change.Target.FieldId==KindAuthoring.Members||change.Target.FieldId=="$declaration"&&change.Value.ValueKind==System.Text.Json.JsonValueKind.String&&change.Value.GetString()=="kind:enum"))return false;
         }

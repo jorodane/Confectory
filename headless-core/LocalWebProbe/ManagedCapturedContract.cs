@@ -27,7 +27,7 @@ internal static class ManagedCapturedContract
     public static bool KindEligible(Element element,string text)
     {
         try{return element.Values.TryGetValue(EnumDefinition.ProfileKey,out var profile)&&profile.Value.GetString()==EnumNumbers.Profile&&
-            EnumDefinition.Members(element) is {Count:>=1 and <=64} members&&members.All(row=>row!.AsObject().Count==2)&&
+            EnumDefinition.Members(element) is {Count:>=1 and <=64} &&
             KindToken(element,text) is not null;}
         catch(Exception error)when(error is BuildError or InvalidOperationException or JsonException or InvalidDataException or ArgumentException){return false;}
     }

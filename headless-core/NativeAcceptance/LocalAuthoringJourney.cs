@@ -110,7 +110,7 @@ sealed partial class Scenarios
                 await p.Click(KindPart(anchor,createKind,"[data-enum-add]"));
                 await FillForm(p,anchor,createKind,".kind-row:last-child input",name);
             }
-            await p.Click(KindPart(anchor,createKind,".kind-row:last-child button"));
+            await p.Click(KindPart(anchor,createKind,".kind-row:last-child [data-enum-remove]"));
             await SaveForm(p,anchor,createKind,mood);
             await OpenDoc(p,"project",mood);
             string declaration=Page.State(mood,members);
@@ -126,6 +126,24 @@ sealed partial class Scenarios
             await p.Wait(InProject("JSON.parse("+declaration+".input.value)[1].id==="+J(idle)));
             await p.Click(InProject(declaration+".save"));
             await p.Wait(InProject("!"+declaration+".dirty&&enumOptions("+J(mood)+")?.[1]?.name==='Resting'"));
+            await p.Click(KindPart(mood,members,"[data-enum-add]"));
+            await FillForm(p,mood,members,".kind-row:last-child input","Unused");
+            await p.Click(KindPart(mood,members,".kind-row:last-child [data-enum-icon]"));
+            await p.Click(KindPart(mood,members,".kind-icon [data-icon-glyph='★']"));
+            await p.Click(InProject(declaration+".save"));
+            await p.Wait(InProject("!"+declaration+".dirty&&enumOptions("+J(mood)+")?.[2]?.icon==='★'"));
+            string withIcon=(await p.Eval(InProject(declaration+".saved.value"))).S();
+            async Task RemoveUnused()
+            {
+                await p.Click(KindPart(mood,members,".kind-row:last-child [data-enum-remove]"));
+                await p.Click(InProject(declaration+".save"));
+                await p.Wait(InProject("!"+declaration+".dirty&&enumOptions("+J(mood)+")?.length===2"));
+            }
+            await RemoveUnused();
+            await p.Click(InProject(declaration+".dataUndo"));
+            await p.Wait(InProject("!"+declaration+".dirty&&"+declaration+".saved.value==="+J(withIcon)));
+            await RemoveUnused();
+            Console.WriteLine("KIND icon, confirmed retirement and inverse restore preserve the original IDs and order");
             await p.Click(InProject("document.querySelector(\"#finder-areas [data-area='']\")"));
             anchor=await CreateForm(p,"object:new");
             await FillForm(p,anchor,"object:new","[data-part=schema-name]","Actordata");
@@ -145,6 +163,45 @@ sealed partial class Scenarios
             await CheckField(p,"project",avatar,"Current",J(moving));
             Console.WriteLine("KIND named creation, draft deletion, duplicate blocked, reorder and rename, scalar and list selections, confirmed selection change");
 
+            // Build a compound with a reference through the same object form.
+            // Select by declaration, then use the nested controls again on the saved object.
+            const string roster=ns+"Roster",scene=ns+"Scene";
+            async Task StartObject(string schema,string name)
+            {
+                anchor=await CreateForm(p,"object:new");
+                await FillForm(p,anchor,"object:new","[data-part=schema-name]",schema);
+                await FillForm(p,anchor,"object:new","[data-part=name]",name);
+            }
+            async Task SetType(int index,string name,string type)
+            {
+                await FillForm(p,anchor,"object:new",$"[data-field-name='{index}']",name);
+                await FillForm(p,anchor,"object:new",$"[data-field-type='{index}']","native:single:"+type);
+            }
+            await StartObject("Rosterdata","Roster");
+            await SetType(0,"Actor","reference:"+ns+"Actordata");
+            await FillForm(p,anchor,"object:new","[data-field-value='0'] + div [data-object-reference]",avatar);
+            await SetType(1,"State","enum:"+mood);
+            await FillForm(p,anchor,"object:new","[data-field-value='1'] + div [data-enum-choice]",moving);
+            await SaveForm(p,anchor,"object:new",roster);
+            await p.Wait(InProject("nominalAuthoringChoices.some(x=>x.contract?.type==="+J(ns+"Rosterdata")+")"));
+            await StartObject("Scenedata","Scene");
+            await SetType(0,"Cast","compound:"+ns+"Rosterdata");
+            const string pickerRoot="[data-field-value='0'] + div ";
+            await p.Click(KindPart(anchor,"object:new",pickerRoot+"button"));
+            await p.Click(KindPart(anchor,"object:new",pickerRoot+"[data-typed-add*=Actor]"));
+            await FillForm(p,anchor,"object:new",pickerRoot+"[data-object-reference]",avatar);
+            await p.Click(KindPart(anchor,"object:new",pickerRoot+"[data-typed-add*=State]"));
+            await FillForm(p,anchor,"object:new",pickerRoot+"[data-enum-choice]",moving);
+            await SaveForm(p,anchor,"object:new",scene);
+            await OpenDoc(p,"project",scene);
+            string cast=Page.State(scene,"Cast");
+            await p.Wait(InProject( Page.Field(scene,"Cast")+".querySelector('[data-object-reference]')?.value==="+J(avatar)));
+            await FillForm(p,scene,"Cast","[data-enum-choice]",idle);
+            await p.Click(InProject(cast+".save"));
+            await p.Wait(InProject("!"+cast+".dirty&&JSON.parse("+cast+".saved.value).State==="+J(idle)));
+            await p.Click(InProject(cast+".dataUndo"));
+            await p.Wait(InProject("!"+cast+".dirty&&JSON.parse("+cast+".saved.value).State==="+J(moving)+"&&JSON.parse("+cast+".saved.value).Actor.$ref==="+J(avatar)));
+            Console.WriteLine("KIND nested object reference and enum, visual initial values and ordinary group Undo");
             // The native asset copy is explicit and produces a stable ID, not
             // a browser-supplied or original absolute path.
             await p.Click(E("resource-toggle"));await p.Wait(Model("project")+".resources?.revision===0");

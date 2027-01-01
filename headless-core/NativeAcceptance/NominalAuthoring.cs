@@ -74,7 +74,11 @@ sealed partial class Scenarios
             // Add a native member to a Kind with already-confirmed typed
             // consumers. Old identities keep their values and generated
             // type; only the added member changes the explicit build ABI.
-            await p.Input(kind,"$kind-members",expanded);await p.Button(kind,"$kind-members");await r.Confirm(kind,"$kind-members",expanded);
+            await p.Input(kind,"$kind-members",expanded);
+            await RejectSubmit(p,kind,"$kind-members",J(new[]{new{id="ready",name="Ready now"}}),store,
+                "사용 중인 종류 항목입니다. 연결된 값 또는 호출을 먼저 변경하세요. 초안을 유지했습니다.",409);
+            Console.WriteLine("KIND rejected deleting a selected array member with no journal mutation");
+           await p.Button(kind,"$kind-members");await r.Confirm(kind,"$kind-members",expanded);
             await r.Wait("JSON.parse("+Page.State(kind,"$definition")+".input.value).contract.members.length===3");
             var grown=Parse((await r.Eval(Page.State(kind,"$definition")+".input.value")).S())["contract"]!;
             That(grown["shapeHash"].S()!=shape&&grown["clrType"].S()==initialContract["clrType"].S()&&

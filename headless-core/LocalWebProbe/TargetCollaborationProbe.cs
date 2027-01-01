@@ -2254,7 +2254,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             {
                 bool canWrite=(functions?.GameWidgets==null||target!=functions.EntryBody)&&(functions?.GameObject(target.ObjectId)!=true||MenuOwner(session.Role))&&(Widgets?.OwnerOnlyReference(target)!=true||WidgetOwner(session.Role))&&Widgets?.CanEdit(target,FullRole(session.Role))!=false&&(Widgets?.IsResource(target)!=true||WidgetOwner(session.Role))&&(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id))&&semantic?.TypedTransfer?.Destination(input.Id) is null&&field.Writable&&functions?.PrivateSlots?.IsActive(target.ObjectId)!=false&&targetBodies?.CanWrite(target,journal)!=false&&(blueprints.Insertion(target)?.Relocation.IsCopy(target)!=true||blueprints.Available(target,journal));
                 if(kinds?.IsMemberTarget(target)==true)
-                    return (object)new {saved.Version,saved.Value,field.Type,canWrite,allowKindAdd=kinds.CanExtend(input.Id),graph=(object?)null};
+                    return (object)new {saved.Version,saved.Value,field.Type,canWrite,allowKindAdd=kinds.CanExtend(input.Id),previousValue=canWrite?kinds.Previous(input.Id):null,graph=(object?)null};
                 if(canWrite&&AuthoredList(target)!=null)
                     return (object)new {saved.Version,saved.Value,field.Type,canWrite,previousValue=PriorAuthoredList(session.Role,target),graph=(object?)null};
                 if(FullRole(session.Role)&&mixedSave.BodyOwner(target) is { } owned&&session.Role.Read.Contains(owned))
@@ -4473,7 +4473,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(SchemaParentCatalog.IsValue(target))
             return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version?schemaParents?.PreviousValue(target):null};
         if(typedData?.Find(target) is not null)
-            return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version&&(!typedData.IsGrouped(target)||journal.Revision==revision)?typedData.Previous(target):null};
+            return new {saved.Version,saved.Value,revision,projectionCursor,previousValue=journal.Get(target).Version==saved.Version&&(!typedData.IsGrouped(target)||journal.Revision==revision)?typedData.Previous(target):null};
         if(target.FieldId==SemanticDeclarationCreation.Parent&&semantic is not null)
             return new {saved.Version,saved.Value,revision,previousParent=journal.Get(target).Version==saved.Version?semantic.PreviousParent(target.ObjectId):null};
         if (!dynamicSchemas.IsDynamic(target))
@@ -5101,6 +5101,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             (!MayWrite(author,restoredPin.Target)||!p.Basis.Contains(new TargetBasis(restoredPin.Target.ObjectId,restoredPin.Target.FieldId,restoredPin.BaseVersion))))
         {Cancel(p);return Results.Conflict(new{error="반환 위치를 함께 승인한 경우에만 복원할 수 있습니다.",code="return_scope"});}
         if(planned is not null&&functions?.IsReorder(target)==true&&!blueprints.ValidateReorderDraft(planned,key=>journal.Contains(key)?journal.Get(key):null))planned=null;
+        if(kinds?.InUse(target,stored,journal.Targets,t=>journal.Get(t).Value)==true)
+        {
+            Cancel(p);
+            return Results.Conflict(new{error="사용 중인 종류 항목입니다. 연결된 값 또는 호출을 먼저 변경하세요. 초안을 유지했습니다.",code="kind_in_use"});
+        }
         if(planned is null)
         {
             Cancel(p);
@@ -5294,6 +5299,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(typedData?.Find(target)?.IsDefault==true&&creation?.FixedView(target.ObjectId,journal) is { } fixedView)
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
                     Emit(recipient,target,new SchemaEditNotice("schema-updated",fixedView.Id,fixedView));
+            long? typedCursor=null;
             if(typedData?.IsGrouped(target)==true)
             {
                 foreach(var member in typedData.ProjectionTargets(target))
@@ -5304,6 +5310,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                             projection.Version,projection.Value,revision=commit.Revision,canWrite=recipient.Role.Write&&typedData.Available(member,journal.Get),
                             previousValue=typedData.Previous(member)});
                 }
+                // The submit response can beat the leaf deltas. A following
+                // Undo needs the basis of the entire acknowledged group.
+                typedCursor=author.Cursor;
             }
             if(typedData?.Find(target) is {IsDefault:false,RawRoot:false} typed&&!typedData.IsPath(target))
             {
@@ -5909,7 +5918,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     if(integrated)
                     {
                         foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
+                        {
                             Emit(recipient,target,new SchemaEditNotice("schema-updated",target.ObjectId,EditorSchema(schema)!));
+                            if(schema.Nominal&&!creation.IsEvolution(createdName)&&createdId!=null)
+                                Emit(recipient,target,new NominalTypesNotice("nominal-types-updated",creation.TypeChoices(recipient.Role.Read.Contains)));
+                        }
                         if(semantic?.TypedTransfer?.MovedSchema(target) is { } alias)
                             foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(alias)))
                                 Emit(recipient,new(alias,"$definition"),new{kind="scope-refresh",id=alias});
@@ -5980,7 +5993,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             PublishCapturedReturns();
             FinishNegotiation(p,journal.Revision);
             Finish(p);
-            return Results.Json(SavedResponse(target,saved,commit.Revision,documentGroup is not null||insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit||enumEdit||relocation?author.Cursor:null));
+            return Results.Json(SavedResponse(target,saved,commit.Revision,documentGroup is not null||insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit||enumEdit||relocation?author.Cursor:typedCursor));
         }
         catch(RevisionFrameLimitException)
         {

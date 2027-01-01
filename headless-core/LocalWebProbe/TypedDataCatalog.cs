@@ -55,15 +55,16 @@ internal sealed partial class TypedDataCatalog
 
     public bool AuthoringEnabled=>authoringEnabled;
     public bool IsNominalSchema(string id)=>nominalSchemas.Contains(id);
-    public sealed record KindOption(string Id,string Name);
-    public sealed record TypeChoice(string Type,string Caption,KindOption[]? Options=null);
+    public sealed record KindOption(string Id,string Name,string? Icon);
+    public sealed record TypeChoice(string Type,string Caption,KindOption[]? Options=null,VisualContract? Contract=null);
     // Share one ordered list between scalar and array controls. The list is
     // a projection of a readable, confirmed declaration, never a draft.
     KindOption[] KindOptions(string id)=>EnumDefinition.Members(registry.Get(id,"enum"))
-        .Select(row=>new KindOption(row!["id"]!.GetValue<string>(),row["name"]!.GetValue<string>())).ToArray();
+        .Select(row=>new KindOption(row!["id"]!.GetValue<string>(),row["name"]!.GetValue<string>(),row["icon"]?.GetValue<string>())).ToArray();
     public TypeChoice[] TypeChoices(Func<string,bool> readable)=>immutableSchemas.Concat(nominalSchemas).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
         .SelectMany(id=>new[]{"compound","reference"}.SelectMany(kind=>new[]{"single","multiple"}
-            .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,kind,id),kind+" "+id+(cardinality=="multiple"?" []":"")))))
+            .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,kind,id),kind+" "+id+(cardinality=="multiple"?" []":""),
+                Contract:kind=="compound"&&cardinality=="single"&&readable(id)?Visual(new SchemaField("single",kind,id,id,new()),readable):null))))
         .Concat(kindIds.Order(StringComparer.Ordinal).SelectMany(id=>new[]{"single","multiple"}
             .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,"enum",id),"Kind "+id+(cardinality=="multiple"?" []":""),
                 cardinality=="single"&&readable(id)?KindOptions(id):null)))).ToArray();
@@ -906,12 +907,13 @@ internal sealed partial class TypedDataCatalog
     // The transport and server validator remain authoritative, even for
     // recursive or exceptionally large contracts that use raw text instead.
     public sealed record VisualContract(string Kind,string Type,string Cardinality,Dictionary<string,VisualContract>? Members);
-    public VisualContract? Visual(Entry entry)
+    public VisualContract? Visual(Entry entry)=>Visual(entry.Contract,null);
+    VisualContract? Visual(SchemaField root,Func<string,bool>? readable)
     {
         int budget=256;
         VisualContract? Read(SchemaField field,int depth,HashSet<string> path)
         {
-            if(--budget<0||depth>16)return null;
+            if(--budget<0||depth>16||field.Kind!="general"&&readable?.Invoke(field.Type)==false)return null;
             Dictionary<string,VisualContract>? members=null;
             if(field.Kind=="compound")
             {
@@ -927,7 +929,7 @@ internal sealed partial class TypedDataCatalog
             }
             return new(field.Kind,field.Type,field.Cardinality,members);
         }
-        return Read(entry.Contract,0,new(StringComparer.Ordinal));
+        return Read(root,0,new(StringComparer.Ordinal));
     }
     internal bool CapturedObject(string id)=>capturedIds.Contains(id)&&registry.Get(id).Kind=="object";
     public bool HasFields=>entries.Count!=0;
