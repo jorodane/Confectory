@@ -73,7 +73,7 @@ export function jointLabel(list,id){
 }
 // A label is searchable, never an attachment key. A filtered-out choice
 // becomes empty, even if there is only one remaining match.
-function jointSearch(select,changed){
+function jointSearch(select,changed,native=false){
   const input=document.createElement('input');
   input.type='search';input.placeholder='관절 이름 또는 ID';input.ariaLabel='연결 관절 검색';
   input.dataset.part=select.dataset.part+'-search';
@@ -82,9 +82,11 @@ function jointSearch(select,changed){
   function filter(){
     const key=input.value.trim().normalize().toLowerCase(),prior=select.value;
     const ids=list?.joints.filter(id=>jointLabel(list,id).normalize().toLowerCase().includes(key))??[];
-    select.replaceChildren(new Option(ids.length?'선택':'검색 결과 없음',''),
+    select.replaceChildren(...(native?[new Option('모델의 뼈대 사용','')]:[new Option(ids.length?'선택':'검색 결과 없음','')]),
       ...ids.map(id=>new Option(jointLabel(list,id),id)));
-    select.value=ids.includes(prior)?prior:'';
+    if(native&&prior&&!ids.includes(prior)&&list?.joints.includes(prior))
+      select.add(new Option(jointLabel(list,prior),prior));
+    select.value=native||ids.includes(prior)?prior:'';
   }
   input.oninput=()=>{filter();changed()};
   return data=>{list=data;input.value='';filter()};
@@ -132,7 +134,7 @@ function meshTransform(group,prefix,caption,changed){
   function matches(value){
     return fields.every(({input,name,axis,base})=>input.valueAsNumber===(value?.[name]?.[axis]??base));
   }
-  return {show,read,matches};
+  return {show,read,matches,disabled(value){box.disabled=value}};
 }
 // Attach preserves one vertex per OBJ v and one triangle per accepted f.
 // The selected joint belongs to RigMotion, never to the OBJ.
@@ -752,15 +754,57 @@ export function partControls(field,panel,api){
       proposal=answer;accept.disabled=false;status.dataset.result='ready';
     }catch(e){if(ticket===skinTicket){status.textContent=e.message;status.dataset.result='refused'}}
   }
+  const anchor=control(skinBox,'select','skin-joint','연결 관절');
+  const filterAnchor=jointSearch(anchor,()=>{},true);
+  const placement=meshTransform(skinBox,'parts-model','메시 전체 변환',placeModel);
+  anchor.onchange=placeModel;
+  function placeModel(){
+    if(!api.current()||!model?.skin||!field.saved.skinPlacement||field.input.disabled||
+       field.incoming||field.pending||anchor.disabled)return;
+    try{
+      const {joint,transform,...source}=model.skin;
+      model.skin={...source,joint:anchor.value||undefined,transform:placement.read()};
+      stop();text=field.input.value=JSON.stringify(model);field.input.oninput();
+      note.textContent=anchor.value?'기준 자세의 모델 전체가 연결 관절을 따릅니다.':'모델의 관절별 웨이트에 동작을 적용합니다.';
+    }catch(error){note.textContent=error.message}
+  }
+  async function showPlacement(){
+    const enabled=!!(field.saved.skinPlacement&&model.skin);
+    anchor.parentElement.hidden=!enabled;
+    placement.show(enabled,model.skin?.transform);
+    if(!enabled)return;
+    const ticket=skinTicket;
+    placement.disabled(true);anchor.disabled=true;
+    anchor.replaceChildren(new Option('연결 관절 확인 중…',''));
+    try{
+      const list=await api.call('/api/rig/mesh-choices?source='+encodeURIComponent(field.row.id));
+      // Tabs can lose visibility while the authorized labels load. Populate
+      // only this live field. Editing still requires the active document.
+      if(ticket!==skinTicket||!field.section.isConnected||!field.saved.skinPlacement)return;
+      if(!list.skins?.some(m=>m.id===model.skin.id&&m.hash===model.skin.hash)||
+         list.motion?.id!==field.row.id||list.motion.version!==field.saved.version||
+         list.rigId!==field.saved.partSource||checkedRig!=null&&checkedRig!==list.rigVersion&&field.dirty||
+         model.skin.joint&&!list.joints.includes(model.skin.joint))throw Error('원본 또는 연결 관절이 변경되었습니다. 초안을 유지합니다.');
+      checkedRig=list.rigVersion;filterAnchor(list);anchor.value=model.skin.joint||'';
+      anchor.disabled=false;placement.disabled(false);
+      status.textContent=meshLabel(list.skins,list.skins.find(m=>m.id===model.skin.id))+' · 관절 '+model.skin.joints.length+'개';
+    }catch(error){if(ticket===skinTicket)status.textContent=error.message}
+  }
+  function sourceChanged(id,revision){
+    if(!model?.skin||id!==field.saved.partSource||!field.saved.skinPlacement||
+       checkedRig===revision||field.dirty||field.pending||field.incoming)return;
+    // An unrelated confirmed motion edit (including Undo) advances the Rig
+    // stamp. Only clean documents can refresh it without losing a conflict.
+    skinTicket++;stop();void showPlacement();
+  }
   function showSkin(){
     cancelSkin();
-    edit.hidden=!!model.skin;
+    edit.hidden=!!model.skin;showPlacement();
     skinBox.hidden=!field.saved.skinEnabled||!!model.parts.length;
     loadSkin.hidden=pick.parentElement.hidden=dismiss.hidden=accept.hidden=!!model.skin;
     if(model.skin){
-      status.textContent=(field.saved.value===text?'확정':'개인 초안')+' · '+model.skin.id+' · SHA-256 '+model.skin.hash+
-        ' · '+model.skin.joints.map(j=>j.node+' → '+j.id).join(' / ');
-      note.textContent='동작의 포즈에 관절별 웨이트를 적용합니다. 아래 포즈 보기는 확정본만 사용합니다.';
+      status.textContent='모델 스킨 · 관절 '+model.skin.joints.length+'개';
+      note.textContent='아래 포즈 보기는 저장된 변환과 동작을 사용합니다.';
     }else{
       checkedRig=null;status.textContent='빈 Part에만 연결할 수 있습니다. 기존 강체 OBJ와 구분됩니다.';
     }
@@ -1001,8 +1045,9 @@ export function partControls(field,panel,api){
         const list=await api.call('/api/rig/mesh-choices?source='+encodeURIComponent(field.row.id));
         if(!list.skins||list.motion?.id!==field.row.id||list.motion.version!==v||list.rigId!==field.saved.partSource||
            checkedRig!=null&&checkedRig!==list.rigVersion)throw Error('원본이 변경되었습니다. 다시 연결하세요.');
-        const {id,hash}=model.skin;
-        const verified=await api.call('/api/rig/skin-check',{part:field.row.id,rig:list.rigId,rigVersion:list.rigVersion,partVersion:v,id,hash});
+        const {id,hash,joint,transform}=model.skin;
+        if(field.saved.skinPlacement)placement.read();
+        const verified=await api.call('/api/rig/skin-check',{part:field.row.id,rig:list.rigId,rigVersion:list.rigVersion,partVersion:v,id,hash,joint,transform});
         if(!api.current()||snapshot!==field.input.value||v!==field.saved.version||verified.document!==snapshot||
            field.pending||field.incoming||field.input.disabled)throw Error('확정 자료를 다시 확인하세요.');
         return {rig:list.rigVersion,variant:0};
@@ -1027,5 +1072,5 @@ export function partControls(field,panel,api){
       return {rig:fresh.rigVersion,versions};
     }catch(error){note.textContent=field.state.textContent=error.message;return false}
   }
-  refresh();return {stop,refresh,resume,locate,bind,verifyTargets,get value(){return result},get samples(){return series}};
+  refresh();return {stop,refresh,resume,locate,bind,sourceChanged,verifyTargets,get value(){return result},get samples(){return series}};
 }

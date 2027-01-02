@@ -262,7 +262,8 @@
         // Share both readers and their inverse-bind sampler verbatim.
         const string sampleType="System.Action<int,string,double,double,double,double>?";
         const string invoke="pose,skin,null)";
-        var reader=assemblyText.Substring(startSkin).Replace("static string ReadFbx(","internal static string ReadFbx(");
+        var reader=assemblyText.Substring(startSkin).Replace("static string ReadFbx(","internal static string ReadFbx(")
+            .Replace("static double[] ModelMatrix(","internal static double[] ModelMatrix(");
         var assemble=assemblyText.Substring(0,startSkin).Replace(invoke,"pose,skin,null,visit)");
         var text="#nullable enable\ninternal static class NativeRigAssetPolicy {\ninternal "+reader+"\n"
           +"internal static string Plan(string document,string skeleton){\n"+File.ReadAllText(Plan)+"\n}\n"

@@ -139,6 +139,24 @@ v1 runtime. Neither selecting a file nor inspecting a binding upgrades any asset
   An approved program must include resources and explicitly invoke Assemble.
 
 
+### Model placement in a v2 Part
+
+* A skin may also carry the same optional `transform` as a rigid layer and
+  an optional `joint` from its exact imported palette. Identity placement
+  and native deformation require neither field. The managed source,
+  original node, hash and joint map are retained when changing placement.
+* With no attachment joint, the model transform follows the animated skin
+  in row-vector order. For each influence the matrix is inverse bind ×
+  sampled world × model TRS. With a joint selected it becomes inverse bind ×
+  **source bind world** × model TRS × **selected joint world**. Restoring
+  the native skeleton first prevents double movement. The selected joint
+  includes its ancestors. Part grouping adds no spatial transform.
+* In both modes model TRS uses the existing local XYZ Euler convention
+  (degrees) and positive scales. GLB normals use the resulting palette.
+  Neither mode edits the skeleton, the pose sample or the source file.
+  A captured provider without placement support keeps its original behavior.
+  Switching to another source requires explicitly clearing the binding.
+
 ### FBX in the same v2 Part
 
 Binary 7400/7500, one Mesh geometry with triangles, one linear Skin and

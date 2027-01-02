@@ -121,7 +121,7 @@ internal sealed partial class RigAssetCatalog
         siblings.Add(new(bone.Target.ObjectId,art.Target.ObjectId,rig,render,true){
             registered=true,JointLimit=JointLimit,NativeId=OwnerKey(rig,"id"),Description=JsonNode.Parse(render)!["object"]!["expression"]!.ToString(),
             SpriteFrames=true,TracksEnabled=TracksEnabled,JointNamesEnabled=true,PlaybackEndEnabled=PlaybackEndEnabled,NamedVariants=NamedVariants,
-            MeshEnabled=MeshEnabled,SkinEnabled=SkinEnabled,ModelSkins=ModelSkins,BasicSkinOnly=BasicSkinOnly,partProvider=partProvider,LayerTransforms=LayerTransforms,bindingProvider=bindingProvider,
+            MeshEnabled=MeshEnabled,SkinEnabled=SkinEnabled,SkinPlacement=SkinPlacement,ModelSkins=ModelSkins,BasicSkinOnly=BasicSkinOnly,partProvider=partProvider,LayerTransforms=LayerTransforms,bindingProvider=bindingProvider,
             Parts=c.Changes.Length==6?c.Changes[5].Target:null,partValue=c.Changes.Length==6?c.Changes[5].Value.GetString():null});
     }
 }

@@ -865,6 +865,84 @@ sealed partial class Scenarios
                 await page.Click(K("rig-pair-undo"));await Both(savedRevision+2+layerEdits);
                 That(await Value(root)==saved&&await Value(drawing)==prior,"New pair Undo");
                 Console.WriteLine($"Root Motion key and image r{savedRevision+1} restored together r{savedRevision+2+layerEdits}");
+                if(skin&&!real&&capturedMesh==null&&(play||!fbx)){
+                    await Open("Mesh",parts);
+                    string partField=Page.State(parts,"document");
+                    async Task Ready(){
+                        await page.Wait(C("skin-joint")+"?.disabled===false&&"+C("skin-joint")+".options.length==="+(full?101:4),45);
+                    }
+                    await Ready();
+                    var refused=await page.Eval(Inside("""
+                        (async()=>{
+                           const part=PART,list=await call('/api/rig/mesh-choices?source='+part);
+                           const {id,hash}=list.skins.find(r=>r.id===FILE);
+                           const q={part,rig:list.rigId,rigVersion:list.rigVersion,partVersion:list.motion.version,id,hash};
+                           for(const patch of [{joint:'Twin'},{joint:'Joint257'},{rigVersion:0},{hash:'0'.repeat(64)},
+                             {transform:{position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0},scale:{x:0,y:1,z:1}}}])
+                             if(await call('/api/rig/skin-check',{...q,...patch}).then(()=>0,e=>e.status)!==409)return false;
+                           return true;
+                        })()
+                        """.Replace("PART",J(parts)).Replace("FILE",J(obj))));
+                    That(refused!.GetValue<bool>(),"Accepted an invalid attachment");
+                    await page.Fill(C("model-position-x"),full?"0.25":"-0.5");
+                    await page.Fill(C("model-position-y"),full?"0":"-1.4");
+                    await page.Fill(C("model-rotation-z"),"30");
+                    await page.Fill(C("model-scale-x"),full?"0.75":"0.5");
+                    That(await Value(partField)==linked&&Frames(store).Count==11,"Placement leaked before Save");
+                    await Save(partField,12);await Ready();
+                    string weighted=await Value(partField);
+                    async Task<JsonNode> Sample(int t)=> (await page.Eval(Inside("call('/api/rig/preview',{parts:true,id:"+J(parts)+",action:'Open',time:"+t+",plane:'front',loop:false})")))!;
+                    async Task CheckPlacement(bool attached){
+                        for(int t=0;t<=1;t++){
+                            var shot=await Sample(t);
+                            var src=poses[attached?0:2*t]["attachment"]!["vertices"]!;
+                            var dst=shot["attachment"]!["vertices"]!;
+                            var matrix=shot["pose"]!["joints"]!.AsArray().Single(j=>j!["id"].S()=="Joint2")!["worldMatrix"]!;
+                            foreach(var v in full?new[]{0,5124}:new[]{0,1,2}){
+                                double x=src[v]![0].D()*(full?.75:.5),y=src[v]![1].D(),z=src[v]![2].D();
+                                double u=x*Math.Cos(Math.PI/6)-y*.5+(full?.25:-.5),b=x*.5+y*Math.Cos(Math.PI/6)+(full?0:-1.4);
+                                for(int k=0;k<3;k++){
+                                    double expected=attached?u*matrix[k].D()+b*matrix[k+4].D()+z*matrix[k+8].D()+matrix[k+12].D():k==0?u:k==1?b:z;
+                                    That(Math.Abs(expected-dst[v]![k].D())<.0002,$"Model {attached} vertex {v}/{k} at {t}, expected {expected}, got {dst[v]![k]}");
+                                }
+                            }
+                        }
+                    }
+                    await CheckPlacement(false);
+                    await page.Fill(C("skin-joint"),"Joint1");await page.Fill(C("skin-joint"),"Joint2");
+                    await Save(partField,13);await Ready();string attached=await Value(partField);
+                    That(Parse(attached)["skin"]!["joint"].S()=="Joint2","Lost exact attachment identity");
+                    if(!full)await CheckPlacement(true);
+                    await page.Click(C("undo"));await Save(partField,14);await Ready();
+                    That(await Value(partField)==weighted,"Expected native skin after Undo");
+                    await page.Click(C("undo"));await Save(partField,15);await Ready();
+                    That(await Value(partField)==attached,"Expected attachment after Redo");
+                    await page.Fill(C("skin-joint"),"");await Save(partField,16);await Ready();
+                    That(await Value(partField)==weighted&&await Value(root)==saved,"Detach changed transform or source");
+                    if(!full){await page.Click(C("undo"));await Save(partField,17);await Ready();}
+                    Console.WriteLine("Placement weighted TRS, exact joint, detach, Undo/Redo, bad scale/hash/joint/version refused");
+                    if(play){
+                        int rev=full?16:17;
+                        await page.Wait(editor+".info.revision==="+rev);
+                        await page.PointerClick(Q("#run"));
+                        string next=editor+".jobs.find(j=>j.revision==="+rev+")";
+                        await page.Wait(next+"?.state==='awaiting-approval'||"+next+"?.state==='failed'",120);
+                        string job3=(await page.Eval(next+".id")).S();
+                        var authorization=await host.Review(job3);
+                        That(authorization["revision"].I()==rev&&authorization["resourceRevision"].I()==resources,"Placement approval scope");
+                        await host.Command("approve "+job3+" "+authorization["approval"].S());
+                        await CheckMeshPlay(host,page,job3,parts,full,rev);
+                        var location=await host.Artifact(job3);
+                        string[] Assemblies(string dir)=>Directory.GetFiles(dir,"*.dll",SearchOption.AllDirectories)
+                            .Select(f=>Path.GetFileName(f)+"="+Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f)))).Order().ToArray();
+                        var metrics=await page.Eval(next+".diagnostics.cost");
+                        var hashes=Assemblies(location);
+                        That(hashes.Length>0&&hashes.SequenceEqual(Assemblies(artifact))&&
+                            new[]{"compiledUnits","packs","links","contracts"}.All(k=>metrics![k].I()==0),"Placement recompiled code");
+                        File.WriteAllText(Path.Combine(tools.Evidence,"joint-placement-data.json"),J(new{before=Assemblies(artifact),hashes,metrics}));
+                        Console.WriteLine($"Placement r{rev}, {hashes.Length} unchanged DLLs and no compiler or linker");
+                    }
+                }
             }
             Same(source,original);
         }

@@ -16,6 +16,18 @@ string Hex(System.Text.Json.JsonElement value,int length){
     if(id.Length!=length||!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]+\z"))throw new ArgumentException("Invalid mesh reference");
     return id;
 }
+void CheckTransform(System.Text.Json.JsonElement transform){
+    Shape(transform,"position","rotation","scale");
+    foreach(string property in new[]{"position","rotation","scale"}){
+        var vector=transform.GetProperty(property);
+        Shape(vector,"x","y","z");
+        foreach(var axis in vector.EnumerateObject()){
+            double value=axis.Value.GetDouble();
+            if(!double.IsFinite(value)||Math.Abs(value)>100000||property=="scale"&&value<.0001)
+                throw new ArgumentException("Invalid layer transform");
+        }
+    }
+}
 var root=source.RootElement;
 bool skinned=root.GetProperty("schemaVersion").GetInt32()==2;
 if(skinned)Shape(root,"schemaVersion","rig","parts","skin");
@@ -34,7 +46,14 @@ if(skeleton.Length!=0){
 }
 if(skinned){
     if(parts.GetArrayLength()!=0)throw new ArgumentException("A skin cannot replace rigid layers");
-    var skin=root.GetProperty("skin");Shape(skin,"id","hash","node","joints");
+    var skin=root.GetProperty("skin");
+    bool attached=skin.TryGetProperty("joint",out var anchor);
+    if(skin.TryGetProperty("transform",out var placement)){
+        if(attached)Shape(skin,"id","hash","node","joints","joint","transform");
+        else Shape(skin,"id","hash","node","joints","transform");
+        CheckTransform(placement);
+    }else if(attached)Shape(skin,"id","hash","node","joints","joint");
+    else Shape(skin,"id","hash","node","joints");
     string fileId=Hex(skin.GetProperty("id"),32),digest=Hex(skin.GetProperty("hash"),64);
     var map=skin.GetProperty("joints");
     if(skin.GetProperty("node").GetInt32()<0||map.GetArrayLength() is <1 or >256||
@@ -50,6 +69,7 @@ if(skinned){
             key!=(parentKey==null?"Root":"Joint"+n.ToString(System.Globalization.CultureInfo.InvariantCulture)))
             throw new ArgumentException("Ambiguous skin mapping");
     }
+    if(attached&&!keys.ContainsKey(Id(anchor)))throw new ArgumentException("Unknown model attachment joint");
     if(!keys.ContainsKey("Root"))throw new ArgumentException("Missing skin root");
     foreach(var key in keys.Keys){
         string? cursor=key;
@@ -85,16 +105,7 @@ foreach(var part in parts.EnumerateArray()){
         if(offset){
             if(targeted)Shape(row,"id","joint","mesh","transform","targetBone");
             else Shape(row,"id","joint","mesh","transform");
-            Shape(transform,"position","rotation","scale");
-            foreach(string property in new[]{"position","rotation","scale"}){
-                var vector=transform.GetProperty(property);
-                Shape(vector,"x","y","z");
-                foreach(var axis in vector.EnumerateObject()){
-                    double value=axis.Value.GetDouble();
-                    if(!double.IsFinite(value)||Math.Abs(value)>100000||property=="scale"&&value<.0001)
-                        throw new ArgumentException("Invalid layer transform");
-                }
-            }
+            CheckTransform(transform);
         }else if(targeted)Shape(row,"id","joint","mesh","targetBone");
         else Shape(row,"id","joint","mesh");
         string layer=Id(row.GetProperty("id")),joint=Id(row.GetProperty("joint"));

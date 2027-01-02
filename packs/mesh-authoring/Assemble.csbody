@@ -30,28 +30,7 @@ string LayerPose(string joint,System.Text.Json.JsonElement transform){
         world[i]=v;
     }
     if(world[3]!=0||world[7]!=0||world[11]!=0||world[15]!=1)throw new ArgumentException("Affine joint required");
-    var t=transform.GetProperty("position");
-    var s=transform.GetProperty("scale");
-    var r=transform.GetProperty("rotation");
-    double Angle(string axis)=>r.GetProperty(axis).GetDouble()*Math.PI/180;
-    var (sx,cx)=Math.SinCos(Angle("x"));
-    var (sy,cy)=Math.SinCos(Angle("y"));
-    var (sz,cz)=Math.SinCos(Angle("z"));
-    // XYZ intrinsic Euler: rotate scaled points about Z, Y, X in that
-    // order, then translate in the joint's local coordinate system.
-    var combined=new double[16];
-    void Row(int n,double x,double y,double z,double w){
-        for(int i=0;i<4;i++)combined[4*n+i]=x*world[i]+y*world[i+4]+z*world[i+8]+w*world[i+12];
-    }
-    for(int n=0;n<3;n++){
-        double v=s.GetProperty(new[]{"x","y","z"}[n]).GetDouble();
-        double x=n==0?v:0,y=n==1?v:0,z=n==2?v:0;
-        (x,y)=(cz*x-sz*y,sz*x+cz*y);
-        (x,z)=(cy*x+sy*z,-sy*x+cy*z);
-        (y,z)=(cx*y-sx*z,sx*y+cx*z);
-        Row(n,x,y,z,0);
-    }
-    Row(3,t.GetProperty("x").GetDouble(),t.GetProperty("y").GetDouble(),t.GetProperty("z").GetDouble(),1);
+    var combined=ModelMatrix(transform,world);
     return System.Text.Json.JsonSerializer.Serialize(new{schemaVersion=1,joints=new[]{new{id=joint,worldMatrix=combined}}});
 }
 foreach(var entry in plan.RootElement.EnumerateArray()){
@@ -174,12 +153,6 @@ static string SkinModel(string encoded,string hash,string poseJson,System.Text.J
     Check(rootNode>=0);
     // A common exporter coordinate frame is already in the imported root.
     // Compose it only for the bind check, never again during deformation.
-    double[] Product(double[] left,double[] right){
-        var result=new double[16];
-        for(int r=0;r<4;r++)for(int c=0;c<4;c++)for(int k=0;k<4;k++)
-            result[r*4+c]+=left[r*4+k]*right[k*4+c];
-        return result;
-    }
     bool shared=parents[node]==parents[rootNode];
     Check(shared||parents[node]<0,"메시의 상위 좌표계가 다릅니다.");
     int ancestor=rootNode;
@@ -221,6 +194,13 @@ static string SkinModel(string encoded,string hash,string poseJson,System.Text.J
         var m=world[i]=Vector(bone,"worldMatrix",new double[16]);
         Check(m[3]==0&&m[7]==0&&m[11]==0&&m[15]==1&&Array.TrueForAll(m,v=>Math.Abs(v)<=1e7));
     }
+    var bindWorld=new System.Collections.Generic.Dictionary<int,double[]>();
+    double[] BindWorld(int n){
+        if(bindWorld.TryGetValue(n,out var known))return known;
+        var local=Basis(nodes[n]);
+        return bindWorld[n]=Product(local,n==rootNode?frame:BindWorld(parents[n]));
+    }
+    PlaceSkin(saved,world,sampled,i=>BindWorld(palette[i].GetInt32()));
     var views=glb.GetProperty("bufferViews");var access=glb.GetProperty("accessors");
     var roles=new System.Collections.Generic.Dictionary<int,(int index,string role)>();
     foreach(var view in views.EnumerateArray()){
@@ -369,6 +349,66 @@ static string SkinModel(string encoded,string hash,string poseJson,System.Text.J
     return System.Text.Json.JsonSerializer.Serialize(new{vertices,triangles,
         groups=new[]{new{part="Skin",layer="Skin",start=0,count=vertices.Count,first=0,faces=triangles.Count}},
         node,joints=map,influences,inverseBind=Has(skins[0],"inverseBindMatrices")});
+}
+
+
+// Compose an authored local XYZ offset before its parent, using the same
+// row-vector ordering for rigid layers, GLB and FBX.
+static double[] ModelMatrix(System.Text.Json.JsonElement transform,double[] world){
+    var t=transform.GetProperty("position");
+    var s=transform.GetProperty("scale");
+    var r=transform.GetProperty("rotation");
+    double Angle(string axis)=>r.GetProperty(axis).GetDouble()*Math.PI/180;
+    var (sx,cx)=Math.SinCos(Angle("x"));
+    var (sy,cy)=Math.SinCos(Angle("y"));
+    var (sz,cz)=Math.SinCos(Angle("z"));
+    // XYZ intrinsic Euler: rotate scaled points about Z, Y, X in that
+    // order, then translate in the joint's local coordinate system.
+    var combined=new double[16];
+    void Row(int n,double x,double y,double z,double w){
+        for(int i=0;i<4;i++)combined[4*n+i]=x*world[i]+y*world[i+4]+z*world[i+8]+w*world[i+12];
+    }
+    for(int n=0;n<3;n++){
+        double v=s.GetProperty(new[]{"x","y","z"}[n]).GetDouble();
+        double x=n==0?v:0,y=n==1?v:0,z=n==2?v:0;
+        (x,y)=(cz*x-sz*y,sz*x+cz*y);
+        (x,z)=(cy*x+sy*z,-sy*x+cy*z);
+        (y,z)=(cx*y-sx*z,sx*y+cx*z);
+        Row(n,x,y,z,0);
+    }
+    Row(3,t.GetProperty("x").GetDouble(),t.GetProperty("y").GetDouble(),t.GetProperty("z").GetDouble(),1);
+    return combined;
+}
+
+static double[] Product(double[] left,double[] right){
+    var result=new double[16];
+    for(int r=0;r<4;r++)for(int c=0;c<4;c++)for(int k=0;k<4;k++)
+        result[r*4+c]+=left[r*4+k]*right[k*4+c];
+    return result;
+}
+
+// With no anchor, keep animated palette matrices under the model offset.
+// With an anchor, restore the source hierarchy to bind pose and move that
+// entire model with exactly one sampled bone (v923 applyModel).
+static void PlaceSkin(System.Text.Json.JsonElement? saved,double[][] world,
+    System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement> sampled,Func<int,double[]> rest){
+    if(saved is not {} skin)return;
+    bool attached=skin.TryGetProperty("joint",out var anchor);
+    bool offset=skin.TryGetProperty("transform",out var transform);
+    if(!attached&&!offset)return;
+    var parent=new double[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    if(attached){
+        var matrix=sampled[anchor.GetString()!].GetProperty("worldMatrix");
+        if(matrix.GetArrayLength()!=16)throw new ArgumentException("Expected attachment matrix");
+        for(int i=0;i<16;i++)parent[i]=matrix[i].GetDouble();
+        if(parent[3]!=0||parent[7]!=0||parent[11]!=0||parent[15]!=1||
+            !Array.TrueForAll(parent,v=>Math.Abs(v)<=1e7))throw new ArgumentException("Invalid attachment matrix");
+    }
+    if(offset)parent=ModelMatrix(transform,parent);
+    for(int i=0;i<world.Length;i++){
+        world[i]=Product(attached?rest(i):world[i],parent);
+        if(!Array.TrueForAll(world[i],double.IsFinite))throw new ArgumentException("Invalid model matrix");
+    }
 }
 
 // Both formats supply inverse bind matrices in the row-vector convention
@@ -709,6 +749,11 @@ static string ReadFbx(byte[] bytes,int jointLimit,string? poseJson,System.Text.J
             world[i]=new double[16];
             for(int k=0;k<16;k++){world[i][k]=m[k].GetDouble();Require(Math.Abs(world[i][k])<=1e7);}
         }
+        PlaceSkin(saved,world,sampled,i=>{
+            var bind=rest[Key(i)];var values=new double[16];
+            for(int k=0;k<16;k++)values[k]=bind[k/4,k%4];
+            return values;
+        });
         System.Numerics.Matrix4x4 Matrix(double[] m){
             Require(m.Length==16&&m[3]==0&&m[7]==0&&m[11]==0&&m[15]==1,Mismatch);
             var matrix=new System.Numerics.Matrix4x4();

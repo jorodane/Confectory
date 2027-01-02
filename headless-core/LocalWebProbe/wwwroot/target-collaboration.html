@@ -5875,6 +5875,9 @@ function refreshRigEditor(field){
   }
   const state=field.rigEditor;if(!state)return;
   state.navigator?.invalidateParts(field.row.id,field.saved.version);
+  if(field.type==='rig-document'&&state.version!==field.saved.version)
+    for(const row of documents.values())
+      row.fields.get('document')?.rigEditor?.parts?.sourceChanged(field.row.id,field.saved.version);
   state.checkVariant?.();
   if(state.variant&&(state.variant.version!==field.saved.version||state.variant.owner!==session||
       !field.canWrite||field.row.deleted||field.reconnectBlocked))delete state.variant;

@@ -1359,7 +1359,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             slots=pair.Variants.Where(t=>CanReceive(role,t)&&MayWrite(session,t)).Select(t=>pair.VariantChoice(journal,t)).ToArray()});
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record SkinRequest(string Part,string Rig,long PartVersion,long RigVersion,string Id,string Hash);
+    internal sealed record SkinRequest(string Part,string Rig,long PartVersion,long RigVersion,string Id,string Hash,JsonElement? Transform=null,string? Joint=null);
     IResult SkinCheck(Session session,SkinRequest request)
     {
         var pair=rigAssets?.Pair(request.Part);
@@ -1369,14 +1369,19 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         try{
             var rig=journal.Get(pair.Rig!);var current=journal.Get(part);
             if(request.Rig!=pair.Rig!.ObjectId||current.Version!=request.PartVersion||rig.Version!=request.RigVersion||
-                NativeRigAssetPolicy.Plan(current.Value.GetString()!,"")!="[]")
-                return Results.Conflict(new{error="빈 Part와 확정 원본을 다시 확인하세요."});
+                !RigAssetCatalog.CanLinkSkin(current.Value.GetString()!,request.Id,request.Hash)||
+                !pair.SkinPlacement&&(request.Transform!=null||request.Joint!=null))
+                return Results.Conflict(new{error="Part와 확정 원본 또는 메시 팩을 다시 확인하세요."});
             var text=rig.Value.GetString()!;
             string file=(Resources(false)??throw new InvalidOperationException()).ReadSkin(request.Id,request.Hash,pair.ModelSkins);
             var result=CheckSkin(text,file,request.Hash,null,pair.BasicSkinOnly);
-            var skin=new{id=request.Id,hash=request.Hash,node=result["node"],joints=result["joints"]};
+            var skin=JsonSerializer.SerializeToNode(new{id=request.Id,hash=request.Hash,node=result["node"],joints=result["joints"]})!;
+            if(request.Joint!=null)skin["joint"]=request.Joint;
+            if(request.Transform!=null)skin["transform"]=JsonSerializer.SerializeToNode(request.Transform);
             string document=JsonSerializer.Serialize(new{schemaVersion=2,rig=JsonNode.Parse(text)!["id"],parts=Array.Empty<object>(),skin});
             _=NativeRigAssetPolicy.Plan(document,text);
+            if(request.Joint!=null||request.Transform!=null)
+                result=CheckSkin(text,file,request.Hash,JsonSerializer.SerializeToElement(skin),pair.BasicSkinOnly);
             return Results.Json(new{document,request.RigVersion,request.PartVersion,result});
         }catch(ArgumentException e)when(e.Message.Any(c=>c>='가'&&c<='힣'))
         {return Results.Conflict(new{error=e.Message});}
@@ -2219,6 +2224,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     motionDuration=target==pair?.Rig&&pair!.PlaybackEndEnabled,
                     motionParts=target==pair?.Rig&&CanPreviewLayers(session.Role,pair)?pair!.Parts!.ObjectId:null,
                     motionDocument=target==pair?.Render&&CanReadRig(session.Role,pair)?pair?.Rig?.ObjectId:null,
+                    skinPlacement=target==pair?.Parts&&pair!.SkinEnabled&&pair.SkinPlacement&&CanPreviewLayers(session.Role,pair),
                     skinEnabled=target==pair?.Parts&&pair!.SkinEnabled&&CanPreviewLayers(session.Role,pair),
                     partSource=target==pair?.Parts&&CanReadRig(session.Role,pair)?pair?.Rig?.ObjectId:null,
                     partDocument=target==pair?.Render&&pair?.Parts is {} partTarget&&CanReceive(session.Role,partTarget)?partTarget.ObjectId:null,
@@ -5017,12 +5023,15 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 var before=journal.Get(target).Value.GetString()!;
                 if(RigAssetCatalog.HasSkin(doc)){
                     var rig=journal.Get(nativePair.Rig!);
-                    if(!nativePair.SkinEnabled||input.Binding?.Rig!=rig.Version||NativeRigAssetPolicy.Plan(before,"")!="[]")
+                    if(!nativePair.AcceptsSkin(doc)||input.Binding?.Rig!=rig.Version||!CanReceive(author.Role,nativePair.Rig!))
                     {Cancel(p);return Results.Conflict(new{error="빈 Part 또는 원본 뼈대가 변경되었습니다. 다시 확인하세요.",code="stale_bind"});}
                     using var parsed=JsonDocument.Parse(doc);
                     var skin=parsed.RootElement.GetProperty("skin");
                     string hash=skin.GetProperty("hash").GetString()!;
-                    string file=(Resources(false)??throw new ArgumentException()).ReadSkin(skin.GetProperty("id").GetString()!,hash,nativePair.ModelSkins);
+                    string fileId=skin.GetProperty("id").GetString()!;
+                    if(!RigAssetCatalog.CanLinkSkin(before,fileId,hash))
+                    {Cancel(p);return Results.Conflict(new{error="스킨 원본 변경 전 기존 연결을 먼저 해제하세요.",code="stale_bind"});}
+                    string file=(Resources(false)??throw new ArgumentException()).ReadSkin(fileId,hash,nativePair.ModelSkins);
                     _=CheckSkin(rig.Value.GetString()!,file,hash,skin,nativePair.BasicSkinOnly);
                 }else if(RigAssetCatalog.HasSkin(before)&&NativeRigAssetPolicy.Plan(doc,"")!="[]")
                 {Cancel(p);return Results.Conflict(new{error="스킨 연결을 먼저 해제하세요."});}

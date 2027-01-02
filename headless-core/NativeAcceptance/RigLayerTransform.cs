@@ -723,7 +723,11 @@ sealed partial class Scenarios
             await page.Click(Inside(view+".refresh"));await page.Wait(Inside("!"+view+".busy&&"+view+".value"));
             await page.Fill(Inside(view+".action"),"Open");await page.Fill(Inside(view+".time"),"0.5");
             await page.Wait(Inside("!"+view+".busy&&"+view+".value?.pose.time===0.5"));
-            await page.Click(K("track-mesh-load"));await page.Wait(K("track-mesh")+".options.length===3");
+            await page.Click(K("track-mesh-load"));
+            // Both layer identities and the composite share this target.
+            var originalLayer=change["parts"]![1]!["layers"]![0]!["id"].S();
+            await page.Wait("(()=>{const ids=[..."+K("track-mesh")+".options].map(o=>o.value);return "+
+                J(new[]{"",originalLayer,key,"@all"})+".every(id=>ids.includes(id))})()");
             await page.Click(K("rig-free-toggle"));await page.Fill(K("rig-free-source"),"sample");
             string Photo(string name)=>K(name)+".toDataURL()";
             async Task Show(int plane,string layerId,JsonNode vertices){
@@ -732,7 +736,6 @@ sealed partial class Scenarios
                 await page.Wait(Inside("!"+v+".busy&&"+v+".value?.motionMesh?.layer==="+J(layerId)+"&&"+v+".value.pose.time===0.5"));
                 That(JsonNode.DeepEquals(vertices,await page.Eval(Inside(v+".value.motionAttachment.vertices"))),"Motion geometry differs from assembly");
             }
-            var originalLayer=change["parts"]![1]!["layers"]![0]!["id"].S();
             await Show(0,originalLayer,Original(samples[1]));
             That((await page.Eval(K("track-mesh-info")+".textContent")).S()==summary,"Wrong layer statistics");
             var front=(await page.Eval(Photo("track-projection"))).S();var wire=(await page.Eval(Photo("rig-free"))).S();

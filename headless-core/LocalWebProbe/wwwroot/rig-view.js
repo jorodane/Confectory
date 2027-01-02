@@ -757,9 +757,19 @@ function privateMesh(sample,world){
     sum[index]+=w;
     v[0]+=w*point.x;v[1]+=w*point.y;v[2]+=w*point.z;
   };
-  if(mesh.influences){
-    for(const {index,bone,w,x,y,z} of mesh.localInfluences)
-      add(index,world(bone),w,x,y,z);
+  if(mesh.attachmentJoint){
+    // The reader has already restored bind pose and applied model TRS.
+    // Only the selected parent's world changes with this private draft.
+    const joint=sample.pose.joints.find(j=>j.id===mesh.attachmentJoint);
+    const m=world(joint.id).multiply(new DOMMatrixReadOnly(joint.worldMatrix).inverse());
+    mesh.vertices.forEach((v,i)=>add(i,m,1,...v));
+  }else if(mesh.influences){
+    const placement=mesh.modelMatrix&&new DOMMatrixReadOnly(mesh.modelMatrix),palette=new Map();
+    for(const {index,bone,w,x,y,z} of mesh.localInfluences){
+      if(!palette.has(bone))palette.set(bone,placement?placement.multiply(world(bone)):world(bone));
+      add(index,palette.get(bone),w,x,y,z);
+    }
+    for(let i=0;i<vertices.length;i++)for(let k=0;k<3;k++)vertices[i][k]/=sum[i];
   }else{
     for(const group of mesh.groups??[{joint:mesh.joint,start:0,count:mesh.vertices.length}]){
       const joint=sample.pose.joints.find(j=>j.id===group.joint);
