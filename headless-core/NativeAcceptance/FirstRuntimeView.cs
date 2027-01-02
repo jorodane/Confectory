@@ -367,6 +367,7 @@ sealed partial class Scenarios
                 await game.PointerClickAt(rect["x"].D()+rect["width"].D()*432/640,rect["y"].D()+rect["height"].D()*106/360);
                 await Verify(4,"Energy = 15");
                 await game.KeyPress("b","KeyB",66);await Verify(5,"Energy = 19");
+                await ScrollPlay(game,Verify);
             }else{
             await game.KeyPress("Enter","Enter",13);
             await Verify(1,live?"[Detail] = 12":objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");

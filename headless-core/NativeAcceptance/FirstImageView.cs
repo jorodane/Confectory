@@ -102,20 +102,26 @@ sealed partial class Scenarios
         string Field(string name)=>El("[data-layout-properties='"+image+"'] [data-layout-field='"+name+"']");
         string buttonCheck="[data-layout-select='"+control+"']";
         if(!(await page.Eval(El(buttonCheck)+".checked"))!.GetValue<bool>())await Click(buttonCheck);
+        string stackCheck="[data-layout-select='"+stack+"']";
+        if(!(await page.Eval(El(stackCheck)+".checked"))!.GetValue<bool>())await Click(stackCheck);
         for(int i=0;i<2;i++){
+            await page.Wait(Property(stack,"Layout")+".value==='column'");
+            await page.Fill(Property(stack,"Layout"),"scroll-y");
+            await page.Wait("!"+Property(stack,"ScrollContentHeight")+".disabled");
+            await page.Fill(Property(stack,"ScrollContentHeight"),"248");
             await page.Wait(Property(control,"Panel")+".value==="+J(root));
             await page.Fill(Property(control,"Panel"),canvas);
             await page.Wait(Field("Image")+"?.value.includes("+J(blue)+")");
             await PickWidgetSource(page,Field("Image"),picture,"Layer");
             foreach(var (key,value) in new[]{("X","72"),("Y","100"),("Width","54"),("Height","54")})await page.Fill(Field(key),value);
-            await page.Wait(In("layoutDirty().length===6&&!$('layout-save').disabled"));
+            await page.Wait(In("layoutDirty().length===8&&!$('layout-save').disabled"));
             await Click("#layout-save");
             await page.Wait(model+".info.revision==="+(5+i*2)+"&&"+In("!layoutDirty().length&&!$('layout-undo').disabled"));
             var saved=Frames(store).Last().Commit;
-            That(saved["WorkerOrigin"]==null&&saved["Changes"]!.AsArray().Count==6,"Wrong owner group");
+            That(saved["WorkerOrigin"]==null&&saved["Changes"]!.AsArray().Count==8,"Wrong owner group");
             if(i==0){
                 await Click("#layout-undo");await page.Wait(model+".info.revision===6");
-                That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==6,"Partial picture Undo");
+                That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==8,"Partial picture Undo");
             }
         }
         await page.Capture(Path.Combine(tools.Evidence,"picture-editor.png"));
@@ -137,6 +143,10 @@ sealed partial class Scenarios
         string copy=(await page.Eval(In("[...pendingWidgets.keys()].find(id=>localControl(id))"))).S();
         string outer=(await page.Eval(In("[...pendingWidgets.keys()][0]"))).S();
         That((await page.Eval(El("#layout-save")+".disabled"))!.GetValue<bool>()&&Frames(store).Count==7,"Duplicate Enter was accepted");
+        string inner=(await page.Eval(In("[...pendingWidgets.keys()][1]"))).S();
+        await page.Fill(Property(inner,"Layout"),"scroll-x");
+        await page.Wait("!"+Property(inner,"ScrollContentWidth")+".disabled");
+        await page.Fill(Property(inner,"ScrollContentWidth"),"500");
         await page.Fill(Property(copy,"KeyCode"),"KeyB");
         await page.Fill(Property(outer,"X"),"85");
         await page.Wait(In("!layoutState.scheduled&&!$('layout-save').disabled"));
@@ -154,5 +164,37 @@ sealed partial class Scenarios
         await Click("#widget-remove-undo");await Buttons(10,2);
         await Click("#layout-close");
         Console.WriteLine("IMAGE bound subtree saved, undone and restored, verified both calls via MCP");
+    }
+
+    async Task ScrollPlay(Page game,Func<int,string,Task> verify)
+    {
+        await game.Wait("job.frame.scrollEnabled&&runOutput.scrollEnabled&&runOutput.tapImage.layout");
+        var fit=await game.Eval("surfaceFit(canvas)");
+        double X(int x)=>fit!["left"].D()+fit["width"].D()*x/640;
+        double Y(int y)=>fit!["top"].D()+fit["height"].D()*y/360;
+        Task Ack(int n)=>game.Wait($"job.frame.inputAck==={n}&&!job.frame.inputPending");
+        Task Pixel(int x,int y,string rgb)=>game.Wait($"[...canvas.getContext('2d').getImageData({x},{y},1,1).data].join(',')==='{rgb},255'");
+        const string empty="18,36,49",green="0,255,0";
+        await game.WheelAt(X(112),Y(106),1200);
+        await Ack(6);await Pixel(112,6,green);await Pixel(112,106,empty);
+        // Both edges inside the same button at the limit. Never a press.
+        await game.MouseContact(X(112),Y(28),true);
+        await game.MoveHeld(X(112),Y(10));
+        await game.MouseContact(X(112),Y(10),false);
+        await Ack(7);
+        await game.PointerClickAt(X(112),Y(106));await Ack(8);
+        await game.PointerClickAt(X(112),Y(10));await verify(9,"Energy = 23");
+        // The inner horizontal row consumes the wheel, including at its
+        // limit. Neither its vertical parent nor the first tree may move.
+        await game.WheelAt(X(432),Y(106),1200);await Ack(10);await Pixel(432,106,empty);
+        await game.WheelAt(X(432),Y(106),1200);await Ack(11);
+        await game.WheelAt(X(432),Y(106),-1200);await Ack(12);
+        await Pixel(432,106,"255,0,0");await Pixel(112,6,green);
+        await game.Capture(Path.Combine(tools.Evidence,"picture-scrolled.png"));
+        await game.TouchSwipe(X(112),Y(8),X(112),Y(132));
+        await Ack(13);await Pixel(112,106,green);await Pixel(112,6,empty);
+        await game.PointerClickAt(X(112),Y(106));await verify(14,"Energy = 27");
+        await game.KeyPress("b","KeyB",66);await verify(15,"Energy = 31");
+        Console.WriteLine("SCROLL nested clipping, wheel, edge drag, independent copies, touch, tap and key");
     }
 }

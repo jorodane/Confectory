@@ -324,7 +324,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false,bool scroll=false)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -543,6 +543,10 @@ internal sealed partial class FunctionCreation
                 :null;
             """:string.Empty;
         string dirty=waits==null?"key.Length>0":"advanced";
+        if(scroll){
+            layoutKey+=" + \"|\" + scrollRevision";
+            dirty+="||scrolled";
+        }
         var renderer=placement??$$"""
         int Hit(int x,int y){
             if(x<16||x>=w-16)return -1;
@@ -580,7 +584,7 @@ internal sealed partial class FunctionCreation
         string loop=calls.Open.Invoke(),surface="",{{(packed?"":"pixels=\"\",")}}layout="";{{(packed?"long basisRevision=0;":"")}}
         try{
             calls.EnableInput.Invoke(loop,{{inputKeys}});
-            calls.EnableTap.Invoke(loop);
+            calls.EnableTap.Invoke(loop);{{(scroll?"if(allowScroll)calls."+PackAlias(ScrollEnable)+".Invoke(loop);":"")}}
             surface=calls.OpenSurface.Invoke(loop);
             {{(io?"LoadSounds();if(sounds.Count>0){audioHandle=calls.Audio.Invoke(loop);calls.AppendAudio.Invoke(audioHandle,\"AAA=\");}":"")}}
             calls.ConfigureSize.Invoke(surface,{{(placement==null?"480,300":"initialWidth,initialHeight")}});
@@ -590,11 +594,11 @@ internal sealed partial class FunctionCreation
                 {{(waits==null?"if(calls.Begin.Invoke(loop)==0)continue;":"paused=calls.Begin.Invoke(loop)==0;if(paused)continue;")}}
                 {{(timed?"long started=Stamp();":"")}}var size=calls.RequestedSize.Invoke(surface);
                 {{(timed?"string raw="+take+";using var message=raw==\"{}\"?null:System.Text.Json.JsonDocument.Parse(raw);":"using var message=System.Text.Json.JsonDocument.Parse("+take+");")}}
-                string key="";
+                string key="";{{(scroll?"bool scrolled=false;":"")}}
                 if({{(timed?"message!=null&&":"")}}message.RootElement.TryGetProperty("key",out var logical))key=logical.GetString()!;
                 else if({{(timed?"message!=null&&":"")}}w>0&&w==size[0]&&h==size[1]&&message.RootElement.TryGetProperty("tap",out var tap)&&
                     tap.GetProperty("width").GetInt32()==w&&tap.GetProperty("height").GetInt32()==h&&
-                    tap.TryGetProperty("layout",out var basis)&&basis.GetString()==layout){
+                    tap.TryGetProperty("layout",out var basis)&&basis.GetString()==layout{{(scroll?"&&!ScrollGesture(tap,out scrolled)":"")}}){
                     int down=Hit(tap.GetProperty("x").GetInt32(),tap.GetProperty("y").GetInt32());
                     if(down>=0&&down==Hit(tap.GetProperty("upX").GetInt32(),tap.GetProperty("upY").GetInt32()))key=keys[down];
                 }

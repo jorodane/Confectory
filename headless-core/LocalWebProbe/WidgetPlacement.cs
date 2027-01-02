@@ -15,7 +15,7 @@ internal sealed partial class FunctionCreation
         var roots=new List<string>();
         var controls=new List<string>();
         var numbers=new List<int>();
-        bool pictures=PictureSurface;
+        bool pictures=PictureSurface,hasScroll=false;
         foreach(var page in docs){
             string root=Root(page);
             string[] ids=PageButtons(page).Select(b=>Control(page,b)).ToArray();
@@ -28,6 +28,7 @@ internal sealed partial class FunctionCreation
             if(GameWidgets?.NestedOnly==true)
                 foreach(var child in GameWidgets.ButtonParents)
                     if(GameWidgets.ScreenRoot(child,t=>read(t.ObjectId,t.FieldId))==root)panels.Add(child);
+            hasScroll|=panels.Any(id=>id!=root&&read(id,"Layout").GetString() is "scroll-x" or "scroll-y" or "scroll-free");
             var parentIds=panels.Select(id=>read(id,"Id").GetInt32()).ToHashSet();
             var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value==WidgetLayouts.Image&&
                 parentIds.Contains(read(pair.Key,"ParentId").GetInt32())).Select(p=>p.Key):Enumerable.Empty<string>();
@@ -50,6 +51,44 @@ internal sealed partial class FunctionCreation
             layouts.Add(Data(root+"#placement","layout",JsonSerializer.SerializeToElement(payload)));
             spec+=WorkerSourceRecipe.Hash(payload);
         }
+        if(hasScroll&&!ScrollSurface)throw new InvalidDataException("UIOrder and FrameControl scroll contracts required");
+        string arrange=ScrollSurface?"calls."+PackAlias(ScrollArrange)+".Invoke(scenes[page],new[]{w,h},panelsByPage[page],controls[page],offsets[page])":
+            "calls.Arrange.Invoke(scenes[page],new[]{w,h},panelsByPage[page],controls[page])";
+        string scrolling=ScrollSurface?$$"""
+        bool allowScroll={{Data("#scroll","bool",JsonSerializer.SerializeToElement(hasScroll))}};
+        int[][] offsets=Array.ConvertAll(roots,_=>Array.Empty<int>());
+        long scrollRevision=0;
+        bool ScrollGesture(System.Text.Json.JsonElement tap,out bool moved){
+            moved=false;
+            int N(string name)=>tap.TryGetProperty(name,out var field)?field.GetInt32():0;
+            int x=N("x"),y=N("y"),dx=N("wheelX"),dy=N("wheelY");
+            bool wheel=dx!=0||dy!=0;
+            if(!wheel){
+                dx=x-N("upX");dy=y-N("upY");
+                if(dx*dx+dy*dy<25)return false;
+            }
+            // Wheel never means tap. UIOrder resolves the nearest scroll
+            // owner in the displayed frame, even when clamped at its edge.
+            if(!allowScroll)return wheel;
+            var next=calls.{{PackAlias(ScrollInput)}}.Invoke(snapshot,x,y,dx,dy,wheel);
+            if(next.Length==0)return wheel;
+            if(!System.Linq.Enumerable.SequenceEqual(offsets[page],next)){
+                offsets[page]=next;lastPage=-1;scrollRevision++;moved=true;
+            }
+            return true;
+        }
+        """:"";
+        string clamp=ScrollSurface?"""
+                if(frame.RootElement.TryGetProperty("scroll",out var rows)){
+                    var normalized=new System.Collections.Generic.List<int>();
+                    foreach(var row in rows.EnumerateArray()){
+                        normalized.Add(row.GetProperty("id").GetInt32());
+                        normalized.Add(row.GetProperty("x").GetInt32());
+                        normalized.Add(row.GetProperty("y").GetInt32());
+                    }
+                    offsets[page]=normalized.ToArray();
+                }
+        """:"";
         return $$"""
         int initialWidth={{Axis("Width")}},initialHeight={{Axis("Height")}};
         string[] roots={ {{string.Join(",",roots.Select(id=>JsonSerializer.Serialize(id)))}} };
@@ -60,6 +99,7 @@ internal sealed partial class FunctionCreation
         {{(pictures?PictureRenderer:"")}}
         int lastPage=-1,lastWidth=0,lastHeight=0;
         string snapshot="";
+        {{scrolling}}
         int Index(int number){
             for(int i=0;i<numbers.Length;i++)if(owners[i]==page&&numbers[i]==number)return i;
             return -1;
@@ -82,13 +122,15 @@ internal sealed partial class FunctionCreation
             }
         }
         void Draw(){
-            if(page!=lastPage||w!=lastWidth||h!=lastHeight){
-                snapshot=calls.Arrange.Invoke(scenes[page],new[]{w,h},panelsByPage[page],controls[page]);
+            bool changed=page!=lastPage||w!=lastWidth||h!=lastHeight;
+            if(changed){
+                snapshot={{arrange}};
                 lastPage=page;lastWidth=w;lastHeight=h;
             }
             if(scratch.Length!=checked(w*h))scratch=new int[w*h];
             Array.Fill(scratch,unchecked((int)0xff312412));
             using var frame=System.Text.Json.JsonDocument.Parse(snapshot);
+            {{(ScrollSurface?"if(changed){"+clamp+"}":"")}}
             // Transparent artwork follows UIOrder's paint order. Hit keeps
             // its own clipped window masks, including higher siblings.
             var layers=frame.RootElement.TryGetProperty("paint",out var paint)?paint:frame.RootElement.GetProperty("windows");

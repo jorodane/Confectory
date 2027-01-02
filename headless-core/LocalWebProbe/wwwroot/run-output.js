@@ -479,7 +479,8 @@ function configureRunTap(job,send){
     return end?.basis!==start.basis||Math.hypot(end.x-start.x,end.y-start.y)>=5;
   }
   canvas.addEventListener('pointermove',e=>{
-    if(down?.route&&e.pointerId===down.id&&(e.button!==-1||dragged(down,point(e))))down.dragged=true;
+    if(!down||down.dragged||e.pointerId!==down.id||(!down.route&&!state.scrollEnabled))return;
+    if((down.route&&e.button!==-1)||dragged(down,point(e)))down.dragged=true;
   },options);
   canvas.addEventListener('pointerup',e=>{
     if(!down||e.pointerId!==down.id)return;
@@ -495,6 +496,9 @@ function configureRunTap(job,send){
         state.mouseSend(null,start.route);
       return;
     }
+    // The completed pair cannot describe a drag that returned to its
+    // origin. It has no displacement left to scroll, but is never a tap.
+    if(state.scrollEnabled&&start.dragged&&!dragged(start,end))return;
     state.tapSend?.({...start.image,x:start.x,y:start.y,upX:end.x,upY:end.y});
   },options);
   for(const name of ['pointercancel','lostpointercapture'])canvas.addEventListener(name,e=>{if(e.pointerId===down?.id)cancel()},options);

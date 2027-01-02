@@ -84,6 +84,18 @@ internal sealed partial class FunctionCreation
     }
     static string PackAlias(string id)=>"WidgetPack_"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                         System.Text.Encoding.UTF8.GetBytes(id)))[..24];
+    // Device imports are available only to the generated View loop, never
+    // to the function picker. Link the whole capability even when the
+    // current data has no scroll areas, so changing Layout stays data-only.
+    const string ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
+        ScrollEnable="Confectory.FrameControl::EnableScroll";
+    static readonly Dictionary<string,string> ScrollContracts=new(){
+        [ScrollArrange]="(string, int[], string[], string[], int[]) -> string",
+        [ScrollInput]="(string, int, int, int, int, bool) -> int[]",
+        [ScrollEnable]="(string) -> void"
+    };
+    readonly List<PackCall> scrollCalls=[];
+    bool ScrollSurface=>GameWidgets?.NestedOnly==true&&scrollCalls.Count==ScrollContracts.Count;
     bool seatPolicy,duplexPolicy;
     void AdmitPackCalls(ReconstructionInputs inputs,string? preview=null)
     {
@@ -108,16 +120,20 @@ internal sealed partial class FunctionCreation
         foreach(var (ns,dependency) in project.Dependencies.OrderBy(x=>x.Key,StringComparer.Ordinal)){
             if(preview!=null&&preview!=ns)continue;
             if(!registry.Packs.TryGetValue(ns,out var pack)||pack.Version!=dependency.Version||
-                string.IsNullOrWhiteSpace(pack.Version)||pack.Version.Length>80||pack.Version.Any(char.IsControl)||
-                // The surface borrows the public language formatter for captions.
-                // That import does not reserve the language pack as a device driver.
-                entryImports.Any(i=>PackPaths.Namespace(i.Value.Id)==ns&&
-                    !(i.Key=="FormatCaption"&&ns=="Confectory.Language"&&SpokenImports(entryImports))))continue;
+                string.IsNullOrWhiteSpace(pack.Version)||pack.Version.Length>80||pack.Version.Any(char.IsControl))continue;
+            // The surface borrows the public language formatter for captions.
+            // That import does not reserve the language pack as a device driver.
+            bool device=entryImports.Any(i=>PackPaths.Namespace(i.Value.Id)==ns&&
+                    !(i.Key=="FormatCaption"&&ns=="Confectory.Language"&&SpokenImports(entryImports)));
+            if(device&&(preview!=null||!IOSurface||pack.Version!="0.1.0"||ns is not ("Confectory.UIOrder" or "Confectory.FrameControl")))continue;
             foreach(var (name,_) in pack.Elements.Where(x=>x.Value.Kind=="function").OrderBy(x=>x.Key,StringComparer.Ordinal)){
                 var id=ns+"::"+name;
+                if(device&&!ScrollContracts.ContainsKey(id))continue;
                 try{
                     var f=registry.Get(id,"function",Anchor);
-                    var resource=ReferenceProfile(registry,f);
+                    if(device&&(f.Signature?.Format(false)!=ScrollContracts[id]||f.Parent!=null||
+                       BlueprintAsync.Has(f)||f.Provides.Count!=1||f.Provides.GetValueOrDefault(id)?.Id!=id+"Body"))continue;
+                    var resource=device?null:ReferenceProfile(registry,f);
                     FrameProvider? frame=null;
                     if(BlueprintAsync.Has(f)){
                         // No implicit promotion of existing Task providers. A
@@ -128,10 +144,10 @@ internal sealed partial class FunctionCreation
                         frame=new(BlueprintAsync.Read(f)!["completion"]!.ToString(),mode,FeatureBlueprint.ContractHash(f),
                             BlueprintAsync.Read(f)!["intervalInputs"]?.AsArray().Select(n=>n!.ToString()).ToArray());
                     }
-                    if(f.Signature is not {} sig||!Primitive(sig.Return)||resource==null&&
+                    if(f.Signature is not {} sig||!device&&(!Primitive(sig.Return)||resource==null&&
                        (frame==null&&!BlueprintInsertion.EligibleCall(f)||
                        sig.Args.Any(a=>a.Mode!=null&&!a.IsOut||!Primitive(a.Type)&&
-                           (frame!=null||a.Mode!=null||!Confectory.Headless.Legacy.ValueArrayContract.Supports(a.Type))))||
+                           (frame!=null||a.Mode!=null||!Confectory.Headless.Legacy.ValueArrayContract.Supports(a.Type)))))||
                        sig.Args.Select(a=>a.Name).Distinct(StringComparer.Ordinal).Count()!=sig.Args.Count||
                        !f.Provides.TryGetValue(id,out var provider)||PackPaths.Namespace(provider.Id)!=ns)continue;
                     var impl=registry.Get(provider.Id,"implementation",id);
@@ -164,6 +180,10 @@ internal sealed partial class FunctionCreation
                     var path=PackPaths.Owned(Path.GetDirectoryName(registry.Paths[ns])!,pack.Elements[name].Path);
                     var source=Confectory.Headless.Legacy.LegacyRead.Decode(inputs.Files[Path.GetRelativePath(root,path).Replace('\\','/')]);
                     if(FeatureBlueprint.ContractHash(new Parser(source,path).ParseElement())!=FeatureBlueprint.ContractHash(f))continue;
+                    if(device){
+                        scrollCalls.Add(new(id,pack.Version,alias,sig,impl.Id,targets));
+                        continue;
+                    }
                     if(preview!=null){
                         optionalCalls.Add(id,(new(id,pack.Version,alias,sig,impl.Id,targets,FrameSafe:BlueprintAsync.FrameSafeCalculation(f)),resource,source));
                         continue;
@@ -194,10 +214,10 @@ internal sealed partial class FunctionCreation
             .DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal);
     internal PackCall[] UsedPackCalls(RevisionJournal journal)
     {
-        if(installed==null||packCalls.Count==0)return [];
+        if(installed==null)return [];
         return AllPages().SelectMany(page=>PageButtons(page).Select(b=>Control(page,b)))
             .Select(id=>journal.Get(new(id,"Action")).Value)
             .Select(v=>packCalls.GetValueOrDefault(v.GetProperty("$ref").GetString()!))
-            .OfType<PackCall>().DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
+            .OfType<PackCall>().Concat(ScrollSurface?scrollCalls:[]).DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
     }
 }
