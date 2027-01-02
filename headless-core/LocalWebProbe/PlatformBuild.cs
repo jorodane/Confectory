@@ -6,8 +6,17 @@ using Confectory.Headless.Legacy;
 
 // A projection of the approved target mappings. A choice never contains a path,
 // a compiler option, a command, a mod loader or an execution capability.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record DeploymentProfile(string Configuration,string Architecture,string PackageFormat);
 internal sealed record PlatformChoice(string Mode,string Title,string Layout,string Entry,
-    bool Execute=false,bool Export=false,bool Mods=false,bool Function=false,bool Fixed=false);
+    bool Execute=false,bool Export=false,bool Mods=false,bool Function=false,bool Fixed=false)
+{
+    // The current DotNet linker emits optimized, framework-dependent IL.
+    // Neither a different RID nor an apphost can be requested by renaming it.
+    public DeploymentProfile? Deployment=>Export?new("release",Layout switch{
+        "android-source"=>"managed","browser-static"=>"wasm",_=>"anycpu"},
+        Layout switch{"android-source" or "browser-static"=>Layout,_=>"directory"}):null;
+}
 internal sealed record PlatformTarget(string Name,string? Provider,string? Blocked,string Requirements,
     string? ExportBlocked,string? RunBlocked,PlatformChoice[] Choices,PlatformReadiness? Readiness);
 internal sealed record PlatformCatalog(string Identity,string Proof,long Revision,long? ResourceRevision,
@@ -55,17 +64,20 @@ internal sealed partial class TargetCollaborationProbe
             {
                 var target=settings.Targets.SingleOrDefault(t=>t.Name==name);
                 bool special=name is "browser" or "android";
-                string? export=host.Desk?"실행기에서 배포 작업을 허용하지 않음":!host.Export?
+                bool desktop=name is "windows" or "linux";
+                bool cross=host.Desk&&name!=(host.Frame?native:"portable");
+                string? export=host.Desk&&(!host.Export||!desktop)?"이 실행기에서 승인된 로컬 데스크톱 배포 폴더가 없습니다.":!host.Export?
                     enrolled?"협업 세션에서 배포 권한 없음":"별도 로컬 배포 폴더가 등록되지 않음":null;
                 string? blocked=target==null?"승인된 타깃 매핑 없음":!target.Enabled?"프로젝트에서 비활성":
                     !target.AvailableOnHost?"Linux 호스트 필요":settings.Entry==null?"진입점 없음":
-                    host.Desk&&name!=(host.Frame?native:"portable")?"소유자 실행기 타깃 제한":special?export:null;
-                string? run=special?"내보내기 전용":host.Frame&&name!=native?"프레임 실행에는 현재 OS 타깃 필요":null;
+                    cross&&export!=null?export:special?export:null;
+                string? run=cross?"현재 실행기에서 실행할 수 없는 타깃입니다.":special?"내보내기 전용":host.Frame&&name!=native?"프레임 실행에는 현재 OS 타깃 필요":null;
                 string requirements=name switch{
-                    "android"=>".NET 10 관리 DLL + Android 소스 · APK/AAB·서명·기기 실행 미지원",
+                    "android"=>".NET 10 관리 DLL + Android 소스만 내보냅니다. APK/AAB는 Android 워크로드·SDK·서명 설정과 패키징 공급자가 필요합니다.",
                     "browser"=>"BrowserWasm 정적 배포 · WebAssembly 빌드 도구와 브라우저 필요",
-                    "linux"=>".NET 10 · Linux 셸 실행 파일과 관리 DLL · AppImage 미지원",
-                    _=>".NET 10 · 이식 가능한 관리 DLL · 네이티브 EXE 미생성"};
+                    "linux"=>".NET 10 · Linux 셸 실행 파일과 관리 DLL · AppImage는 AppDir 구성과 appimagetool 공급자가 필요합니다.",
+                    "windows"=>".NET 10 · 관리 DLL 폴더 · Windows EXE와 콘솔 창 선택에는 아키텍처별 Windows apphost 공급자가 필요합니다.",
+                    _=>".NET 10 · 이식 가능한 관리 DLL"};
                 var readiness=blocked==null&&!special?CheckPlatform(settings,name,display):null;
                 blocked??=mediaError??readiness?.Problem;
                 var choices=new List<PlatformChoice>();
@@ -73,7 +85,7 @@ internal sealed partial class TargetCollaborationProbe
                     if(special)choices.Add(new("export","내보내기",name=="android"?"android-source":"browser-static",name=="android"?"Android 프로젝트":"정적 웹 폴더",Export:true));
                     else{
                         string entry=name=="linux"?"./run":"dotnet Confectory.App.dll";
-                        foreach(bool mods in new[]{false,true}){
+                        if(!cross)foreach(bool mods in new[]{false,true}){
                             string suffix=mods?"-mods":"",tag=mods?" · 모드 표식 허용":"";
                             choices.Add(new("build"+suffix,"Build"+tag,Builder.ArtifactLayout,entry,Mods:mods));
                             if(run==null)choices.Add(new("run"+suffix,"Build / Run"+tag,Builder.ArtifactLayout,entry,Execute:true,Mods:mods));
@@ -93,6 +105,7 @@ internal sealed partial class TargetCollaborationProbe
             var proof=JsonData.Digest(new{identity,display,host,revision=journal.Revision,resources,settings.ConfigurationVersion,settings.Entry,dependencies,rows,devices,pictures,sounds});
             return new(identity,proof,journal.Revision,resources,settings.Namespace,settings.Version,settings.Entry,
                 dependencies,rows,display,host.Frame,host.Desk,devices,pictures,sounds,
+                host.Desk?"배포는 소유자가 직접 선택한 확정본과 연결된 그림·소리만 포함합니다. 배포 폴더는 Workspace/Build 아래에 만듭니다.":
                 "일반 빌드는 확정된 연결 자료만, 배포는 승인한 자료 리비전 전체를 포함합니다. 실행과 배포는 별도 승인 대상입니다.",
                 "모드는 공개 연결 정보에만 기록합니다. 외부 상속 선언과 로딩 권한은 바뀌지 않습니다. 연결 검사는 승인 선언 기준입니다. 새 그래프와 실제 사본은 컴파일 직전에 다시 검사합니다.");
         }
@@ -102,7 +115,7 @@ internal sealed partial class TargetCollaborationProbe
 internal sealed partial class LocalProjectHome
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record PlanSelection(string Proof,string Mode,string? OutputName=null);
+    internal sealed record PlanSelection(string Proof,string Mode,string? OutputName=null,DeploymentProfile? Deployment=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record PlanCheck(string Id,string Target,PlanSelection Plan);
     IResult CheckPlan(PlanCheck request)
@@ -126,6 +139,9 @@ internal sealed partial class LocalProjectHome
         }
         var catalog=state.Platforms();
         var c=catalog.Select(r.Target,p.Mode,p.Proof);
+        // Old non-paired Home clients may omit the provider-owned defaults.
+        if((p.Deployment!=null||catalog.OwnerDesk)&&p.Deployment!=c.Deployment)
+            throw new InvalidDataException("현재 공급자가 지원하지 않는 구성·아키텍처·출력 형식입니다.");
         if(catalog.Revision!=r.Revision||c.Execute!=r.Execute||r.Context!=null||r.Scene!=null||r.InteractiveStage||
            r.CompareWith!=null||r.NodeTask!=null||r.IncludeResources||r.SourcePackage||c.Function!=r.FunctionBuild||
            r.FixedApplication!=c.Fixed||r.ModsEnabled!=c.Mods||r.ResourceRevision!=(c.Export?catalog.ResourceRevision:null)||

@@ -9,6 +9,12 @@ This directory is the source for the desktop check package's existing Edit launc
 * Keep the dedicated browser profile and operating system account trusted. A leaked bootstrap URL before its first use, a compromised owner origin or access to the entire local account is outside the isolation guarantee. Browser request metadata is additional defense, not an authentication protocol for arbitrary local processes. Never approve untrusted code. Save and edit approval do not execute code.
 * Chromium sends user activation metadata on a trusted form navigation. See [Sec-Fetch-User](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-User) and [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy). A separate game window may be opened by the editor and explicitly drops its opener. The approval page cannot itself be framed.
 
+## Desktop project deployment
+
+The graphical Project launcher can opt in to deployment through the existing private pairing pipe. It checks the independent Workspace/Build directory and accepts only a direct owner receipt matching the current platform plan and exact destination. The Home host rechecks the plan before approval and sends the same linked media set used by Run. Unrelated assets, project source, personal drafts and the owner key stay out of the package. The existing project catalog and enrollment bytes remain unchanged.
+
+The Linux target produces a folder with a shell launcher on Linux. The Windows target produces framework-dependent managed files. Both require .NET 10 and retain the game's own entry contract. Neither ships the editor's Play window.
+
 ## Independent editing exercise
 
 Build Lesson.exe from the same asInvoker apphost as Practice.exe. It selects the embedded lesson.json and a separate EditLesson directory. Package only the immutable declaration and the blank source bundle. Do not ship an owner file, personal browser profile, enrollment, journal, sample client grant or compiled player state.

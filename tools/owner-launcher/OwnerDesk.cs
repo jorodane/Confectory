@@ -9,7 +9,7 @@ using System.Text.Json.Nodes;
 
 // Separate loopback origin. Only this process owns the Home operator pipe.
 // No browser field can supply an operator command or an execution target.
-sealed class OwnerDesk(int homePort,Action<string> send,bool graphical) : IAsyncDisposable
+sealed class OwnerDesk(int homePort,Action<string> send,bool graphical,bool deployment) : IAsyncDisposable
 {
     readonly object gate=new();
     WebApplication? app;
@@ -146,7 +146,7 @@ sealed class OwnerDesk(int homePort,Action<string> send,bool graphical) : IAsync
             if(pairing!=null||!(Valid(key,entry)&&DateTimeOffset.UtcNow<entryUntil||Valid(key,resume)&&DateTimeOffset.UtcNow<sessionUntil))
                 return Results.StatusCode(403);
             entry=resume=session="";Clear(true);Wake();
-            pairing=ack;send("owner-pair shared "+ticket);
+            pairing=ack;send("owner-pair shared "+ticket+(deployment?" deploy":""));
         }
         // An unanswered pipe never grants a new session.
         if(!await ack.Task.WaitAsync(TimeSpan.FromSeconds(15))){lock(gate)pairing=null;return Results.StatusCode(403);}

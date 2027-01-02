@@ -6665,7 +6665,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         return current;
     }
     internal HomeSnapshot CaptureHomeSnapshot(long revision,string target,long? resourceRevision=null,bool capturePictures=false,
-        HelperAction? candidate=null,OwnerBuildImage.ValueProof? prior=null)
+        HelperAction? candidate=null,OwnerBuildImage.ValueProof? prior=null,bool linkedExport=false)
     {
         lock(gate)
         {
@@ -6680,7 +6680,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             }
             VerifyLive();VerifyPictureReferences();
             ManagedResourceLedger.ExportCopy? resources=null;
-            if(resourceRevision is not null)
+            if(linkedExport&&(!capturePictures||platformHost is not {Desk:true,Export:true}||resourceRevision==null||
+               target is not ("linux" or "windows")||candidate!=null))throw new InvalidOperationException("Paired runtime deployment required");
+            if(resourceRevision is not null&&!linkedExport)
             {
                 var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(homeBaseline)!;
                 if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires separate authority");
@@ -6691,9 +6693,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 var pictures=ConfirmedPictureReferences();
                 var sounds=ConfirmedSounds();
                 var ids=pictures.Select(row=>row.Id).Concat(sounds.Select(row=>row.Id)).ToHashSet(StringComparer.Ordinal);
-                if(ids.Count>0)
+                if(ids.Count>0||linkedExport)
                 {
                     var selected=Resources(false)?.SelectBindings(ids)??new ManagedResourceLedger.ExportCopy(0,[],[]);
+                    if(linkedExport&&selected.Revision!=resourceRevision)throw new InvalidOperationException("Media revision changed");
                     resources=ManagedResourceLedger.MergeImported(selected,ReusableAssets().Where(asset=>ids.Contains(asset.Id)));
                     if(!ManagedResourceLedger.VerifyExportPictures(resources,pictures)||
                        !ManagedResourceLedger.VerifyExportWaves(resources,sounds))

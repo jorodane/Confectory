@@ -554,7 +554,7 @@ internal static class OverlayBuild
     internal const string NativeReuse="CONFECTORY_HOME_NATIVE_REUSE_V1";
     internal static string NativeKey(string digest,long revision,string approval,string? source,string target,bool modsEnabled,string? resources,bool development=false)
         =>JsonData.Digest(new{digest,revision,approval,source,target,modsEnabled,resources,layout=development?Builder.DevelopmentArtifactLayout:Builder.ArtifactLayout,host=typeof(OverlayBuild).Module.ModuleVersionId});
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false,ApprovedPackBuildCache.Request? packCache=null,bool developmentFunctions=false,string? packExportDirectory=null,string? packNamespace=null,bool allApprovedResources=false,ContextInvocation? compareWith=null,ContextExperimentCase.Cache? comparisonCache=null,SceneExperiment.Plan? scenePlan=null,SceneExperiment.Cache? sceneCache=null,WorkerNodeCheck? nodeCheck=null,bool modsEnabled=false,bool fixedApplication=false,CancellationToken frameCancellation=default,ActionUnits.Unit[]? actionUnits=null,long decodedMs=0)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false,ApprovedPackBuildCache.Request? packCache=null,bool developmentFunctions=false,string? packExportDirectory=null,string? packNamespace=null,bool allApprovedResources=false,ContextInvocation? compareWith=null,ContextExperimentCase.Cache? comparisonCache=null,SceneExperiment.Plan? scenePlan=null,SceneExperiment.Cache? sceneCache=null,WorkerNodeCheck? nodeCheck=null,bool modsEnabled=false,bool fixedApplication=false,CancellationToken frameCancellation=default,ActionUnits.Unit[]? actionUnits=null,long decodedMs=0,bool linkedExport=false)
     {
         if(fixedApplication&&(target is not ("portable" or "linux" or "windows")||runtimeDirectory is null||execute||
             modsEnabled||developmentFunctions||scenePlan is not null||context is not null||nodeCheck is not null||
@@ -594,7 +594,12 @@ internal static class OverlayBuild
                 legacyResources is not null&&(packageDirectory is null||resourceRevision!=0))throw new InvalidOperationException("Explicit non-executing export required");
             LocalEditorPackage.RequireFresh(exportDirectory,store);
         }
-        bool attachedPictures=approvedResources is not null&&exportDirectory is null;
+        // A paired desktop deployment gets exactly the same detached media as
+        // Run, including the empty set. Never open a creator's resource journal.
+        if(linkedExport&&(runtimeDirectory==null||approvedResources==null||target is not ("linux" or "windows")||
+            allApprovedResources||scenePlan!=null||modsEnabled||developmentFunctions||interactiveFrame))
+            throw new InvalidOperationException("Explicit linked desktop media required");
+        bool attachedPictures=approvedResources is not null&&(exportDirectory is null||linkedExport);
         if(allApprovedResources&&!attachedPictures)throw new InvalidDataException("Exact approved detached resource snapshot required");
         if(attachedPictures&&(snapshotApproval is null||resourceRevision!=approvedResources!.Revision||context is not null||interactiveStage))
             throw new InvalidDataException("Exact approved native picture snapshot required");
@@ -784,7 +789,7 @@ internal static class OverlayBuild
         }
         if(target=="android"&&waveRefs.Length!=0)throw new InvalidDataException("UIOrder sound bindings require the desktop runtime");
         var requiredMedia=pictureRefs.Select(reference=>reference.Id).Concat(waveRefs.Select(w=>w.Id)).Distinct().Order(StringComparer.Ordinal).ToArray();
-        if(attachedPictures&&!allApprovedResources&&(requiredMedia.Length==0||resourceCopy is null||resourceCopy.Folders.Length!=0||
+        if(attachedPictures&&!allApprovedResources&&(!linkedExport&&requiredMedia.Length==0||resourceCopy is null||resourceCopy.Folders.Length!=0||
             !resourceCopy.Files.Select(file=>file.Item.Id).Order(StringComparer.Ordinal).SequenceEqual(requiredMedia)))
             throw new InvalidDataException("Exact referenced media copy required");
         if((!packExport&&exportDirectory is not null||attachedPictures)&&pictureRefs.Length!=0&&(resourceCopy is null||!ManagedResourceLedger.VerifyExportPictures(resourceCopy,pictureRefs)))

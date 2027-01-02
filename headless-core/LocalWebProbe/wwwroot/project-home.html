@@ -572,10 +572,15 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <fieldset id="platform-plans"><legend>빌드 설정</legend>
 <label>플랫폼 <select id="platform-target"></select></label>
 <label>산출물과 작업 <select id="platform-mode"></select></label>
-<label id="platform-destination" hidden>새 배포 폴더 이름 <input id="platform-name" maxlength="80"> · 호스트가 지정한 폴더 아래 고유 번호를 붙입니다.</label>
-<div id="platform-note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
+<div id="platform-destination" hidden>
+<label>출력 이름 <input id="platform-name" maxlength="80" autocomplete="off"></label>
+<small id="platform-error" role="alert"></small>
+<div><output id="platform-path" for="platform-name" style="overflow-wrap:anywhere"></output></div>
+</div>
+<div id="platform-profile" style="overflow-wrap:anywhere"></div>
 <button id="platform-refresh">목록 갱신</button><button id="platform-save" disabled>이 브라우저에 설정 저장</button>
 <button id="platform-start" disabled>요청</button><output id="platform-feedback" aria-live="polite"></output>
+<div id="platform-note" style="white-space:pre-line;overflow-wrap:anywhere"></div>
 </fieldset><div id="settings-target-list"></div></section></div>
 <dialog id="linked-view" aria-labelledby="linked-title">
 <header><strong id="linked-title"></strong><button id="linked-size" disabled>원본 크기</button><button id="linked-close" autofocus>닫기</button></header>
@@ -2294,7 +2299,7 @@ function renderJobLog(editor){
   list.replaceChildren(...editor.jobs.slice().reverse().map(job=>{
     const row=document.createElement('article');row.className='log';row.dataset.job=job.id;row.dataset.state=job.state;
     const title=document.createElement('strong');title.textContent=jobTitle(job);
-    const detail=document.createElement('small');detail.textContent=job.message+(job.plan?' · '+job.plan.mode:'')+(job.packageName?' · '+job.packageName:'');row.append(title,detail);
+    const detail=document.createElement('small');detail.textContent=job.message+(job.plan?' · '+job.plan.mode:'')+(job.packageName?' · '+(ownerWindow?'Workspace/Build/':'')+job.packageName:'');row.append(title,detail);
     if(job.diagnostics?.cost&&job.diagnostics.readyAtMs){
       const lines=diagnosticLines(job),block=document.createElement('small');
       block.className='cost';
@@ -2857,8 +2862,25 @@ const platformPlans=(()=>{
     target.value=adopt?.target||editor.target||catalog.targets[0].name;
     const current=()=>catalog.targets.find(t=>t.name===target.value);
     const choice=()=>current()?.choices.find(c=>c.mode===mode.value);
+    // Only a single component crosses the Home boundary. Never turn an
+    // expected EXE or AppImage from the mock into a managed filename.
+    function output(){
+      const text=folder.value.trim(),name=text.replace(/\.(exe|appimage|apk|aab)$/i,'');
+      const bad=!name||name.length>80||new TextEncoder().encode(name).length>200||
+        /[<>:"/\\|?*\p{Cc}\p{Cf}]|[. ]$/u.test(name)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name);
+      folder.setAttribute('aria-invalid',String(bad));
+      $('platform-error').textContent=bad?'경로와 예약 문자를 제외한 출력 이름을 입력하세요.':'';
+      $('platform-path').textContent=bad?'':'예상 출력 · '+(catalog.ownerDesk?'Workspace/Build/':'호스트 배포 폴더 / ')+name+'-〈고유 번호〉';
+      return bad?null:name;
+    }
     function describe(){
-      const t=current(),c=choice();
+      const t=current(),c=choice(),profile=c?.deployment;
+      const info=$('platform-profile');
+      const layout=profile?.packageFormat;
+      info.textContent=!profile?(c?.function?'개발용 · 함수별 DLL':''):
+        '배포용 · '+({'directory':'폴더 · .NET 10 AnyCPU','android-source':'Android 프로젝트 소스 · 관리 DLL','browser-static':'정적 웹 폴더 · WebAssembly'}[layout]||layout)+
+        (layout==='directory'?' · x64·ARM64 전용 실행 파일과 런타임은 포함하지 않습니다. 모드 비허용. 프로젝트 진입점을 실행하며 그래픽 Play 창은 포함되지 않습니다.':'');
+      const valid=!!c&&(!c.export||output()!=null);
       $('platform-destination').hidden=!c?.export;
       $('platform-note').textContent=[
         catalog.project+' '+catalog.version+' · r'+catalog.revision+' · '+(catalog.entry||'진입점 없음'),
@@ -2871,8 +2893,8 @@ const platformPlans=(()=>{
         ...((catalog.display?.items||[]).filter(r=>r.screens?.[t?.name]).map(r=>r.screens[t.name]+' → '+resolutionKey(r)+' px')),
         '선언 의존 팩 · '+catalog.dependencies.join(', ')
       ].filter(Boolean).join('\n');
-      $('platform-start').textContent=c?c.title+' 요청':'사용할 수 없음';
-      $('platform-start').disabled=$('platform-save').disabled=!c;
+      $('platform-start').textContent=c?c.title+(catalog.ownerDesk&&c.export?' 시작':' 요청'):'사용할 수 없음';
+      $('platform-start').disabled=$('platform-save').disabled=!valid;
     }
     function select(pick){
       const t=current(),old=prefs(editor,catalog,t.name);
@@ -2883,12 +2905,15 @@ const platformPlans=(()=>{
       folder.value=typeof old.name==='string'?old.name:editor.id;
       describe();
     }
-    target.onchange=()=>select();mode.onchange=describe;select(adopt?.mode);
+    const changed=()=>{$('platform-feedback').textContent='';describe()};
+    target.onchange=()=>{$('platform-feedback').textContent='';select()};mode.onchange=folder.oninput=changed;select(adopt?.mode);
     const active=()=>shown?.editor===editor&&selected===editor.id&&editor.settingsOpen&&editor.info.revision===catalog.revision;
     const settings=()=>{
       const c=choice();
       if(!active()||!c)throw Error('목록을 갱신하고 다시 확인하세요.');
-      return {proof:catalog.proof,mode:c.mode,...(c.export?{outputName:folder.value}:{})};
+      const outputName=c.export?output():null;
+      if(c.export&&!outputName)throw Error($('platform-error').textContent);
+      return {proof:catalog.proof,mode:c.mode,outputName,deployment:c.deployment??null};
     };
     $('platform-save').onclick=async()=>{
       try{
@@ -2897,7 +2922,7 @@ const platformPlans=(()=>{
         if(!active()||id!==target.value||JSON.stringify(plan)!==JSON.stringify(settings()))return;
         const old=prefs(editor,catalog,id);
         localStorage.setItem(key(editor,catalog,id),JSON.stringify({mode:plan.mode,name:plan.outputName??old.name}));
-        editor.target=id;rememberTarget(editor);renderProject(editor);
+        if(!choice().export){editor.target=id;rememberTarget(editor);renderProject(editor)}
         $('platform-feedback').textContent='이 브라우저에 저장했습니다. 실행은 별도 요청하세요.';
       }catch(error){$('platform-feedback').textContent=error.message}
     };
@@ -2905,10 +2930,14 @@ const platformPlans=(()=>{
       try{
         const plan=settings(),c=choice();
         if(activeJob(editor)||editor.requesting||!editor.ready)throw Error('진행 중인 작업을 먼저 마치세요.');
-        editor.target=target.value;renderProject(editor);
-        if(editor.target!==target.value)throw Error('현재 타깃을 다시 확인하세요.');
+        const destination=target.value;
+        if(adopt&&c.export)throw Error('배포는 제안과 분리해 새 목록에서 직접 선택하세요.');
+        if(!c.export){
+          editor.target=destination;renderProject(editor);
+          if(editor.target!==destination)throw Error('현재 타깃을 다시 확인하세요.');
+        }
         toggleSettings();
-        void requestRun(c.execute,{runtimeExport:c.export,profile:{plan,c,resourceRevision:catalog.resourceRevision},gesture:adopt?null:event});
+        void requestRun(c.execute,{runtimeExport:c.export,profile:{target:destination,plan,c,resourceRevision:catalog.resourceRevision},gesture:adopt?null:event});
       }catch(error){$('platform-feedback').textContent=error.message}
     };
   }
@@ -8146,14 +8175,15 @@ const ownerClick=(()=>{
 })();
 async function requestRun(execute,{context=null,interactiveStage=false,runtimeExport=false,scene=null,sourcePackage=false,nodeTask=null,preview=false,profile=null,gesture=null}={}){
   const editor=editors.get(selected);if(!editor||editor.requesting||activeJob(editor))return;
-  const id=editor.id,revision=editor.info.revision,target=sourcePackage||nodeTask?'portable':$('run-target').value;
+  const id=editor.id,revision=editor.info.revision,target=sourcePackage||nodeTask?'portable':profile?.target??$('run-target').value;
   const functionBuild=profile?profile.c.function:!nodeTask&&editor.developmentFunctionBuild&&editor.buildProfile==='function'&&!context&&!scene&&!interactiveStage&&!runtimeExport&&!sourcePackage;
   const fixedApplication=profile?profile.c.fixed:!!editor.fixedApplication&&runtimeExport&&!scene&&['portable','windows','linux'].includes(target);
   const modsEnabled=profile?profile.c.mods:!!editor.modsEnabled&&['portable','windows','linux'].includes(target)&&!nodeTask&&!functionBuild&&!context&&!scene&&!interactiveStage&&!runtimeExport&&!sourcePackage;
   const includeResources=profile?false:!nodeTask&&editor.includeResourcesAvailable&&editor.includeResources&&!context&&!scene&&!interactiveStage&&!runtimeExport&&!sourcePackage&&!functionBuild;
   const playerWindow=!!(execute&&editor.playerAvailable&&!context&&!interactiveStage&&!scene&&!preview);
-  const direct=!context&&!scene&&!sourcePackage&&!nodeTask&&!interactiveStage&&!runtimeExport&&
-    !functionBuild&&!fixedApplication&&!modsEnabled&&!includeResources&&
+  const pairedExport=runtimeExport&&profile?.c.export&&['modular','fixed'].includes(profile.c.mode)&&!execute;
+  const direct=!context&&!scene&&!sourcePackage&&!nodeTask&&!interactiveStage&&(!runtimeExport&&!fixedApplication||pairedExport)&&
+    !functionBuild&&!modsEnabled&&!includeResources&&
     ownerClick(gesture,{project:id,revision,target,execute,playerWindow,plan:profile?.plan??null});
   const buildClick=performance.now();
   let popup;
@@ -8176,7 +8206,7 @@ async function requestRun(execute,{context=null,interactiveStage=false,runtimeEx
     // A status read may already include the new job. Never duplicate it
     // or replace its exact requested revision with a later projection.
     if(!editor.jobs.some(job=>job.id===result.id))editor.jobs.push({id:result.id,state:'preparing',revision,target,execute,playerWindow,functionBuild,modsEnabled,fixedApplication,kind:sourcePackage?'source-export':runtimeExport?'export':context?'context':interactiveStage?'stage':execute&&editor.frameEnabled?'frame':'build',sceneExperiment:!!scene,message:'확정 스냅샷 준비 중'});
-    if(selected===id)status(direct?'확정본 r'+revision+' · '+target+' · '+(execute?'Run':'Build')+' 요청을 보냈습니다.':'호스트 승인 요청을 만들었습니다.');
+    if(selected===id)status(direct?'확정본 r'+revision+' · '+target+' · '+(execute?'Run':runtimeExport?'배포':'Build')+' 요청을 보냈습니다.':'호스트 승인 요청을 만들었습니다.');
   }catch(error){if(direct)direct(null);popup?.close();if(selected===id)status(error.message)}
   finally{editor.jobEpoch++;editor.requesting=false;updateTabJobs();scheduleBackgroundStatus();renderProject(editor)}
 }

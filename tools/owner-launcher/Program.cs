@@ -150,7 +150,15 @@ var ready=await home.StandardOutput.ReadLineAsync();
 if(ready?.StartsWith("HOME_READY ")!=true)throw new IOException("Home not ready");
 object gate=new();
 void Send(string line){lock(gate){if(!home.HasExited)home.StandardInput.WriteLine(line);}}
-await using var desk=new OwnerDesk(port,Send,graphical);
+// Only the local project launcher opts in. Never take an output path
+// from the browser or change the enrolled project catalog on upgrade.
+bool deployment=graphical&&mode=="Project";
+string outputRoot=Path.Join(work,"Build");
+if(deployment){
+    try{Directory.CreateDirectory(outputRoot);Package.CheckDirectory(outputRoot);}
+    catch(Exception e) when(e is IOException or UnauthorizedAccessException){deployment=false;}
+}
+await using var desk=new OwnerDesk(port,Send,graphical,deployment);
 var reviews=new Dictionary<string,JsonObject>();
 if(mode=="Lesson"){
     using var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("Edit.lesson.json")!;
@@ -203,6 +211,21 @@ while(await home.StandardOutput.ReadLineAsync() is {} line){
             !System.Text.RegularExpressions.Regex.IsMatch(exact,"^approve [a-f0-9]{48} [a-f0-9]{64}$"))
             throw new InvalidDataException("Approval command and review disagree.");
         {
+            if(review["exportPath"] is {} destination){
+                // The direct receipt also binds the full plan (including the
+                // proof of revision, target mapping and media revision).
+                if(!deployment||review["receiptHash"]==null||review["helperAction"]!.GetValue<bool>()||
+                    review["plan"] is not JsonObject plan||plan["mode"]?.ToString() is not ("modular" or "fixed")||
+                    review["target"]?.ToString() is not ("linux" or "windows")||
+                    review["execute"]!.GetValue<bool>()||review["sourcePackage"]!.GetValue<bool>()||
+                    review["modsEnabled"]!.GetValue<bool>()||review["functionBuild"]!.GetValue<bool>()||
+                    review["context"]!=null||review["resourceRevision"]==null||
+                    Path.GetDirectoryName(destination.ToString())!=outputRoot||
+                    Path.GetFileName(destination.ToString())!=plan["outputName"]+"-"+job){
+                    Send("stop "+job);continue;
+                }
+                desk.Present(job,hash,exact,review);continue;
+            }
             bool consoleProject=mode=="Project"&&!review["frameRuntime"]!.GetValue<bool>()&&review["target"]!.GetValue<string>()=="portable";
             if(review["target"]!.GetValue<string>()!=(lab||consoleProject?"portable":OperatingSystem.IsWindows()?"windows":"linux")||
               review["exportPath"]!=null||review["functionBuild"]!.GetValue<bool>()||

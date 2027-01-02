@@ -191,6 +191,8 @@ if(args is [var resourceCommand,var pictureStore,var pictureRevision,var picture
     return;
 }
 ApprovedPackBuildCache.Request? publicationCache=null;
+bool linkedExport=args is ["--execute-home-runtime-export" or "--execute-home-fixed-export", .., "--linked-media"];
+if(linkedExport)args=args[..^1];
 if(args is ["--execute-home-runtime-export" or "--execute-home-fixed-export", .., "--publication-cache",var publicationRoot,var publicationDigest]&&args.Length==13)
 {
     publicationCache=new(publicationRoot,publicationDigest=="-"?null:publicationDigest);
@@ -210,7 +212,7 @@ if(args is [var exportCommand,var exportSnapshot,var exportRevision,var exportAp
     OverlayBuild.Reconstruct(exportSnapshot,exportRev,exportApproval,false,exportTarget,exportSource=="-"?null:exportSource,exportSnapshotDigest,
         resourceRevision:exportResources,runtimeDirectory:exportCommand!="--execute-home-source-export"?exportDestination:null,
         packageDirectory:exportCommand=="--execute-home-source-export"?exportDestination:null,approvedResources:resources,
-        packCache:publicationCache,fixedApplication:exportCommand=="--execute-home-fixed-export");
+        packCache:publicationCache,linkedExport:linkedExport,fixedApplication:exportCommand=="--execute-home-fixed-export");
     return;
 }
 if(args is ["--execute-home-scene-experiment-snapshot",var sceneStore,var sceneRevision,var sceneApproval,var sceneTarget,var sceneSnapshot,var sceneSource,var sceneDigest,var sceneMode,var sceneOutput]&&

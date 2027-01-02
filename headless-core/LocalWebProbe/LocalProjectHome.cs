@@ -72,6 +72,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         readonly object gate=new();
         volatile TargetCollaborationProbe? state;
         public Project Project=>project;
+        public string? DesktopOutput{get;set;}
         internal LocalMcpBridge? Profile{get;set;}
         bool LocalTemplate=>project is {TemplateName:not null,LocalSupervision:false,LanEnabled:false,Experiment:null};
         public bool OffersViewPacks=>LocalTemplate&&project.FrameRuntime;
@@ -252,7 +253,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         public bool IncludeResources=>includeResources;
         public bool Export=>resourceRevision is not null&&!includeResources;
         public bool SourcePackage=>sourcePackage;
-        public string? ExportPath=>Export?Path.Combine((SourcePackage?slot.Project.SourceExportRoot:slot.Project.RuntimeExportRoot)!, (Plan?.OutputName??slot.Project.Id)+"-"+Id):null;
+        public string? PairedOutput{get;init;}
+        public string? ExportPath=>Export?Path.Combine((SourcePackage?slot.Project.SourceExportRoot:PairedOutput??slot.Project.RuntimeExportRoot)!, (Plan?.OutputName??slot.Project.Id)+"-"+Id):null;
         public StreamWriter? StageInput;
         public JsonElement? RuntimeState;
         public int RuntimeSequence;
@@ -307,7 +309,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
     // The local owner's launcher supplies a one-use ticket through the
     // private operator pipe only after creator enrollment has been verified.
     // Never mint one at a browser, participant or MCP endpoint.
-    void PairOwner(string id,string? ticket)
+    void PairOwner(string id,string? ticket,bool deploy=false)
     {
         if(slots.Count!=1 || !slots.TryGetValue(id,out var slot) ||
             lanSettings is not null && (!slot.Project.LanEnabled||participantTransport==null) ||
@@ -316,6 +318,13 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         { Console.WriteLine("HOME_PAIR_REFUSED");return; }
         lock(launchGate)
         {
+            slot.DesktopOutput=null;
+            if(deploy&&ticket!=null&&slot.OffersViewPacks&&slot.Project.RuntimeExportRoot==null&&
+               Path.GetDirectoryName(slot.Project.Store) is {} parent&&Path.GetDirectoryName(slot.Project.Root)==parent){
+                var output=Path.Combine(parent,"Build");
+                if(Directory.Exists(output)&&new DirectoryInfo(output).LinkTarget==null&&
+                   !Within(output,slot.Project.Root)&&!Within(output,slot.Project.Store))slot.DesktopOutput=output;
+            }
             token=RandomId(); ownerWindow=RandomId();
             launchProject=id;launchTicket=ticket;launchExpiry=DateTimeOffset.UtcNow.AddMinutes(2);
         }
@@ -783,7 +792,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
         if(!slot.Unlocked)return Results.StatusCode(403);
         var state=slot.Open(requireNew,request.Packs);
-        state.ConfigurePlatform(new(slot.Project.Id,slot.Project.RuntimeExportRoot!=null,slot.Frames,slot.Project.DevelopmentFunctionBuild,ownerWindow!=null));
+        state.ConfigurePlatform(new(slot.Project.Id,slot.Project.RuntimeExportRoot!=null||slot.DesktopOutput!=null,slot.Frames,slot.Project.DevelopmentFunctionBuild,ownerWindow!=null));
         return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage,participantsAvailable=state.LanAvailable,shareEndpoint=ownerWindow!=null?ShareEndpoint(slot):null,localSupervision=slot.Project.LocalSupervision,mcpAvailable=mcp is not null&&state.McpAvailable,includeResourcesAvailable=slot.Project.CollaborationOwnerHash is null,runtimeExportAvailable=slot.Project.RuntimeExportRoot is not null,sourceExportAvailable=slot.Project.SourceExportRoot is not null,sceneExperimentAvailable=slot.Project.Experiment is not null,developmentFunctionBuild=slot.Project.DevelopmentFunctionBuild&&!slot.Frames,playerAvailable=slot.Frames&&state.PlayerAvailable,frameRuntime=slot.Frames,frameTarget=OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":null});
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -978,6 +987,10 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
         if(request.Revision<0||request.Target is not ("portable" or "windows" or "linux" or "browser" or "android"))return Results.BadRequest(new{error="Explicit confirmed revision and registered target required"});
         ValidatePlatform(state,request);
+        bool pairedExport=request.ResourceRevision!=null&&!request.IncludeResources&&ownerWindow!=null;
+        if(pairedExport&&(slot.DesktopOutput==null||invocation!=null||request.SourcePackage||
+            request.Target is not ("linux" or "windows")||request.Plan?.Mode is not ("modular" or "fixed")))
+            return Results.StatusCode(403);
         if(request.FixedApplication&&(request.Target is not ("portable" or "windows" or "linux")||
             request.ResourceRevision is null||request.IncludeResources||request.SourcePackage||request.Scene is not null||
             request.Execute||request.FunctionBuild||request.ModsEnabled||request.NodeTask is not null||
@@ -1012,7 +1025,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             return Results.BadRequest(new{error="Host-enabled explicit native Stage execution required"});
         if(request.IncludeResources&&(request.ResourceRevision is null or <0||request.Context is not null||request.InteractiveStage||request.FunctionBuild||slot.Project.CollaborationOwnerHash is not null))
             return Results.BadRequest(new{error="Exact ordinary local-owner Build/Run resource revision required"});
-        if(!request.SourcePackage&&!request.IncludeResources&&request.ResourceRevision is not null&&(request.ResourceRevision<0||request.Execute||request.Context is not null||request.InteractiveStage||slot.Project.RuntimeExportRoot is null))
+        if(!request.SourcePackage&&!request.IncludeResources&&request.ResourceRevision is not null&&(request.ResourceRevision<0||request.Execute||request.Context is not null||request.InteractiveStage||slot.Project.RuntimeExportRoot is null&&!pairedExport))
             return Results.BadRequest(new{error="Explicit host-configured confirmed runtime export required"});
         if(request.FunctionBuild&&(!slot.Project.DevelopmentFunctionBuild||slot.Frames||request.InteractiveStage||request.Context is not null||request.ResourceRevision is not null))
             return Results.BadRequest(new{error="Host-enabled ordinary development function DLL Build required"});
@@ -1059,10 +1072,11 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             var paired=ownerWindow;
             string? receipt=paired!=null&&invocation==null&&context==null&&scene==null&&compareWith==null&&
                 check==null&&!request.InteractiveStage&&!request.FunctionBuild&&!request.SourcePackage&&
-                !request.FixedApplication&&!request.IncludeResources&&request.ResourceRevision==null&&
-                !request.ModsEnabled&&request.Plan?.Mode is (null or "build" or "run")?RandomId():null;
+                !request.IncludeResources&&!request.ModsEnabled&&(pairedExport||
+                !request.FixedApplication&&request.ResourceRevision==null&&request.Plan?.Mode is (null or "build" or "run"))?RandomId():null;
+            if(pairedExport&&receipt==null)return Results.StatusCode(403);
             var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence,context,request.InteractiveStage,request.ResourceRevision,frame,request.FunctionBuild,request.IncludeResources,compareWith,scene,request.SourcePackage,request.ModsEnabled){Plan=request.Plan,PlayerWindow=request.PlayerWindow,NodeCheck=check,FixedApplication=request.FixedApplication,OwnerDesk=paired is not null,Invocation=invocation,
-                PairedWindow=receipt!=null?paired:null,Preferences=request.PlayerWindow?preferences:null,
+                PairedOutput=pairedExport?slot.DesktopOutput:null,PairedWindow=receipt!=null?paired:null,Preferences=request.PlayerWindow?preferences:null,
                 ReceiptHash=receipt==null?null:Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(receipt)))};
             if(invocation is not null)invocation.Result=new("preparing");
             jobs.TryAdd(job.Id,job);
@@ -1086,7 +1100,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             }
             var snapshot=state.CaptureHomeSnapshot(job.Revision,job.Target,job.ResourceRevision,
                 capturePictures:job.NodeCheck is null&&job.Context is null&&!job.Stage,
-                candidate:action?.Tool,prior:job.ValueProof);
+                candidate:action?.Tool,prior:job.ValueProof,linkedExport:job.PairedOutput!=null);
             if(job.FunctionBuild&&snapshot.Resources is not null)throw new InvalidOperationException("Development function DLL Build does not support resource-bound runtime; select final pack Build");
             job.Cancel.Token.ThrowIfCancellationRequested();
             job.CaptureMs=job.Elapsed.ElapsedMilliseconds;
@@ -1159,6 +1173,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         {
             if(job.State!="awaiting-approval"||job.Approval!=digest||job.Snapshot is null||job.Cancel.IsCancellationRequested)
             {Console.WriteLine("HOME_APPROVAL_REFUSED");return;}
+            if(job.PairedOutput!=null&&(!direct||job.Slot.DesktopOutput!=job.PairedOutput))
+            {Finish(job,"cancelled","배포 요청과 소유자 창이 다릅니다.");Console.WriteLine("HOME_APPROVAL_REFUSED");return;}
             if(direct&&(job.ReceiptHash==null||job.PairedWindow!=Volatile.Read(ref ownerWindow)||
                job.Invocation!=null||!job.OwnerDesk||job.Slot.State?.CurrentOwnerBuild(job.Revision,job.Target)!=true))
             {Finish(job,"cancelled","소유자 연결 또는 실행 기준이 바뀌었습니다.");Console.WriteLine("HOME_APPROVAL_REFUSED");return;}
@@ -1802,6 +1818,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             input=units+input;
         }
         foreach(var arg in args)info.ArgumentList.Add(arg);
+        if(job.PairedOutput!=null&&args[0] is ("--execute-home-runtime-export" or "--execute-home-fixed-export"))
+            info.ArgumentList.Add("--linked-media");
         bool desktopBuild=args[0] is "--execute-home-run-snapshot" or "--execute-home-build-cache" or
             "--execute-home-run-snapshot-resources" or "--execute-home-run-snapshot-all-resources";
         info.Environment.Remove(GameProviders.Selected);
@@ -2009,6 +2027,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                     Console.WriteLine("HOME_STOPPING");stopApplication();return;
                 }
                 if(args is ["owner-pair",var selectedId,var ticket])PairOwner(selectedId,ticket);
+                else if(args is ["owner-pair",var deskId,var deskTicket,"deploy"])PairOwner(deskId,deskTicket,true);
                 else if(args is ["owner-lock",var lockId])PairOwner(lockId,null);
                 else if(args is ["approve",var id,var digest])Approve(id,digest);
                 else if(args is ["approve-direct",var directId,var directDigest])Approve(directId,directDigest,true);
