@@ -1845,7 +1845,12 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         if(job.Slot.Frames&&job.Scene==null&&job.Target is ("linux" or "windows")&&
            args[0] is ("--execute-home-runtime-export" or "--execute-home-fixed-export")&&
            job.Snapshot is {CanPlay:true,InputActions:{Length:<=32} bindings})
-            info.Environment[DesktopPlayer.KeysVariable]=JsonSerializer.Serialize(bindings);
+        {
+            string? name=job.Plan?.Deployment?.Architecture=="x64"&&job.Target=="linux"?job.Plan.OutputName:null;
+            info.Environment[DesktopPlayer.KeysVariable]=JsonSerializer.Serialize(new LocalRuntimePackage.PlayerRequest(bindings,name));
+        }
+        else if(job.Export&&job.Plan?.Deployment?.Architecture=="x64")
+            throw new InvalidOperationException("Approved graphical player required");
         if(frame)
         {
             (job.PlayerLease??job.FrameOwner??throw new InvalidOperationException("Frame owner missing")).Apply(info);

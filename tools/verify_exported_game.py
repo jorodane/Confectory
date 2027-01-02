@@ -28,8 +28,11 @@ def verify(log, display):
         raise ValueError('Expected completed mesh-play evidence')
     game, = (evidence / 'mesh-distribution').glob('assembly-*')
     manifest = json.loads((game / 'runtime-package.json').read_text())
-    if manifest['target'] != 'linux' or manifest['entry'] != ['./run']:
+    if manifest['target'] != 'linux' or manifest['entry'] not in (['./run'], ['./assembly']):
         raise ValueError('Expected a Linux game export')
+    entry = manifest['entry'][0]
+    if (manifest['player'].get('apphost') == 'linux-x64') != (entry == './assembly'):
+        raise ValueError('Unexpected native launcher')
     revision = int(manifest['revision'])
     initial, final = re.findall(rf'Mesh Play r{revision} (?:start|end) RGBA ([a-f0-9]{{64}})', text)
     os.environ['DISPLAY'] = display
@@ -59,7 +62,7 @@ def verify(log, display):
     env = {k: v for k, v in os.environ.items() if not k.startswith('CONFECTORY_')}
     env.update(SDL_VIDEODRIVER='x11', SDL_AUDIODRIVER='dummy')
     with tempfile.TemporaryDirectory() as work:
-        proc = subprocess.Popen([str(game.resolve() / 'run')], env=env, cwd=work,
+        proc = subprocess.Popen([str(game.resolve() / entry)], env=env, cwd=work,
                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 35

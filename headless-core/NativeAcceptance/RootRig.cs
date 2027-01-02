@@ -942,7 +942,21 @@ sealed partial class Scenarios
                             new[]{"compiledUnits","packs","links","contracts"}.All(k=>metrics![k].I()==0),"Placement recompiled code");
                         File.WriteAllText(Path.Combine(tools.Evidence,"joint-placement-data.json"),J(new{before=Assemblies(artifact),hashes,metrics}));
                         Console.WriteLine($"Placement r{rev}, {hashes.Length} unchanged DLLs and no compiler or linker");
-                        await page.Click(Q("#runtime-export"));
+                        await page.PointerClick(Q("#project-title"));
+                        await page.Wait(Q("#project-menu")+".matches(':popover-open')");
+                        await page.PointerClick(Q("#settings-toggle"));
+                        await page.Wait("!"+Q("#settings-build")+".disabled");
+                        await page.PointerClick(Q("#settings-build"));
+                        await page.Wait(Q("#platform-target")+".options.length>0");
+                        await page.Fill(Q("#platform-target"),OperatingSystem.IsLinux()?"linux":"windows");
+                        await page.Fill(Q("#platform-mode"),"modular");
+                        bool named=(await page.Eval(Q("#platform-profile")+".textContent.includes('Linux x64')"))!.GetValue<bool>();
+                        if(named){
+                            await page.Fill(Q("#platform-name"),"player");
+                            await page.Wait(Q("#platform-start")+".disabled");
+                        }
+                        await page.Fill(Q("#platform-name"),"assembly");
+                        await page.PointerClick(Q("#platform-start"));
                         string export=editor+".jobs.find(j=>j.kind==='export')";
                         await page.Wait(export+"?.state==='awaiting-approval'||"+export+"?.state==='failed'",120);
                         string ticket=(await page.Eval(export+".id")).S();
@@ -954,6 +968,12 @@ sealed partial class Scenarios
                         await page.Wait(export+".state==='completed'||"+export+".state==='failed'",180);
                         That((await page.Eval(export+".state")).S()=="completed","Mesh export failed "+host.FailureReason(ticket));
                         var package=Parse(File.ReadAllText(Path.Combine(path,"runtime-package.json")));
+                        if(named){
+                            string binary=Path.Combine(path,"assembly");
+                            That(package["entry"]?[0]?.ToString()=="./assembly"&&package["player"]?["apphost"]?.ToString()=="linux-x64"&&
+                                OperatingSystem.IsLinux()&&File.GetUnixFileMode(binary).HasFlag(UnixFileMode.UserExecute)&&
+                                File.ReadAllBytes(binary).AsSpan(0,4).SequenceEqual("\u007fELF"u8),"Expected a named executable Linux apphost");
+                        }
                         That(package["player"]?["routes"]?["Enter"]?.ToString()=="Enter"&&
                             package["modsEnabled"]!.GetValue<bool>()==false&&
                             File.Exists(Path.Combine(path,"player","Confectory.Player.dll"))&&

@@ -578,13 +578,14 @@ internal static class OverlayBuild
             throw new InvalidDataException("Explicit approved native desktop frame snapshot required");
         // Consume player configuration before the frame prefix is stripped.
         var playerKeys=interactiveFrame?Environment.GetEnvironmentVariable(DesktopPlayer.KeysVariable):null;
-        WidgetLayouts.InputMap? exportedInputs=null;
+        LocalRuntimePackage.Player? exportedInputs=null;
         if(runtimeDirectory!=null&&scenePlan==null&&target is ("linux" or "windows")&&
            Environment.GetEnvironmentVariable(DesktopPlayer.KeysVariable) is {} exportedKeys)
         {
             Environment.SetEnvironmentVariable(DesktopPlayer.KeysVariable,null);
-            exportedInputs=WidgetLayouts.InputRoutes(JsonSerializer.Deserialize<string[]>(exportedKeys)
-                ??throw new InvalidDataException("Confirmed game inputs required"));
+            var request=JsonSerializer.Deserialize<LocalRuntimePackage.PlayerRequest>(exportedKeys);
+            if(request?.Actions is not {Length:<=32})throw new InvalidDataException("Confirmed game inputs required");
+            exportedInputs=new(WidgetLayouts.InputRoutes(request.Actions),request.LinuxName);
         }
         var frameEnvironment=interactiveFrame?OwnedFrameControl.TakeLaunchEnvironment():null;
         var checkpointEnvironment=RuntimeCheckpointLaunch.TakeLaunchEnvironment();
@@ -1715,7 +1716,7 @@ internal static class OverlayBuild
     static void ReplayNative(string store,long revision,string approval,string? sourceApproval,string digest,string target,bool modsEnabled,
         bool execute,bool frame,Dictionary<string,string>? frameEnvironment,string? playerKeys,Dictionary<string,string>? checkpointEnvironment,
         string requested,System.Diagnostics.Stopwatch clock,bool developmentFunctions,
-        ManagedResourceLedger.ExportCopy? resources=null,string? destination=null,WidgetLayouts.InputMap? exportedInputs=null)
+        ManagedResourceLedger.ExportCopy? resources=null,string? destination=null,LocalRuntimePackage.Player? exportedInputs=null)
     {
         string basis=NativeKey(digest,revision,approval,sourceApproval,target,modsEnabled,null,developmentFunctions);
         var nativeCache=JsonSerializer.Deserialize<SceneExperiment.Cache>(requested)??throw new InvalidDataException("Missing approved build");

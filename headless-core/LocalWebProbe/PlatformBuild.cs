@@ -9,11 +9,11 @@ using Confectory.Headless.Legacy;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record DeploymentProfile(string Configuration,string Architecture,string PackageFormat);
 internal sealed record PlatformChoice(string Mode,string Title,string Layout,string Entry,
-    bool Execute=false,bool Export=false,bool Mods=false,bool Function=false,bool Fixed=false)
+    bool Execute=false,bool Export=false,bool Mods=false,bool Function=false,bool Fixed=false,bool LinuxHost=false)
 {
     // The current DotNet linker emits optimized, framework-dependent IL.
     // Neither a different RID nor an apphost can be requested by renaming it.
-    public DeploymentProfile? Deployment=>Export?new("release",Layout switch{
+    public DeploymentProfile? Deployment=>Export?new("release",LinuxHost?"x64":Layout switch{
         "android-source"=>"managed","browser-static"=>"wasm",_=>"anycpu"},
         Layout switch{"android-source" or "browser-static"=>Layout,_=>"directory"}):null;
 }
@@ -66,6 +66,7 @@ internal sealed partial class TargetCollaborationProbe
                 bool special=name is "browser" or "android";
                 bool desktop=name is "windows" or "linux";
                 bool graphical=desktop&&host.Frame&&PlayerAvailable;
+                bool named=graphical&&name=="linux"&&LocalRuntimePackage.LinuxHostAvailable;
                 bool cross=host.Desk&&name!=(host.Frame?native:"portable");
                 string? export=host.Desk&&(!host.Export||!desktop)?"이 실행기에서 승인된 로컬 데스크톱 배포 폴더가 없습니다.":!host.Export?
                     enrolled?"협업 세션에서 배포 권한 없음":"별도 로컬 배포 폴더가 등록되지 않음":null;
@@ -76,11 +77,12 @@ internal sealed partial class TargetCollaborationProbe
                 string requirements=name switch{
                     "android"=>".NET 10 관리 DLL + Android 소스만 내보냅니다. APK/AAB는 Android 워크로드·SDK·서명 설정과 패키징 공급자가 필요합니다.",
                     "browser"=>"BrowserWasm 정적 배포 · WebAssembly 빌드 도구와 브라우저 필요",
-                    "linux"=>".NET 10 · Linux 셸 실행 파일과 관리 DLL · AppImage는 AppDir 구성과 appimagetool 공급자가 필요합니다.",
-                    "windows"=>".NET 10 · 관리 DLL 폴더 · Windows EXE와 콘솔 창 선택에는 아키텍처별 Windows apphost 공급자가 필요합니다.",
+                    "linux"=>(named?"Linux x64 실행 파일 · .NET 10 x64 런타임 필요 · 셸 실행도 가능(./run)":"Linux 셸(./run) · .NET 10 관리 DLL")+
+                        " · AppImage에는 AppDir 구성과 appimagetool 공급자가 필요합니다.",
+                    "windows"=>".NET 10 관리 DLL 폴더 · Windows용 apphost.exe가 포함되지 않아 별도 EXE와 콘솔 없는 시작을 제공하지 않습니다.",
                     _=>".NET 10 · 이식 가능한 관리 DLL"};
-                if(graphical)requirements+=name=="linux"?" 독립 게임 창에는 SDL2와 그래픽 세션이 필요합니다.":
-                    " 독립 게임 창에는 .NET 10과 SDL2.dll이 필요합니다. 관리형 WinExe이며 네이티브 EXE는 없습니다.";
+                if(graphical)requirements+=name=="linux"?" 독립 게임 창에는 SDL 2.0.18 이상(libSDL2-2.0.so.0)과 그래픽 세션이 필요합니다.":
+                    " SDL2.dll은 별도입니다. .NET 10 호스트와 아키텍처가 같은 SDL 2.0.18 이상을 player/SDL2.dll로 두고 배포 폴더에서 dotnet player/Confectory.Player.dll을 실행하세요.";
                 var readiness=blocked==null&&!special?CheckPlatform(settings,name,display):null;
                 blocked??=mediaError??readiness?.Problem;
                 var choices=new List<PlatformChoice>();
@@ -96,9 +98,10 @@ internal sealed partial class TargetCollaborationProbe
                         if(host.Function&&!host.Frame&&!host.Desk&&pictures==0&&sounds==0)
                             choices.Add(new("function","개발용 함수 DLL",Builder.DevelopmentArtifactLayout,entry,Function:true));
                         if(export==null){
-                            if(graphical&&name=="windows")entry="dotnet player/Confectory.Player.dll";
-                            choices.Add(new("modular","팩별 DLL 배포",Builder.ArtifactLayout,entry,Export:true));
-                            choices.Add(new("fixed","통합 DLL + 필수 데이터 배포",Builder.FixedDataLayout,entry,Export:true,Fixed:true));
+                            if(named)entry="./〈출력 이름〉";
+                            else if(graphical&&name=="windows")entry="dotnet player/Confectory.Player.dll";
+                            choices.Add(new("modular","팩별 DLL 배포",Builder.ArtifactLayout,entry,Export:true,LinuxHost:named));
+                            choices.Add(new("fixed","통합 DLL + 필수 데이터 배포",Builder.FixedDataLayout,entry,Export:true,Fixed:true,LinuxHost:named));
                         }
                     }
                 }
@@ -149,7 +152,7 @@ internal sealed partial class LocalProjectHome
         if(catalog.Revision!=r.Revision||c.Execute!=r.Execute||r.Context!=null||r.Scene!=null||r.InteractiveStage||
            r.CompareWith!=null||r.NodeTask!=null||r.IncludeResources||r.SourcePackage||c.Function!=r.FunctionBuild||
            r.FixedApplication!=c.Fixed||r.ModsEnabled!=c.Mods||r.ResourceRevision!=(c.Export?catalog.ResourceRevision:null)||
-           (c.Export? p.OutputName is not {Length:>0 and <=80} name||name!=name.Trim()||
+           (c.Export? p.OutputName is not {Length:>0 and <=80} name||name!=name.Trim()||c.LinuxHost&&!LocalRuntimePackage.ValidLauncherName(name)||
               name.Any(ch=>ch is '/' or '\\'||char.IsControl(ch)||char.GetUnicodeCategory(ch)==System.Globalization.UnicodeCategory.Format)||
               !DeclarationInventory.WindowsComponent(name)||System.Text.Encoding.UTF8.GetByteCount(name)>200:p.OutputName!=null))
             throw new InvalidDataException("빌드 프로필과 요청 또는 출력 폴더 이름이 일치하지 않습니다.");

@@ -192,7 +192,7 @@ internal static class LocalEditorPackage
             Mode=FileMode.CreateNew,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
         file.Write(bytes);file.Flush(true);
     }
-    internal static void Publish(string destination,IReadOnlyDictionary<string,byte[]> files,bool executableLauncher=false)
+    internal static void Publish(string destination,IReadOnlyDictionary<string,byte[]> files,bool executableLauncher=false,string? nativeLauncher=null)
     {
         string root=Full(destination),parent=Path.GetDirectoryName(root)??throw new IOException("New package directory required");
         if(Directory.Exists(root)||File.Exists(root)||new DirectoryInfo(root).LinkTarget is not null||!DeclarationInventory.WindowsComponent(Path.GetFileName(root)))
@@ -201,7 +201,13 @@ internal static class LocalEditorPackage
         if(OperatingSystem.IsLinux())
         {
             LinuxSourceFiles.RequireDirectories(parent);LinuxSourceFiles.CreatePrivateDirectory(stage);WriteTree(stage,files);
-            if(executableLauncher)File.SetUnixFileMode(Path.Combine(stage,"run"),UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            const UnixFileMode executable=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
+            if(executableLauncher)File.SetUnixFileMode(Path.Combine(stage,"run"),executable);
+            if(nativeLauncher!=null){
+                if(!executableLauncher||!files.ContainsKey(nativeLauncher)||!LocalRuntimePackage.ValidLauncherName(nativeLauncher))
+                    throw new InvalidDataException("Invalid Linux launcher");
+                File.SetUnixFileMode(Path.Combine(stage,nativeLauncher),executable);
+            }
             foreach(var directory in Directory.EnumerateDirectories(stage,"*",SearchOption.AllDirectories).OrderByDescending(x=>x.Length))LinuxSourceFiles.FlushDirectory(directory);
             LinuxSourceFiles.FlushDirectory(stage);LinuxSourceFiles.PublishDirectory(stage,root);LinuxSourceFiles.FlushDirectory(parent);
         }

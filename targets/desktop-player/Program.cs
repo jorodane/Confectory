@@ -63,11 +63,14 @@ internal static class Program
         }
         using var display=new Display(routes,mode,muted);
         using var owner=new OwnedFrameControl();
-        var start=new ProcessStartInfo(Environment.ProcessPath!){
+        // A native apphost is bound to the player. Re-launching ProcessPath
+        // would recursively open windows. Use the same installed .NET root.
+        string host=Path.GetFullPath("../../../"+(OperatingSystem.IsWindows()?"dotnet.exe":"dotnet"),
+            System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
+        var start=new ProcessStartInfo(host){
             WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
         };
-        // The packaged entry is 'dotnet player/Confectory.Player.dll'.
         start.ArgumentList.Add(Path.Combine(root,"Confectory.App.dll"));
         OwnedFrameControl.RemoveAmbient(start);
         owner.Apply(start);

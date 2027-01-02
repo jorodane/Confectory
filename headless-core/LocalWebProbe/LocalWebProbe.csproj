@@ -340,4 +340,21 @@
       OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)OwnedChat.g.cs" />
     <ItemGroup><Compile Include="$(IntermediateOutputPath)OwnedChat.g.cs" /></ItemGroup>
   </Target>
+  <!-- Bind only the SDK's own Linux x64 template, once, to the fixed
+       player path. No project-supplied native files or online RID restore. -->
+  <PropertyGroup Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'linux-x64' and ('$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == 'linux-x64') and Exists('$(MSBuildToolsPath)/AppHostTemplate/apphost')">
+    <LinuxPlayerHost>$(BaseIntermediateOutputPath)$(Configuration)/desktop-linux-x64/apphost</LinuxPlayerHost>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LinuxPlayerHost)' != ''">
+    <EmbeddedResource Include="$(LinuxPlayerHost)" LogicalName="Desktop.linux-x64.apphost" />
+  </ItemGroup>
+  <Target Name="BindLinuxPlayer" BeforeTargets="PrepareResources" DependsOnTargets="ResolveProjectReferences" Condition="'$(LinuxPlayerHost)' != ''"
+          Inputs="$(MSBuildToolsPath)/AppHostTemplate/apphost;$(MSBuildProjectFullPath)" Outputs="$(LinuxPlayerHost)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(LinuxPlayerHost)'))" />
+    <CreateAppHost AppHostSourcePath="$(MSBuildToolsPath)/AppHostTemplate/apphost"
+                   IntermediateAssembly="../../targets/desktop-player/bin/$(Configuration)/net10.0/Confectory.Player.dll"
+                   WindowsGraphicalUserInterface="false" Retries="2" RetryDelayMilliseconds="100"
+                   AppHostDestinationPath="$(LinuxPlayerHost)" AppBinaryName="player/Confectory.Player.dll" />
+    <ItemGroup><FileWrites Include="$(LinuxPlayerHost)" /></ItemGroup>
+  </Target>
 </Project>

@@ -2866,11 +2866,13 @@ const platformPlans=(()=>{
     // expected EXE or AppImage from the mock into a managed filename.
     function output(){
       const text=folder.value.trim(),name=text.replace(/\.(exe|appimage|apk|aab)$/i,'');
-      const bad=!name||name.length>80||new TextEncoder().encode(name).length>200||
+      const named=choice()?.linuxHost;
+      const reserved=named&&(/^[.-]|^(run|player|assets|dotnet)$|\.(dll|exe|appimage|apk|aab|pdb|json|so|sh)$/i.test(name));
+      const bad=reserved||!name||name.length>80||new TextEncoder().encode(name).length>200||
         /[<>:"/\\|?*\p{Cc}\p{Cf}]|[. ]$/u.test(name)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name);
       folder.setAttribute('aria-invalid',String(bad));
-      $('platform-error').textContent=bad?'경로와 예약 문자를 제외한 출력 이름을 입력하세요.':'';
-      $('platform-path').textContent=bad?'':'예상 출력 · '+(catalog.ownerDesk?'Workspace/Build/':'호스트 배포 폴더 / ')+name+'-〈고유 번호〉';
+      $('platform-error').textContent=reserved?'Linux 실행 파일 이름이 숨김 파일, 옵션, 배포 파일 또는 폴더와 겹칩니다. 다른 이름을 입력하세요.':bad?'경로와 예약 문자를 제외한 출력 이름을 입력하세요.':'';
+      $('platform-path').textContent=bad?'':'예상 출력 · '+(catalog.ownerDesk?'Workspace/Build/':'호스트 배포 폴더 / ')+name+'-〈고유 번호〉'+(named?'/'+name:'');
       return bad?null:name;
     }
     function describe(){
@@ -2879,7 +2881,7 @@ const platformPlans=(()=>{
       const layout=profile?.packageFormat;
       info.textContent=!profile?(c?.function?'개발용 · 함수별 DLL':''):
         '배포용 · '+({'directory':'폴더 · .NET 10 AnyCPU','android-source':'Android 프로젝트 소스 · 관리 DLL','browser-static':'정적 웹 폴더 · WebAssembly'}[layout]||layout)+
-        (layout==='directory'?' · x64·ARM64 전용 실행 파일과 런타임은 포함하지 않습니다. 모드 비허용.':'');
+        (c.linuxHost?' · Linux x64 실행 파일 포함 · 런타임 별도 · 모드 비허용.':layout==='directory'?' · 관리 DLL만 제공 · 런타임 별도 · 모드 비허용.':'');
       const valid=!!c&&(!c.export||output()!=null);
       $('platform-destination').hidden=!c?.export;
       $('platform-note').textContent=[

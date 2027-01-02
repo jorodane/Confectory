@@ -9,6 +9,17 @@ using System.Text.Json.Nodes;
 // inert bytes unless an explicitly authored consumer selects them.
 internal static class LocalRuntimePackage
 {
+    internal sealed record PlayerRequest(string[] Actions,string? LinuxName);
+    internal sealed record Player(WidgetLayouts.InputMap Map,string? LinuxName);
+    const string LinuxHost="Desktop.linux-x64.apphost";
+    internal static bool LinuxHostAvailable=>OperatingSystem.IsLinux()&&
+        typeof(LocalRuntimePackage).Assembly.GetManifestResourceInfo(LinuxHost)!=null;
+    internal static bool ValidLauncherName(string name)=>name.Length is >0 and <=80&&name==name.Trim()&&
+        name[0] is not ('.' or '-')&&DeclarationInventory.WindowsComponent(name)&&
+        !name.Any(c=>c is '/' or '\\'||char.IsControl(c)||char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format)&&
+        System.Text.Encoding.UTF8.GetByteCount(name)<=200&&
+        !System.Text.RegularExpressions.Regex.IsMatch(name,@"^(run|player|assets|dotnet)$|\.(dll|exe|appimage|apk|aab|pdb|json|so|sh)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     static string Hash(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
     // Same inert, path-bounded descriptor for native Build/Run and export.
@@ -98,7 +109,7 @@ internal static class LocalRuntimePackage
         return files;
     }
     internal static void Write(string destination,string reconstruction,JsonObject report,long revision,string target,
-        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,SceneExperiment.Plan? scenePlan=null,string? buildCacheDigest=null,WidgetLayouts.InputMap? inputs=null)
+        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,SceneExperiment.Plan? scenePlan=null,string? buildCacheDigest=null,Player? inputs=null)
     {
         LocalEditorPackage.RequireFresh(destination,reconstruction);
         var files=NativeFiles(reconstruction,report,target);
@@ -109,7 +120,7 @@ internal static class LocalRuntimePackage
     // those bytes directly, never export the prior launch directory.
     internal static void ExportImage(string destination,string reconstruction,long revision,string target,
         ManagedResourceLedger.ExportCopy resources,string approval,string? sourceApproval,
-        SceneExperiment.Cache cache,string basis,System.Diagnostics.Stopwatch clock,long readMs,long checkedMs,WidgetLayouts.InputMap? inputs)
+        SceneExperiment.Cache cache,string basis,System.Diagnostics.Stopwatch clock,long readMs,long checkedMs,Player? inputs)
     {
         LocalEditorPackage.RequireFresh(destination,reconstruction);
         var files=SceneExperiment.Read(cache,basis,target);
@@ -124,7 +135,7 @@ internal static class LocalRuntimePackage
 
     static void Publish(string destination,JsonObject report,long revision,string target,
         ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,SceneExperiment.Plan? scenePlan,
-        Dictionary<string,byte[]> files,Func<OverlayBuild.BuildCost>? cost,string? buildCacheDigest=null,WidgetLayouts.InputMap? inputs=null)
+        Dictionary<string,byte[]> files,Func<OverlayBuild.BuildCost>? cost,string? buildCacheDigest=null,Player? inputs=null)
     {
         bool launcher=target=="linux";
         foreach(var pair in ResourceFiles(resources))files.Add(pair.Key,pair.Value);
@@ -144,17 +155,26 @@ internal static class LocalRuntimePackage
             files.Add("player/Confectory.Player.dll",player.ToArray());
             files.Add("player/Confectory.Player.runtimeconfig.json",JsonSerializer.SerializeToUtf8Bytes(new{
                 runtimeOptions=new{tfm="net10.0",framework=new{name="Microsoft.NETCore.App",version="10.0.0"}}}));
+            if(inputs.LinuxName is {} name)
+            {
+                if(!launcher||!LinuxHostAvailable||!ValidLauncherName(name))
+                    throw new InvalidDataException("Expected a supported Linux x64 launcher name");
+                using var host=typeof(LocalRuntimePackage).Assembly.GetManifestResourceStream(LinuxHost)!;
+                using var bytes=new MemoryStream();
+                host.CopyTo(bytes);
+                files.Add(name,bytes.ToArray());
+            }
             if(launcher)files["run"]=System.Text.Encoding.UTF8.GetBytes("""
                 #!/bin/sh
                 exec "${CONFECTORY_DOTNET:-dotnet}" "$(dirname "$0")/player/Confectory.Player.dll" "$@"
                 """+"\n");
         }
         var receipt=JsonSerializer.SerializeToUtf8Bytes(new{format="confectory-native-runtime-package-v1",
-            player=inputs==null?null:new{routes=inputs.Routes,requires="SDL2"},compilation,artifactLayout,modsEnabled,revision,resourceRevision=resources.Revision,
-            target,approval,sourceApproval,entry=launcher?new[]{"./run"}:new[]{"dotnet",inputs==null?"Confectory.App.dll":"player/Confectory.Player.dll"},runtime=".NET 10",compiled=true,executed=false,sceneDigest=scenePlan is null?null:JsonData.Digest(scenePlan),
+            player=inputs==null?null:new{routes=inputs.Map.Routes,requires="SDL2",apphost=inputs.LinuxName==null?null:"linux-x64"},compilation,artifactLayout,modsEnabled,revision,resourceRevision=resources.Revision,
+            target,approval,sourceApproval,entry=launcher?new[]{"./"+(inputs?.LinuxName??"run")}:new[]{"dotnet",inputs==null?"Confectory.App.dll":"player/Confectory.Player.dll"},runtime=".NET 10",compiled=true,executed=false,sceneDigest=scenePlan is null?null:JsonData.Digest(scenePlan),
             files=files.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new{path=pair.Key,size=pair.Value.Length,sha256=Hash(pair.Value)}).ToArray()},Web);
         files.Add("runtime-package.json",receipt);
-        LocalEditorPackage.Publish(destination,files,launcher);
+        LocalEditorPackage.Publish(destination,files,launcher,inputs?.LinuxName);
         Console.WriteLine(JsonSerializer.Serialize(new{package=Path.GetFullPath(destination),buildCacheDigest,codeKey=report["codeKey"],buildCost=cost?.Invoke(),digest=Hash(receipt),artifactLayout,modsEnabled,revision,resourceRevision=resources.Revision,target,approval,sourceApproval,compiled=true,executed=false,sceneDigest=scenePlan is null?null:JsonData.Digest(scenePlan)},Web));
     }
 }
