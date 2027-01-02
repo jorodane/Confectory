@@ -19,7 +19,7 @@ internal static class OverlayBuild
         """;
 
     static T ReadExact<T>(string store, long revision,
-        Func<TargetProjectBaseline, string, RevisionJournal, IReadOnlyDictionary<RevisionTarget, TargetProjectField>, BlueprintScopeIndex, SchemaParentCatalog?, KindAuthoring?, ContractAuthoring?, FunctionCreation?, ObjectCreationSpec?, TypedPackTransfer.Plan?, ProjectConfiguration?, NativeViewSettings, NativePresentation, T> read,string? snapshotApproval=null,Action<TargetJournalDirectory,TargetProjectBaseline,string>? readResources=null)
+        Func<TargetProjectBaseline, string, RevisionJournal, IReadOnlyDictionary<RevisionTarget, TargetProjectField>, BlueprintScopeIndex, SchemaParentCatalog?, KindAuthoring?, ContractAuthoring?, FunctionCreation?, ObjectCreationSpec?, TypedPackTransfer.Plan?, ProjectConfiguration?, NativeViewSettings, NativePresentation, T> read,string? snapshotApproval=null,Action<TargetJournalDirectory,TargetProjectBaseline,string>? readResources=null,string? buildApproval=null)
     {
         // Hold the same exclusive writer boundary as the server while verifying
         // and replaying. Reject incomplete tails rather than repairing in a build.
@@ -93,7 +93,20 @@ internal static class OverlayBuild
             if((typedData?.Widgets??functions?.GameWidgets)?.Valid([],t=>journal.Get(t).Value,true)==false)throw new InvalidDataException("Invalid confirmed UIOrder widget layout");
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
-            VerifySnapshot();readResources?.Invoke(directory,baseline,scope);return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation,semantic?.TypedTransfer?.Active?.Plan,projectConfig,viewSettings,presentation);
+            VerifySnapshot();
+            // Replay always uses the exact archived identity. For a Home
+            // snapshot independently prove the host's replacement approval
+            // before consuming it, including the full template and tool set.
+            if(snapshotApproval!=null&&buildApproval!=null&&baseline.Reconstruction is {} stored&&stored.Approval!=buildApproval)
+            {
+                var ns=stored.CatalogManifests().First().Manifest.Namespace;
+                if(!ns.StartsWith("Project.",StringComparison.Ordinal))throw new InvalidDataException("Expected Home template");
+                var current=ProjectViewPacks.Verify(new(ns["Project.".Length..],AllowPacks:true),stored).Inputs;
+                if(current.Approval!=buildApproval)throw new InvalidDataException("Current template approval differs");
+                baseline=baseline with {Reconstruction=current};
+            }
+            readResources?.Invoke(directory,baseline,scope);
+            return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation,semantic?.TypedTransfer?.Active?.Plan,projectConfig,viewSettings,presentation);
         }
     }
 
@@ -447,7 +460,7 @@ internal static class OverlayBuild
     public static void InspectAuthored(string store, long revision, string approval,string? snapshotApproval=null)
     {
         var review=ReadExact(store,revision,(baseline,scope,journal,_,blueprints,_,_,_,functions,_,_,configuration,_,_)=>
-            AuthoredReview(baseline,scope,journal,blueprints,functions,configuration,revision,approval),snapshotApproval);
+            AuthoredReview(baseline,scope,journal,blueprints,functions,configuration,revision,approval),snapshotApproval,buildApproval:approval);
         Console.WriteLine(review.ToJsonString());
     }
 
@@ -758,7 +771,7 @@ internal static class OverlayBuild
             {if(resourceRevision!=0)throw new InvalidOperationException("Exact current resource revision required");resourceCopy=new(0,[],[]);return;}
             string key=ResourceKey(store,scope);
             using var resources=new ManagedResourceLedger(directory,false,key);resourceCopy=resources.Export(resourceRevision!.Value);
-        });
+        },buildApproval:approval);
         if(resourceCopy is not null&&projectConfiguration is not null)
         {
             var assets=projectConfiguration.Reusable.SelectMany(row=>row.Value.Assets);
@@ -1447,7 +1460,7 @@ internal static class OverlayBuild
                         // approved snapshot; the old workspace checks source content
                         // and complete artifact receipt before each detached RunTyped.
                         _=ReadExact(experimentArtifactCache.Store,revision,(b,s,j,d,g,p,k,c,f,o,_,_,_,_)=>
-                            b.Reconstruction?.Approval==approval?true:throw new InvalidDataException("Comparison reuse baseline differs"),snapshotApproval);
+                            b.Reconstruction?.Approval==approval?true:throw new InvalidDataException("Comparison reuse baseline differs"),snapshotApproval,buildApproval:approval);
                         compilerInvocations=0;
                     }
                     var paths=ContextExperimentCase.Paths(experimentArtifactCache);

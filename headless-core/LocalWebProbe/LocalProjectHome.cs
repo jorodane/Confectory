@@ -73,7 +73,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         volatile TargetCollaborationProbe? state;
         public Project Project=>project;
         internal LocalMcpBridge? Profile{get;set;}
-        public bool OffersViewPacks=>project is {TemplateName:not null,FrameRuntime:true,LocalSupervision:false,LanEnabled:false,Experiment:null};
+        bool LocalTemplate=>project is {TemplateName:not null,LocalSupervision:false,LanEnabled:false,Experiment:null};
+        public bool OffersViewPacks=>LocalTemplate&&project.FrameRuntime;
         public bool Frames=>project.FrameRuntime&&(!OffersViewPacks||state?.ViewPacksSelected==true);
         public TargetCollaborationProbe? State=>state;
         public PackPending? PendingPack{get;set;}
@@ -160,12 +161,12 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 // An unused template has no enrollment to reopen. Defer creation
                 // until the owner confirms the pack set in the project browser.
                 if(widget==null&&OffersViewPacks&&!Exists(project.Store)&&state==null){
-                    OwnerImage??=new OwnerBuildImage(secret,project.Id,project.Store);
+                    OwnerImage??=new OwnerBuildImage(secret,project.Id,project.Store,LocalTemplate?approval:null);
                     unlocked=true;return;
                 }
                 var opened=OpenCore(widget==null?null:initialize);
                 if(widget!=null)opened.OwnerWidget(widget,initialize);
-                OwnerImage??=new OwnerBuildImage(secret,project.Id,project.Store);
+                OwnerImage??=new OwnerBuildImage(secret,project.Id,project.Store,LocalTemplate?approval:null);
                 unlocked=true;
             }
         }
@@ -187,8 +188,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 bool create=!Exists(project.Store);
                 if(expectedNew.HasValue&&expectedNew.Value!=create)
                     throw new InvalidOperationException("Wrong template store mode");
-                string? template=OffersViewPacks?project.TemplateName:null;
-                var alternate=packs==null?null:ProjectViewPacks.Approval(template!,packs);
+                var template=LocalTemplate?new ProjectViewPacks.Template(project.TemplateName!,OffersViewPacks):null;
+                var alternate=packs==null?null:ProjectViewPacks.Approval(template!.Name,packs);
                 byte[]? baseline=null;
                 if(create)
                 {

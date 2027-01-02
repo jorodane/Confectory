@@ -7,6 +7,7 @@ using System.Text;
 // supplied by a Home client.
 internal static class ProjectViewPacks
 {
+    internal sealed record Template(string Name,bool AllowPacks);
     static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface","render-authoring","input-output","run-audio"];
     static readonly string[] ValuePacks=["integer-range","integer-offset","integer-scale","language"];
     static readonly string[] Functions=[..ValuePacks,"timing","object-model"];
@@ -72,25 +73,69 @@ internal static class ProjectViewPacks
     {
         var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
         Register(files,ids);
-        return Digest(files);
+        return Admit(files).Approval!;
     }
     // The immutable manifest is only a candidate list. Reconstruct *all*
     // sources, providers and targets from trusted resources before comparison.
-    internal static bool Verify(string name,ReconstructionInputs inputs)
+    internal static (bool Surface,ReconstructionInputs Inputs) Verify(Template template,ReconstructionInputs inputs)
     {
+        string name=template.Name;
         var root=inputs.CatalogManifests().First().Manifest;
+        if(root.Namespace!="Project."+name||inputs.ToolHashes.Values.Any(hash=>hash.Any(c=>!char.IsAsciiHexDigitLower(c))))
+            throw new InvalidDataException("Invalid project template identity");
         var ids=root.Dependencies.Where(p=>p.Key!="Confectory.Build.DotNet")
             .Select(p=>p.Key+"@"+p.Value.Version).ToArray();
-        if(ids.Length>0&&ids.All(Available.Value.ContainsKey)&&Approval(name,ids)==inputs.Approval)
-            return Surface.All(root.Dependencies.ContainsKey);
-        foreach(bool functions in new[]{false,true})
-            if(inputs.Approval==Legacy(name,functions)||inputs.Approval==Legacy(name,functions,liveCaptions:false)||
-                inputs.Approval==Legacy(name,functions,captions:false)||inputs.Approval==Legacy(name,functions,io:false)||
-                inputs.Approval==Legacy(name,functions,pictures:false)||inputs.Approval==Legacy(name,functions,layout:false))return true;
-        if(inputs.Approval==Legacy(name,legacyValues:true))return true;
+        IEnumerable<(Dictionary<string,byte[]> Files,bool Frame)> Candidates()
+        {
+            var files=ReconstructionInputs.InitialProjectFiles(root.Namespace);
+            if(ids.Length==0){yield return (files,false);yield break;}
+            if(!template.AllowPacks)yield break;
+            if(ids.All(Available.Value.ContainsKey)){
+                Register(files,ids);
+                yield return (files,Surface.All(root.Dependencies.ContainsKey));
+            }
+            foreach(bool functions in new[]{false,true}){
+                yield return (Legacy(name,functions),true);
+                yield return (Legacy(name,functions,liveCaptions:false),true);
+                yield return (Legacy(name,functions,captions:false),true);
+                yield return (Legacy(name,functions,io:false),true);
+                yield return (Legacy(name,functions,pictures:false),true);
+                yield return (Legacy(name,functions,layout:false),true);
+            }
+            yield return (Legacy(name,legacyValues:true),true);
+        }
+        // Open already verified the archived digest, selection and projection.
+        // Re-admit the trusted template under this host's embedded compiler.
+        // Only tool identity may differ. No project DLL or external source.
+        foreach(var (files,frame) in Candidates()){
+            if(!Same(inputs.Files,files,ReconstructionInputs.ProjectFile))continue;
+            MatchFrameEdition(files,inputs.Files);
+            var current=Admit(files);
+            if(current.Selection==inputs.Selection&&current.Files.Count==inputs.Files.Count&&
+                current.Files.Keys.All(key=>Same(inputs.Files,current.Files,key)))
+                return (frame,current);
+        }
         throw new InvalidDataException("Unrecognised project pack baseline");
     }
-    static string Legacy(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true,bool captions=true,bool liveCaptions=true)
+    static bool Same(Dictionary<string,byte[]> stored,Dictionary<string,byte[]> trusted,string key)=>
+        stored.TryGetValue(key,out var bytes)&&trusted[key].AsSpan().SequenceEqual(bytes);
+
+    // The pre-SetInputActive FrameControl 0.1.0 shipped under the same
+    // version. Pin BOTH changed files and compare the entire closure above.
+    // Never silently substitute a newer pack for a saved one.
+    static void MatchFrameEdition(Dictionary<string,byte[]> files,Dictionary<string,byte[]> stored)
+    {
+        const string dir="packs/frame-control/",pack=dir+"pack.cpack",open=dir+"Open.csbody";
+        if(!files.ContainsKey(pack)||!stored.TryGetValue(pack,out var manifest)||
+            JsonData.HashBytes(manifest)!="d71fe4195ab3182be9eef7dcb5b3c32a9b5e5c31546a2d52deeb83309649e1d8"||
+            !stored.TryGetValue(open,out var body)||
+            JsonData.HashBytes(body)!="633b5b32b20ad898b511697d5aac79e0a6ec72d0b6b2644212dfb0068ba54fd0")return;
+        files[pack]=manifest;files[open]=body;
+        files.Remove(dir+"SetInputActive.celem");
+        files.Remove(dir+"SetInputActiveBody.celem");
+        files.Remove(dir+"SetInputActive.csbody");
+    }
+    static Dictionary<string,byte[]> Legacy(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true,bool captions=true,bool liveCaptions=true)
     {
         var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
         pictures&=layout&&!legacyValues;io&=pictures;captions&=io;liveCaptions&=captions;
@@ -102,7 +147,7 @@ internal static class ProjectViewPacks
         }
         Write(files,selected.Where(p=>(io||p.Folder is not ("input-output" or "run-audio"))&&
             (pictures||p.Folder!="render-authoring")),true,layout&&!legacyValues,pictures,io,captions,liveCaptions,captions);
-        return Digest(files);
+        return files;
     }
     static void Write(Dictionary<string,byte[]> files,IEnumerable<(Manifest Pack,string Folder,Dictionary<string,byte[]> Files)> selected,
         bool surface,bool layout,bool pictures,bool io,bool captions,bool liveCaptions,bool language)
@@ -129,8 +174,8 @@ internal static class ProjectViewPacks
         string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
         files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout,pictures,io,captions,liveCaptions)));
     }
-    static string Digest(Dictionary<string,byte[]> files){
+    static ReconstructionInputs Admit(Dictionary<string,byte[]> files){
         return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
-            path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
+            path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs;
     }
 }

@@ -11,7 +11,7 @@ internal sealed class OwnerBuildImage
     readonly string root;
     readonly byte[] key;
     const int Limit=4*1024*1024; // LinuxSourceFiles.CaptureImportSource
-    internal OwnerBuildImage(string secret,string project,string store)
+    internal OwnerBuildImage(string secret,string project,string store,string? templateApproval)
     {
         root=Path.Combine(store,"build-images-v2");
         byte[] bytes=Convert.FromHexString(secret);
@@ -20,6 +20,12 @@ internal sealed class OwnerBuildImage
             key=HMACSHA256.HashData(bytes,JsonSerializer.SerializeToUtf8Bytes(
                 new{purpose="confectory-owner-build-v2",project,store,core=typeof(Builder).Module.ModuleVersionId,
                     dotnet=typeof(DotNetToolEnvironment).Module.ModuleVersionId}));
+            // A compiler-only update may leave both runtime module IDs intact.
+            // A local template approval binds the embedded tool closure even
+            // before the owner picks any optional packs. Never admit units,
+            // action memos or images authenticated for a previous compiler.
+            if(templateApproval!=null)
+                key=HMACSHA256.HashData(key,Convert.FromHexString(templateApproval));
         }
         finally{CryptographicOperations.ZeroMemory(bytes);}
     }

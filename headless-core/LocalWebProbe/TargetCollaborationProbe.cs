@@ -306,7 +306,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null,WorkerSubmission? Document=null,string? ReplacePicture=null,BindVersions? Binding=null,long? VariantRigVersion=null,string? PoseJoint=null,RigAssetCatalog.NewMotion? CreateMotion=null,long? LinearRevision=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string? packTemplate=null)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,ProjectViewPacks.Template? packTemplate=null)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -335,9 +335,16 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                         (!restoringResources&&(selection.ManagedPacks!=expectedManagedPacks||selection.ManagedAuthoring!=expectedManagedAuthoring)))
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
                     homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=baseline.Reconstruction.Approval;
-                    if(homeApproval!=expectedHomeApproval)
-                        ViewPacksSelected=ProjectViewPacks.Verify(packTemplate!,baseline.Reconstruction);
                     homeProjection=baseline;homeIdentity=scope;
+                    if(homeApproval!=expectedHomeApproval)
+                    {
+                        var admitted=ProjectViewPacks.Verify(packTemplate!,baseline.Reconstruction);
+                        ViewPacksSelected=admitted.Surface;
+                        // Preserve the original durable scope, journal and checkpoint.
+                        // Reviews and build jobs bind the independently admitted tools.
+                        homeApproval=admitted.Inputs.Approval;
+                        homeProjection=baseline with {Reconstruction=admitted.Inputs};
+                    }
                     if(admission?.Inputs!=null&&ReferenceEquals(admission.Inputs,baseline.Reconstruction))
                         homeAuthored=admission.Authored;
                     checkpointStore=new ConfirmedJournalCheckpoint(path,directory,scope);
@@ -6240,7 +6247,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         internal string[]? InputKeys=>InputRoutes?.Keys.Order(StringComparer.Ordinal).ToArray();
     }
     internal bool ViewPacksSelected {get;}
-    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string? packTemplate=null)
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,ProjectViewPacks.Template? packTemplate=null)
     {
         try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources,closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,packTemplate:packTemplate);}
         catch(RevisionCheckpointRestoreException) when(!create)
