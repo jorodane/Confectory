@@ -68,15 +68,33 @@ sealed partial class Scenarios
             await page.Fill(Property(stack,key),value);
         await Container("row","Line",2);
         string canvas=await Container("canvas","Slot",3);
+        async Task<string> Text(string name,string value,int count){
+            await page.Wait(In("layoutState.textAuthoring&&!layoutState.loading&&!layoutState.scheduled"));
+            await Click("#layout-add");await Click("[data-widget-choice=text]");
+            await page.Fill(El("[data-text-name]"),name);await page.Fill(El("[data-text-value]"),value);
+            await Click("[data-text-create]");
+            await page.Wait(In("pendingWidgets.size==="+count+"&&widgetDrafts.safe()&&!layoutState.scheduled"));
+            string id=(await page.Eval(In("[...pendingWidgets.keys()].at(-1)"))).S();
+            await page.Wait(El("[data-layout-literal='"+id+"']")+"?.textContent==="+J(value));
+            return id;
+        }
+        // The label crosses the button and runs past its parent's clip.
+        // It must never become the input owner or consume a button index.
+        string note=await Text("Note","WIDE <text> {value} 12345678901234567890",4);
+        foreach(var (key,value) in new[]{("AnchorX","0"),("AnchorY","0"),("PivotX","0"),("PivotY","0"),
+            ("X","20"),("Y","94"),("Width","192"),("Height","58"),("Order","80")})
+            await page.Fill(Property(note,key),value);
+        await page.Wait(In("!layoutState.scheduled&&widgetDrafts.safe()"));
+        Console.WriteLine("TEXT private nested literal with markup");
         await Click("#layout-add");await Click("[data-widget-choice=image]");
         await page.Fill(El("[data-image-name]"),"Layer");
         await Click("[data-image-create]");
-        await page.Wait(In("pendingWidgets.size===4&&widgetDrafts.safe()&&document.activeElement.hasAttribute('data-widget-move')"));
+        await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&document.activeElement.hasAttribute('data-widget-move')"));
         await page.KeyPress("d","KeyD",68,2);
-        await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        await page.Wait(In("pendingWidgets.size===6&&widgetDrafts.safe()&&!layoutState.scheduled"));
         That(Frames(store).Count==4,"An unregistered picture or its copy was published");
         await page.KeyPress("z","KeyZ",90,2);
-        await page.Wait(In("pendingWidgets.size===4&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
         Console.WriteLine("IMAGE create, duplicate and undo before the first placement commit");
         await SaveNewWidget(page,In);
         try{await page.Wait(model+".info.revision===5&&"+In("!layoutState.loading&&[...layoutState.selected].some(isLayoutImage)"));}
@@ -151,7 +169,7 @@ sealed partial class Scenarios
         await FlowPointer(page,El("[data-widget-move='"+stack+"']"),"Open widget menu",context:true);
         await page.Wait(El("[data-widget-command=copy]")+"?.isConnected");
         await Click("[data-widget-command=copy]");
-        await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        await page.Wait(In("pendingWidgets.size===6&&widgetDrafts.safe()&&!layoutState.scheduled"));
         string copy=(await page.Eval(In("[...pendingWidgets.keys()].find(id=>localControl(id))"))).S();
         string outer=(await page.Eval(In("[...pendingWidgets.keys()][0]"))).S();
         That((await page.Eval(El("#layout-save")+".disabled"))!.GetValue<bool>()&&Frames(store).Count==9,"Duplicate Enter was accepted");
@@ -207,8 +225,35 @@ sealed partial class Scenarios
                 "References duplicated the source binding");
         }
         await References(13,2);await Click("#widget-undo");await References(14,0);
-        await Click("#widget-remove-undo");await References(15,2);await Click("#layout-close");
-        That(code.SequenceEqual(await build()),"Adding UI references rebuilt executable code");
+        await Click("#widget-remove-undo");await References(15,2);
+        await page.Fill(El("#layout-document-list"),child);
+        await Click("#layout-document-open");
+        await page.Wait(In("uiCatalog.root==="+J(child)+"&&!layoutState.loading"));
+        string title=await Text("Heading","문자 <X> {value}",1);
+        await page.Fill(Property(title,"Sizing"),"content");
+        await page.Fill(Property(title,"Y"),"-116");
+        await page.Wait(In("!layoutState.scheduled&&widgetDrafts.safe()&&!$('layout-save').disabled"));
+        That(Frames(store).Count==15,"Text draft escaped");
+        await SaveNewWidget(page,In);
+        await page.Wait(model+".info.revision===16");
+        await Click("#layout-document-back");
+        await page.Wait(In("!layoutState.loading&&uiCatalog.root==="+J(root)+"&&document.querySelectorAll('#layout-canvas [data-embedded-ui] [data-layout-literal]').length===2"));
+        await page.Capture(Path.Combine(tools.Evidence,"picture-text.png"));
+        await Click("#layout-close");
+        async Task<JsonNode> Heading()=>await client.Tool("workspace_read",new{scopeId,projectId,id=title,field="Text"});
+        const string edited="문자 <X> {value} !";
+        var original=await Heading();
+        That(original["value"].S()=="문자 <X> {value}","Wrong confirmed label");
+        var proposal=await client.Tool("workspace_stage",new{scopeId,projectId,revision=16,
+            changes=new[]{new{id=title,field="Text",version=original["version"].I(),value=edited}}});
+        That((await Heading())["value"].S()==original["value"].S(),"Unapproved label");
+        await ReviewPanel(page,true);
+        await review(proposal,17,false);
+        That((await Heading())["value"].S()==edited,"Approved label not applied");
+        await ReviewPanel(page,false);
+        var after=await build();
+        That(code.SequenceEqual(after),"Adding UI references or editing text rebuilt executable code");
+        Console.WriteLine("TEXT reviewed literal via MCP. Stable DLLs "+after.Length);
         Console.WriteLine("IMAGE paired references, private drafts, grouped Undo/Redo, stable source and DLLs");
     }
 
@@ -221,8 +266,16 @@ sealed partial class Scenarios
         Task Ack(int n)=>game.Wait($"job.frame.inputAck==={n}&&!job.frame.inputPending");
         Task Pixel(int x,int y,string rgb)=>game.Wait($"[...canvas.getContext('2d').getImageData({x},{y},1,1).data].join(',')==='{rgb},255'");
         const string empty="18,36,49",green="0,255,0";
+        // The existing font provider is platform dependent. Check actual
+        // coverage within transparent regions, not a machine-specific bitmap.
+        const string ink="(x,y,w,h)=>canvas.getContext('2d').getImageData(x,y,w,h).data.some((a,i)=>i%4===0&&a>140)";
+        await game.Wait("("+ink+")(22,112,43,22)&&!("+ink+")(170,112,43,22)");
+        const string strip="x=>Array.from(canvas.getContext('2d').getImageData(x,195,160,30).data).join(',')";
+        await game.Wait("("+ink+")(80,195,160,30)&&("+strip+")(80)===("+strip+")(400)");
         await game.WheelAt(X(112),Y(106),1200);
         await Ack(6);await Pixel(112,6,green);await Pixel(112,106,empty);
+        await game.Wait("("+ink+")(22,12,43,22)&&!("+ink+")(22,112,43,22)");
+        Console.WriteLine("TEXT nested label scrolled 100 pixels, clipped and repeated source labels matched");
         // Both edges inside the same button at the limit. Never a press.
         await game.MouseContact(X(112),Y(28),true);
         await game.MoveHeld(X(112),Y(10));

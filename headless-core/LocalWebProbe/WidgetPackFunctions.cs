@@ -87,17 +87,19 @@ internal sealed partial class FunctionCreation
     // Device imports are available only to the generated View loop, never
     // to the function picker. Link the whole capability even when the
     // current data has no scroll areas, so changing Layout stays data-only.
-    const string PathHit="Confectory.UIOrder::HitPath",ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
+    const string MeasureText="Confectory.UIOrder::MeasureLabel",PathHit="Confectory.UIOrder::HitPath",ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
         ScrollEnable="Confectory.FrameControl::EnableScroll";
-    static readonly Dictionary<string,string> ScrollContracts=new(){
+    static readonly Dictionary<string,string> DeviceContracts=new(){
+        [MeasureText]="(string, int[]) -> int[]",
         [PathHit]="(string, int, int) -> int[]",
         [ScrollArrange]="(string, int[], string[], string[], int[]) -> string",
         [ScrollInput]="(string, int, int, int, int, bool) -> int[]",
         [ScrollEnable]="(string) -> void"
     };
-    readonly List<PackCall> scrollCalls=[];
-    bool ScrollSurface=>GameWidgets?.NestedOnly==true&&scrollCalls.Count(c=>c.Id!=PathHit)==3;
-    internal bool ReferenceSurface=>ScrollSurface&&scrollCalls.Any(c=>c.Id==PathHit);
+    readonly List<PackCall> deviceCalls=[];
+    bool ScrollSurface=>GameWidgets?.NestedOnly==true&&deviceCalls.Count(c=>c.Id is ScrollArrange or ScrollInput or ScrollEnable)==3;
+    internal bool TextSurface=>ScrollSurface&&deviceCalls.Any(c=>c.Id==MeasureText);
+    internal bool ReferenceSurface=>ScrollSurface&&deviceCalls.Any(c=>c.Id==PathHit);
     bool seatPolicy,duplexPolicy;
     void AdmitPackCalls(ReconstructionInputs inputs,string? preview=null)
     {
@@ -130,10 +132,10 @@ internal sealed partial class FunctionCreation
             if(device&&(preview!=null||!IOSurface||pack.Version!="0.1.0"||ns is not ("Confectory.UIOrder" or "Confectory.FrameControl")))continue;
             foreach(var (name,_) in pack.Elements.Where(x=>x.Value.Kind=="function").OrderBy(x=>x.Key,StringComparer.Ordinal)){
                 var id=ns+"::"+name;
-                if(device&&!ScrollContracts.ContainsKey(id))continue;
+                if(device&&!DeviceContracts.ContainsKey(id))continue;
                 try{
                     var f=registry.Get(id,"function",Anchor);
-                    if(device&&(f.Signature?.Format(false)!=ScrollContracts[id]||f.Parent!=null||
+                    if(device&&(f.Signature?.Format(false)!=DeviceContracts[id]||f.Parent!=null||
                        BlueprintAsync.Has(f)||f.Provides.Count!=1||f.Provides.GetValueOrDefault(id)?.Id!=id+"Body"))continue;
                     var resource=device?null:ReferenceProfile(registry,f);
                     FrameProvider? frame=null;
@@ -183,7 +185,7 @@ internal sealed partial class FunctionCreation
                     var source=Confectory.Headless.Legacy.LegacyRead.Decode(inputs.Files[Path.GetRelativePath(root,path).Replace('\\','/')]);
                     if(FeatureBlueprint.ContractHash(new Parser(source,path).ParseElement())!=FeatureBlueprint.ContractHash(f))continue;
                     if(device){
-                        scrollCalls.Add(new(id,pack.Version,alias,sig,impl.Id,targets));
+                        deviceCalls.Add(new(id,pack.Version,alias,sig,impl.Id,targets));
                         continue;
                     }
                     if(preview!=null){
@@ -220,6 +222,6 @@ internal sealed partial class FunctionCreation
         return AllPages().SelectMany(page=>PageButtons(page).Select(b=>Control(page,b)))
             .Select(id=>journal.Get(new(id,"Action")).Value)
             .Select(v=>packCalls.GetValueOrDefault(v.GetProperty("$ref").GetString()!))
-            .OfType<PackCall>().Concat(ScrollSurface?scrollCalls:[]).DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
+            .OfType<PackCall>().Concat(ScrollSurface?deviceCalls:[]).DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
     }
 }

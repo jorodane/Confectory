@@ -15,7 +15,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false,bool actors=false)
     {
-        int finalRevision=actors?26:io?17:pictures?15:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=actors?26:io?17:pictures?17:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";

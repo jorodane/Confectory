@@ -33625,6 +33625,13 @@ async function createLayoutDecoration(parent,image=false,embed=false,pick=null){
       if(stage){
         if(!widgetDrafts.offered(schema))throw Error('배치 생성 권한을 확인하세요.');
         widgetSizingDefaults(form,data);
+        if(schema===textLayoutSchema&&form.values.has('Sizing')&&uiCatalog.root&&uiCatalog.standalone(uiCatalog.root)){
+          // A document fills its viewport. An explicit canvas positions
+          // children at a fixed size. Flow parents allocate their slots.
+          const fixed=parent!==uiCatalog.root&&mode==='canvas';
+          Object.assign(data,{Sizing:fixed?'fixed':'fill',PivotX:50,PivotY:50,
+            AnchorX:50,AnchorY:50,AnchorMaxX:-1,AnchorMaxY:-1});
+        }
         const values={};
         for(const [key,type] of form.values){
           if(key==='DocumentTitle')continue;

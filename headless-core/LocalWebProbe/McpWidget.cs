@@ -67,7 +67,7 @@ internal sealed partial class FunctionCreation
     // object validator reconstructs every change (including Undo) on replay.
     internal bool PlacementReceipt(RevisionTarget t)=>PictureSurface&&IsGameRoot(t.ObjectId)&&
         ObjectCreationSpec.NewWidget(t)&&(t.FieldId.EndsWith(":new-ImageLayout",StringComparison.Ordinal)||
-            GameWidgets?.NestedOnly==true&&(t.FieldId.EndsWith(":new-EmbeddedLayout",StringComparison.Ordinal)||t.FieldId.EndsWith(":new-CanvasLayout",StringComparison.Ordinal)||t.FieldId.EndsWith(":new-ButtonLayout",StringComparison.Ordinal)));
+            GameWidgets?.NestedOnly==true&&(t.FieldId.EndsWith(":new-TextLayout",StringComparison.Ordinal)||t.FieldId.EndsWith(":new-EmbeddedLayout",StringComparison.Ordinal)||t.FieldId.EndsWith(":new-CanvasLayout",StringComparison.Ordinal)||t.FieldId.EndsWith(":new-ButtonLayout",StringComparison.Ordinal)));
     internal bool WidgetCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(commit.Changes.Any(c=>IsMembership(c.Target)))

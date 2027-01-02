@@ -2,7 +2,10 @@ internal sealed partial class FunctionCreation
 {
     // One immutable attachment per approved resource. The runtime never
     // resolves an editor path or reads from the project's resource ledger.
-    const string PictureRenderer="""
+    string PictureRenderer()=>$$"""
+        // Text and pictures share the leaf list, but only buttons own an input.
+        // Cache one mask per actual panel/control pair, replacing it on resize.
+        var literals=new System.Collections.Generic.Dictionary<(int Panel,int Id),(string Text,int Width,byte[]? Mask)>();
         var rasters=new System.Collections.Generic.Dictionary<string,(int W,int H,byte[] Pixels)>(StringComparer.Ordinal);
         var panelOwners=new System.Collections.Generic.Dictionary<int,int>();
         var artwork=new System.Collections.Generic.Dictionary<(int Page,int Id),(string Source,string Fit,int[] Size,double Scale)>();
@@ -14,9 +17,23 @@ internal sealed partial class FunctionCreation
                     using var scene=System.Text.Json.JsonDocument.Parse(scenes[n]);
                     var panels=new System.Collections.Generic.List<string>();
                     var leaves=new System.Collections.Generic.List<string>();
+                    System.Text.Json.Nodes.JsonArray? measured=null;
+                    int position=-1;
                     foreach(var row in scene.RootElement.EnumerateArray()){
+                        position++;
                         var data=row.GetProperty("typedData");
                         if(!data.TryGetProperty("Image",out var slot)){
+                            if(data.TryGetProperty("Text",out var line)){
+                                var key=(data.GetProperty("ParentId").GetProperty("scalar").GetInt32(),data.GetProperty("Id").GetProperty("scalar").GetInt32());
+                                string text=line.GetProperty("scalar").GetString()!;
+                                literals.Add(key,(text,0,null));
+                                leaves.Add(row.GetProperty("id").GetString()!);
+                                if(data.TryGetProperty("Sizing",out var sizing)&&sizing.GetProperty("scalar").GetString()=="content"){
+                                    measured??=System.Text.Json.Nodes.JsonNode.Parse(scenes[n])!.AsArray();
+                                    {{(TextSurface?"measured[position]![\"labelPixels\"]=System.Text.Json.JsonSerializer.SerializeToNode(calls."+PackAlias(MeasureText)+".Invoke(text,Array.Empty<int>()));":"throw new InvalidOperationException();")}}
+                                }
+                                continue;
+                            }
                             if(data.TryGetProperty("SourceUI",out var edge)){
                                 int source=Array.IndexOf(roots,edge.GetProperty("reference").GetString());
                                 if(source<0||source==n)throw new InvalidOperationException("Unlinked UI document");
@@ -54,6 +71,7 @@ internal sealed partial class FunctionCreation
                         int[] size=leaf?new[]{Scalar("ImageDisplayWidth").GetInt32(),Scalar("ImageDisplayHeight").GetInt32()}:new[]{1,1};
                         artwork.Add((n,Scalar("Id").GetInt32()),(id,fit,size,scale));
                     }
+                    if(measured!=null)scenes[n]=measured.ToJsonString();
                     panelsByPage[n]=panels.ToArray();
                     controls[n]=leaves.ToArray();
                 }
@@ -86,6 +104,26 @@ internal sealed partial class FunctionCreation
             }finally{manifest?.Dispose();}
         }
         LoadPictures();
+        """;
+    const string PaintLiteral="""
+        if(literals.TryGetValue((panel,number),out var line)){
+            if(control.GetProperty("input").GetBoolean())throw new InvalidOperationException("Unexpected text input");
+            if(line.Text.Length==0||regions.GetArrayLength()==0)continue;
+            var rect=control.GetProperty("bounds");
+            int span=rect[2].GetInt32();
+            if(span<=8)continue;
+            var mask=line.Mask;
+            if(mask==null||span!=line.Width){
+                mask=Convert.FromBase64String(calls.Label.Invoke(line.Text,span,false));
+                literals[(panel,number)]=(line.Text,span,mask);
+            }
+            int baseline=rect[1].GetInt32()+(rect[3].GetInt32()-24)/2;
+            for(int k=0;k<regions.GetArrayLength();k+=4){
+                int l=regions[k].GetInt32(),t=regions[k+1].GetInt32();
+                BlendLabel(mask,rect[0].GetInt32(),baseline,span,l,t,l+regions[k+2].GetInt32(),t+regions[k+3].GetInt32());
+            }
+            continue;
+        }
         """;
     const string PictureBounds="""
         int[]? area=null;

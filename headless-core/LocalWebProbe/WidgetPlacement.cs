@@ -30,14 +30,16 @@ internal sealed partial class FunctionCreation
                     if(GameWidgets.ScreenRoot(child,t=>read(t.ObjectId,t.FieldId))==root)panels.Add(child);
             hasScroll|=panels.Any(id=>id!=root&&read(id,"Layout").GetString() is "scroll-x" or "scroll-y" or "scroll-free");
             var parentIds=panels.Select(id=>read(id,"Id").GetInt32()).ToHashSet();
-            var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value is WidgetLayouts.Image or WidgetLayouts.Embed&&
+            var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value is WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed&&
                 parentIds.Contains(read(pair.Key,"ParentId").GetInt32())).Select(p=>p.Key):Enumerable.Empty<string>();
             if(ids.Any(id=>!panels.Contains(read(id,"Panel").GetProperty("$ref").GetString()!)))
                 throw new InvalidDataException("Button placement escaped its screen");
             string payload=JsonSerializer.Serialize(panels.Order(StringComparer.Ordinal).Concat(ids).Concat(leaves.Order(StringComparer.Ordinal)).Select<string,object>(id=>{
                 if(id!=root&&WidgetSchemas[id]==WidgetLayouts.Panel)
                     return new{id,typedData=referenceTypes!.ProjectContainer(id,read)};
-                if(WidgetSchemas[id] is WidgetLayouts.Image or WidgetLayouts.Embed){
+                if(WidgetSchemas[id] is WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed){
+                    if(WidgetSchemas[id]==WidgetLayouts.Text&&!TextSurface)
+                        throw new InvalidDataException("UIOrder MeasureLabel required for text");
                     if(WidgetSchemas[id]==WidgetLayouts.Embed&&!ReferenceSurface)
                         throw new InvalidDataException("UIOrder HitPath required for linked Views");
                     var data=referenceTypes!.ProjectDecoration(id,read);
@@ -98,7 +100,7 @@ internal sealed partial class FunctionCreation
         int[] numbers={ {{string.Join(",",numbers)}} };
         string[] scenes={ {{string.Join(",",layouts)}} };
         var panelsByPage=Array.ConvertAll(roots,root=>new[]{root});
-        {{(pictures?PictureRenderer:"")}}
+        {{(pictures?PictureRenderer():"")}}
         int lastPage=-1,lastWidth=0,lastHeight=0;
         string snapshot="";
         {{scrolling}}
@@ -118,6 +120,9 @@ internal sealed partial class FunctionCreation
             var chars=text.ToCharArray();
             for(int k=0;k<chars.Length;k++)if(char.IsControl(chars[k])||chars[k]=='\u2028'||chars[k]=='\u2029')chars[k]=' ';
             var alpha=Convert.FromBase64String(calls.Label.Invoke(new string(chars),width,center));
+            BlendLabel(alpha,left,top,width,x,y,right,bottom);
+        }
+        void BlendLabel(byte[] alpha,int left,int top,int width,int x,int y,int right,int bottom){
             var pixels=System.Runtime.InteropServices.MemoryMarshal.AsBytes(System.MemoryExtensions.AsSpan(scratch));
             for(int row=Math.Max(y,top);row<Math.Min(bottom,top+24);row++)
             for(int col=Math.Max(x,left);col<Math.Min(right,left+width);col++){
@@ -144,12 +149,13 @@ internal sealed partial class FunctionCreation
                 int panel=window.GetProperty("id").GetInt32();
                 int number=control.GetProperty("id").GetInt32();
                 {{(ReferenceSurface?DrawReference:"")}}
-                int i=Index(panel,number);
+                var regions=control.GetProperty("regions");
+                {{(pictures?PaintLiteral:"")}}
+                int i={{(pictures?"control.GetProperty(\"input\").GetBoolean()?Index(panel,number):-1":"Index(panel,number)")}};
                 {{(pictures?"bool decoration=!control.GetProperty(\"input\").GetBoolean();if(decoration!=(i<0))":"if(i<0)")}}throw new InvalidOperationException("Unlinked control");
                 var bounds=control.GetProperty("bounds");
                 int left=bounds[0].GetInt32(),top=bounds[1].GetInt32(),width=bounds[2].GetInt32(),height=bounds[3].GetInt32();
                 {{(pictures?PictureBounds:"")}}
-                var regions=control.GetProperty("regions");
                 {{(ReferenceSurface?"var restore=i>=0?EnterView(i,path):null;":"")}}
                 for(int n=0;n<regions.GetArrayLength();n+=4){
                     int x=regions[n].GetInt32(),y=regions[n+1].GetInt32(),length=regions[n+2].GetInt32(),bottom=y+regions[n+3].GetInt32();

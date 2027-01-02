@@ -26,8 +26,8 @@ internal sealed partial class TypedDataCatalog
             .ToDictionary(f=>f.Key,f=>(object)new{scalar=WideNumeric.ForBuild(f.Value.Type,read(id,f.Key))});
     }
     internal Dictionary<string,object> ProjectDecoration(string id,Func<string,string,JsonElement> read){
-        if(!pictureView||Widgets?.Decoration(id) is not {} kind||kind is not (WidgetLayouts.Image or WidgetLayouts.Embed))
-            throw new InvalidDataException("Expected a picture or reference in this View");
+        if(!pictureView||Widgets?.Decoration(id) is not {} kind||kind is not (WidgetLayouts.Text or WidgetLayouts.Image or WidgetLayouts.Embed))
+            throw new InvalidDataException("Expected a linked decoration in this View");
         var fields=registry.Get(kind).Fields;
         // Older instances may omit either optional group even if the schema has it.
         return WidgetLayouts.DecorationFields(kind,Widgets.SizeToContent,Widgets.Responsive.Contains(id),Widgets.Fitted.Contains(id))
@@ -247,7 +247,7 @@ internal sealed partial class TypedDataCatalog
                 :row.Value.Kind=="general"&&row.Value.Type==(FractionalField(schema,row.Key)?"double":WidgetLayouts.DecorationType(row.Key))));
     internal bool DocumentSchema(Element schema)=>schema.Id==WidgetLayouts.Panel&&Widgets?.DocumentAuthoring==true&&(pictureView||Widgets.Screens.Any());
     internal bool DecorationSchema(Element schema)=>
-        (pictureView?schema.Id==WidgetLayouts.Image||schema.Id==WidgetLayouts.Embed&&Widgets?.NestedOnly==true:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
+        (pictureView?schema.Id==WidgetLayouts.Image||schema.Id is WidgetLayouts.Embed or WidgetLayouts.Text&&Widgets?.NestedOnly==true:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
 
     internal bool SpriteSchema(Element schema)=>Widgets is {IOEnabled:false}&&schema.Id==WidgetLayouts.Sprite&&
         registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var render)&&render.Version=="0.1.0"&&

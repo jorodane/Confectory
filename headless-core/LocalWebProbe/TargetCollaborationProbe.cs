@@ -2561,7 +2561,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             embedAuthoring=choose&&(!Widgets!.NestedOnly||functions?.ReferenceSurface==true)&&creation?.FixedView(WidgetLayouts.Embed,journal)!=null,
             firstDecorationId=Widgets?.FirstDecorationId??1,
             imageAuthoring=choose&&creation?.FixedView(WidgetLayouts.Image,journal)!=null,
-            textAuthoring=choose&&creation?.FixedView(WidgetLayouts.Text,journal)!=null,
+            textAuthoring=choose&&(!Widgets!.NestedOnly||functions?.TextSurface==true)&&creation?.FixedView(WidgetLayouts.Text,journal)!=null,
             sprites=choose?SpriteChoices():[],
             language=choose?LanguageChoices():[],
             spoken=choose&&Widgets!.Spoken?CaptionContract(session.Role,request.Sound,true):null,
