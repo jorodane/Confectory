@@ -31,11 +31,68 @@ internal static class ProjectViewPacks
         if(pack.Kind!="pack"||pack.Registry.Count!=0||pack.Targets.Count!=0)throw new InvalidDataException("Invalid local dependency");
         return (pack,folder,files);
     }).ToArray());
-    internal static string[] Contracts=>Packages.Value.Take(Folders.Length).Where(p=>p.Folder is not ("input-output" or "run-audio")).Append(Packages.Value.Single(p=>p.Folder=="run-audio-v2")).Append(Packages.Value.Single(p=>p.Folder=="input-output-v2")).Append(Packages.Value.Single(p=>p.Folder=="language")).Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
-    internal static string[] Optional=>Packages.Value.Skip(Folders.Length).Take(Functions.Length).Where(p=>p.Folder!="language").Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
-    internal static void Register(Dictionary<string,byte[]> files,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true,bool captions=true,bool liveCaptions=true)
+    // Only the current embedded editions are candidates. Older bytes below
+    // exist exclusively to recognise an exact, previously approved baseline.
+    static readonly Lazy<Dictionary<string,HomeProjectSettings.Pack>> Available=new(()=>
+        Packages.Value.Where(p=>p.Folder is not ("input-output" or "run-audio"))
+            .Select(p=>HomeProjectSettings.CapturePack(p.Pack,true)).ToDictionary(p=>p.Namespace+"@"+p.Version,StringComparer.Ordinal));
+    static readonly string[] Surface=["Confectory.UIOrder","Confectory.RunSurface"];
+    static readonly string[] Media=["Confectory.RenderAuthoring","Confectory.InputOutput","Confectory.RunAudio","Confectory.Language"];
+    internal static object Catalog(string name)
     {
-        var registry=new StringBuilder();
+        var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
+        HomeProjectSettings.Pack Read(string path)=>HomeProjectSettings.CapturePack(
+            new Parser(LegacyRead.Decode(files[path]),path).ParseManifest(),true);
+        var project=Read(ReconstructionInputs.ProjectFile);
+        var targets=new Parser(LegacyRead.Decode(files[ReconstructionInputs.ProjectFile]),ReconstructionInputs.ProjectFile).ParseManifest().Targets.Keys;
+        return new {project,targets,build=Read("build/pack.cpack"),
+            packs=Available.Value.Values,surface=Surface,media=Media};
+    }
+    static HashSet<string> Validate(string[] ids)
+    {
+        var allowed=Available.Value;
+        if(ids.Length==0||ids.Length>allowed.Count||ids.Any(id=>id==null||!allowed.ContainsKey(id))||
+            ids.Distinct(StringComparer.Ordinal).Count()!=ids.Length)
+            throw new InvalidOperationException("Select distinct approved local pack versions");
+        foreach(var id in ids)
+            foreach(var dep in allowed[id].Dependencies)
+                if(!ids.Contains(dep.Namespace+"@"+dep.Version,StringComparer.Ordinal))
+                    throw new InvalidOperationException($"{id} requires {dep.Namespace} {dep.Version}");
+        return ids.Select(id=>allowed[id].Namespace).ToHashSet(StringComparer.Ordinal);
+    }
+    internal static void Register(Dictionary<string,byte[]> files,string[] ids)
+    {
+        var names=Validate(ids);
+        bool surface=Surface.All(names.Contains),pictures=surface&&names.Contains(Media[0]);
+        bool media=surface&&Media.All(names.Contains);
+        Write(files,Packages.Value.Where(p=>p.Folder is not ("input-output" or "run-audio")&&names.Contains(p.Pack.Namespace)),
+            surface,surface,pictures,media,media,media,names.Contains("Confectory.Language"));
+    }
+    internal static string Approval(string name,string[] ids)
+    {
+        var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
+        Register(files,ids);
+        return Digest(files);
+    }
+    // The immutable manifest is only a candidate list. Reconstruct *all*
+    // sources, providers and targets from trusted resources before comparison.
+    internal static bool Verify(string name,ReconstructionInputs inputs)
+    {
+        var root=inputs.CatalogManifests().First().Manifest;
+        var ids=root.Dependencies.Where(p=>p.Key!="Confectory.Build.DotNet")
+            .Select(p=>p.Key+"@"+p.Value.Version).ToArray();
+        if(ids.Length>0&&ids.All(Available.Value.ContainsKey)&&Approval(name,ids)==inputs.Approval)
+            return Surface.All(root.Dependencies.ContainsKey);
+        foreach(bool functions in new[]{false,true})
+            if(inputs.Approval==Legacy(name,functions)||inputs.Approval==Legacy(name,functions,liveCaptions:false)||
+                inputs.Approval==Legacy(name,functions,captions:false)||inputs.Approval==Legacy(name,functions,io:false)||
+                inputs.Approval==Legacy(name,functions,pictures:false)||inputs.Approval==Legacy(name,functions,layout:false))return true;
+        if(inputs.Approval==Legacy(name,legacyValues:true))return true;
+        throw new InvalidDataException("Unrecognised project pack baseline");
+    }
+    static string Legacy(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true,bool captions=true,bool liveCaptions=true)
+    {
+        var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
         pictures&=layout&&!legacyValues;io&=pictures;captions&=io;liveCaptions&=captions;
         var selected=Packages.Value.Take(Folders.Length+(legacyValues?ValuePacks.Length:functions?Functions.Length:0));
         if(captions){
@@ -43,31 +100,36 @@ internal static class ProjectViewPacks
             if(liveCaptions)selected=selected.Where(p=>p.Folder!="run-audio").Append(Packages.Value.Single(p=>p.Folder=="run-audio-v2"));
             if(!functions)selected=selected.Append(Packages.Value.Single(p=>p.Folder=="language"));
         }
+        Write(files,selected.Where(p=>(io||p.Folder is not ("input-output" or "run-audio"))&&
+            (pictures||p.Folder!="render-authoring")),true,layout&&!legacyValues,pictures,io,captions,liveCaptions,captions);
+        return Digest(files);
+    }
+    static void Write(Dictionary<string,byte[]> files,IEnumerable<(Manifest Pack,string Folder,Dictionary<string,byte[]> Files)> selected,
+        bool surface,bool layout,bool pictures,bool io,bool captions,bool liveCaptions,bool language)
+    {
+        var registry=new StringBuilder();
         foreach(var (pack,folder,entries) in selected){
-            if(!io&&folder is "input-output" or "run-audio")continue;
-            if(!pictures&&folder=="render-authoring")continue;
             string dir="packs/"+folder+"/";
             foreach(var (name,bytes) in entries)files.Add(dir+name,bytes);
             registry.Append($"  registry {pack.Namespace} \"{dir}pack.cpack\"; dependency {pack.Namespace} version \"{pack.Version}\";\n");
         }
         string project=Encoding.UTF8.GetString(files[ReconstructionInputs.ProjectFile]);
-        if(captions){
+        if(language){
             var ns=new Parser(project,ReconstructionInputs.ProjectFile).ParseManifest().Namespace;
             registry.Append($"  element ContentLanguage object \"ContentLanguage.celem\"; always {ns}::ContentLanguage;\n");
             files.Add("ContentLanguage.celem",Encoding.UTF8.GetBytes($"object {ns}::ContentLanguage {{ use schema Confectory.Language::Settings; data DefaultContentLanguage = \"ko\"; }}\n"));
         }
         files[ReconstructionInputs.ProjectFile]=Encoding.UTF8.GetBytes(project.Insert(project.LastIndexOf('}'),registry.ToString()));
+        if(!surface)return;
         if(pictures){
             string main=Encoding.UTF8.GetString(files["main.celem"]);
             files["main.celem"]=Encoding.UTF8.GetBytes(main.Insert(main.LastIndexOf('}'),
                 "provide Confectory.RenderAuthoring::Command with Confectory.RenderAuthoring::CommandBody; "));
         }
         string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
-        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout&&!legacyValues,pictures,io,captions,liveCaptions)));
+        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports(layout,pictures,io,captions,liveCaptions)));
     }
-    internal static string Approval(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true,bool captions=true,bool liveCaptions=true){
-        var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
-        Register(files,functions,legacyValues,layout,pictures,io,captions,liveCaptions);
+    static string Digest(Dictionary<string,byte[]> files){
         return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
             path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
     }

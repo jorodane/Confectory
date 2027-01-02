@@ -70,12 +70,60 @@ sealed partial class Scenarios
             await p.Wait(card+"!=null");
             if(fresh){
                 That(!Directory.Exists(source)&&!Directory.Exists(store),"Opening Home created a project");
-                await p.PointerClick(card+".querySelector('summary')");
+                const string toggle="document.querySelector('[data-pack-draft-toggle]')";
                 await p.PointerClick(card+".querySelector('[data-project-packs]')");
-                if(typed||objects||io||empty)await p.PointerClick(card+".querySelector('[data-function-packs]')");
+                await p.Wait(toggle+"?.disabled&&document.querySelectorAll('#home-pack-list button').length===2");
+                async Task Pick(string name)
+                {
+                    await p.PointerClick(UI("home-pack-local"));
+                    await p.Fill(UI("home-pack-search"),"Confectory."+name);
+                    await p.PointerClick(UI("home-pack-submit"));
+                    await p.PointerClick("document.querySelector('[data-pack-name=\"Confectory."+name+"\"]')");
+                    await p.Wait(toggle+"?.getAttribute('aria-pressed')==='false'");
+                    await p.PointerClick(toggle);
+                }
+                if(empty||io){
+                    foreach(string[] ids in new[]{new[]{"Confectory.UIOrder@0.1.0"},new[]{"Confectory.RunSurface@9"},
+                        new[]{"Confectory.Timing@0.1.0","Confectory.Timing@0.1.0"},new[]{"Private.Tools@1"}})
+                        That((await p.Eval("request('/home/open-new',{id:'shared',packs:"+J(ids)+"}).then(()=>false,e=>e.status===409)"))!.GetValue<bool>(),
+                            "Unknown, duplicate or incomplete selection accepted");
+                    await Pick("Timing");
+                    await p.PointerClick(UI("home-pack-star"));
+                    await p.PointerClick(UI("home-pack-favorite"));
+                    await p.Wait(toggle+"?.getAttribute('aria-pressed')==='true'");
+                    await p.PointerClick(toggle);
+                    await p.PointerClick(UI("home-pack-star"));
+                    await p.PointerClick(UI("home-pack-mine"));
+                    That((await p.Eval(UI("home-pack-list")+".childElementCount")).I()==0,"Private pack exposed");
+                }
+                foreach(string pack in new[]{"UIOrder","RunSurface","RenderAuthoring","InputOutput","RunAudio","Language"})await Pick(pack);
+                if(typed||objects||io||empty)await Pick("IntegerOffset");
+                if(typed||objects||io)await Pick("Timing");
+                if(typed||objects){await Pick("IntegerScale");await Pick("ObjectModel");}
+                await p.PointerClick(UI("home-pack-installed"));
+                if(empty||io){
+                    await p.Fill(UI("home-pack-search"),"FrameControl");
+                    await p.PointerClick(UI("home-pack-submit"));
+                    await p.Wait(toggle+"?.disabled&&"+UI("home-pack-detail")+".textContent.includes('RunSurface')");
+                    await p.Capture(Path.Combine(tools.Evidence,"pack-dependency.png"));
+                    await p.Fill(UI("home-pack-search"),"");
+                    await p.PointerClick(UI("home-pack-submit"));
+                    await p.Capture(Path.Combine(tools.Evidence,"pack-selection.png"));
+                }
+                That(!Directory.Exists(source)&&!Directory.Exists(store),"Selection published a draft");
+                await p.PointerClick(UI("home-pack-connect")+".querySelector('[data-open-project]')");
             }
-            await p.PointerClick(card+".querySelector('[data-open-project]')");
+            else await p.PointerClick(card+".querySelector('[data-open-project]')");
             await p.Wait(model+"?.ready===true",60);
+            if(empty||io){
+                var packs=(await p.Eval("request('/home/pack-list?id=shared').then(r=>r.packs.filter(p=>p.registered).map(p=>p.namespace))"))!
+                    .AsArray().Select(v=>v.S()).Order().ToArray();
+                var names=new List<string>{"RuntimeBase","BaseUI","WindowPlacement","UIOrder","FrameControl","RunSurface",
+                    "RenderAuthoring","InputOutput","RunAudio","Language","IntegerOffset","IntegerRange","Build.DotNet"};
+                if(io)names.Add("Timing");
+                That(packs.SequenceEqual(names.Select(x=>"Confectory."+x).Order()),"Different packs than chosen: "+J(packs));
+                Console.WriteLine($"PACK {(fresh?"create":"reopen")} exact {packs.Length} registered, Timing {io}, no IntegerScale");
+            }
             return p;
         }
         await using(var host=await StartHome(config,environment:env))
@@ -113,12 +161,20 @@ sealed partial class Scenarios
                 // Home can observe the revision before the iframe sends its
                 // commit notice. Groups return a receipt to Home. A single
                 // value is committed in the original object document.
-                if(typed)await p.Wait("((r)=>r?.task==="+J(task)+"&&((r.native||r.group)?r.confirmedRevision==="+revision+
+                if(typed||empty&&!native)await p.Wait("((r)=>r?.task==="+J(task)+"&&((r.native||r.group)?r.confirmedRevision==="+revision+
                     ":document.querySelector('iframe[data-project=shared]').contentWindow.eval('documents').get(r.target)?.fields.get(r.field)?.saved.version===r.version+1))("+model+".workerReview)");
                 That(Frames(store).Last().Commit["WorkerOrigin"]!["Helper"].S()=="local-mcp","Lost origin");
                 Console.WriteLine("SCREEN reviewed r"+revision);
             }
             const string stage="workspace_stage_widget";
+            if(empty||io){
+                var calls=(await List())["blankPanel"]!["functions"]!.AsArray();
+                That(calls.Any(f=>f!["id"].S()=="Confectory.IntegerOffset::Apply"&&f["packVersion"].S()=="1")&&
+                    calls.Any(f=>f!["id"].S()=="Confectory.Timing::DelayValue")==io&&
+                    !calls.Any(f=>f!["id"].S().StartsWith("Confectory.IntegerScale::",StringComparison.Ordinal)),
+                    "Helper callable scope differs from selection");
+                Console.WriteLine("PACK stdio MCP callable versions match selection");
+            }
             if(empty){
                 var blank=(await List())["blankPanel"]!;
                 That(blank["emptyDocument"]!.GetValue<bool>(),"Missing empty View");
@@ -308,6 +364,7 @@ sealed partial class Scenarios
                 var edit=new{id=arrayId,field="Initial",version=initial["version"].I(),value=new[]{0,0,20,20}};
                 await client.Tool("workspace_stage",new{scopeId,projectId,changes=new[]{edit with{version=edit.version+1}}},true);
                 await Review(await client.Tool("workspace_stage",new{scopeId,projectId,changes=new[]{edit}}),15,false);
+                await ReviewPanel(p,false);
                 var after=await Build();var timing=host.ViewBuildTiming().Last();
                 That(before.Length>0&&before.SequenceEqual(after)&&timing["compiled"].I()==0&&timing["calls"]!=null&&
                     (timing["calls"]!["link"]?.GetValue<int>()??0)==0,"Array initial edit rebuilt code");

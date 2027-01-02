@@ -1053,26 +1053,9 @@ function card(project){
   const edit=button(homeCatalog.homeCardsAvailable?'공유 카드 설정':'개인 카드 설정',()=>showCardSettings(project));edit.dataset.cardSettings=project.id;edit.disabled=project.creatorLocked||homeCatalog.homeCardsAvailable&&!hostCards?.has(project.id);
   const favorite=button(pref.favorite?'★ 즐겨찾기':'☆ 즐겨찾기',()=>{showCardSettings(project);if(cardSettings?.id===project.id&&!cardSettings.sending){cardSettings.favorite=!pref.favorite;$('home-card-favorite').checked=cardSettings.favorite}});appUI.label(favorite,'즐겨찾기',pref.favorite?'★ ':'☆ ');favorite.disabled=edit.disabled;favorite.dataset.cardFavorite=project.id;
   card.append(head,description,hint,ai,open,edit,favorite);
-  if(project.viewPacks?.length&&!project.available){
-    const packs=document.createElement('details'),summary=document.createElement('summary');
-    const toggle=document.createElement('input'),choice=document.createElement('label'),list=document.createElement('small');
-    toggle.type='checkbox';toggle.dataset.projectPacks=project.id;
-    toggle.checked=!!project.includePacks;toggle.disabled=opening.has(project.id);
-    const show=()=>summary.textContent='프로젝트에 사용할 팩 · '+(toggle.checked?'포함됨':'로컬');
-    const functions=document.createElement('input'),extra=document.createElement('label');
-    functions.type='checkbox';functions.dataset.functionPacks=project.id;
-    functions.checked=!!project.includeFunctions;functions.disabled=toggle.disabled||!toggle.checked;
-    functions.onchange=()=>{project.includeFunctions=functions.checked};
-    extra.append(functions,' 계산과 언어 · 시간 · 객체 · '+project.functionPacks.join(' · '));
-    toggle.onchange=()=>{
-      project.includePacks=toggle.checked;functions.disabled=!toggle.checked;
-      if(!toggle.checked)project.includeFunctions=functions.checked=false;
-      show();
-    };show();
-    choice.append(toggle,' UIOrder + RunSurface · 입력과 화면');
-    list.textContent=project.viewPacks.map(id=>id.replace('Confectory.','')).join(' · ');
-    list.style.cssText='display:block;overflow-wrap:anywhere';
-    packs.append(summary,choice,list,extra);card.insertBefore(packs,open);
+  if(project.creationPacks&&!project.available){
+    const choose=button('프로젝트에 사용할 팩 · '+(2+creationSelection(project).size)+'개',()=>homePacks.choose(project));
+    choose.dataset.projectPacks=project.id;choose.disabled=open.disabled;card.insertBefore(choose,open);
   }
   if(project.template&&!project.available&&!project.creatorLocked&&!editors.has(project.id)){
     const create=button('참고 그림과 만들기…',()=>projectPictures.create(project));
@@ -1466,19 +1449,94 @@ $('global-send').onclick=()=>{
 };
 $('global-approve').onclick=()=>globalCommand('approve',{other:globalState.runtime.prepared.id});
 $('global-cancel').onclick=()=>globalCommand('cancel',{other:globalState.runtime.prepared.id});
+// Roots are private to one unused template. Derive the complete, visible
+// selection each time. Neither bookmarks nor other projects grant membership.
+function creationSelection(project){
+  const selected=new Set(),catalog=project.creationPacks;
+  const add=id=>{
+    if(selected.has(id))return;
+    const pack=catalog.packs.find(p=>p.namespace+'@'+p.version===id);
+    if(!pack)throw Error('필요한 팩 버전을 확인할 수 없습니다. 프로젝트 목록을 새로고침하세요.');
+    selected.add(id);
+    for(const dep of pack.dependencies)add(dep.namespace+'@'+dep.version);
+  };
+  for(const id of project.packRoots||[])add(id);
+  return selected;
+}
+function creationRequest(project){
+  if(!project?.creationPacks||project.available)return {};
+  const packs=[...creationSelection(project)];
+  return packs.length?{packs}:{};
+}
 const homePacks=(()=>{
   const search=$('home-pack-search'),list=$('home-pack-list'),detail=$('home-pack-detail'),notice=$('home-pack-status');
   const sort=$('home-pack-sort'),tabs=['installed','local','favorite','mine'];
   const browser=$('home-packs'),dock=browser.parentNode,after=browser.nextSibling;
-  let manager=null,basis=null;
-  const groups=()=>manager?tabs:tabs.slice(1);
+  let manager=null,basis=null,draft=null;
+  const intro=browser.querySelector('p'),originalIntro=intro.textContent;
+  function choose(project){
+    if(!project.creationPacks||project.available||project.creatorLocked||opening.has(project.id))return;
+    panel(true);draft=project;
+    $('home-pack-installed').hidden=false;$('home-pack-installed').textContent='포함된 팩';
+    intro.textContent=title(project)+' · 프로젝트에 사용할 팩';
+    restore();void refresh(true);
+  }
+  function creationRows(){
+    const catalog=draft.creationPacks,selection=creationSelection(draft);
+    const selected=[catalog.project,catalog.build,...catalog.packs.filter(p=>selection.has(p.namespace+'@'+p.version))];
+    return [catalog.project,catalog.build,...catalog.packs].map(meta=>{
+      const name=meta.namespace,version=meta.version,id=name+'@'+version;
+      const fixed=meta===catalog.project||meta===catalog.build;
+      const parents=selected.filter(p=>p.dependencies.some(dep=>dep.namespace===name&&dep.version===version));
+      const used=fixed||selection.has(id);
+      return {key:JSON.stringify([meta===catalog.project?draft.id:null,'embedded',id]),id,name,version,meta,project:draft,
+        registered:true,kind:'embedded',entries:[],fixed,used,parents,label:title(draft),description:meta.description,
+        usage:fixed?'기본 포함':used?parents.length?'의존성으로 포함':'포함됨':'로컬'};
+    });
+  }
+  function creationInfo(){
+    const connect=$('home-pack-connect'),catalog=draft.creationPacks;
+    const selected=rows.filter(r=>r.kind==='embedded'&&r.used);
+    const missing=names=>names.filter(n=>!selected.some(r=>r.name===n)).map(n=>n.replace(/^Confectory\./,''));
+    const surface=missing(catalog.surface),media=missing(catalog.media);
+    const text=document.createElement('small');
+    text.textContent=selected.length+'개 포함 · '+(surface.length?'독립 화면에 필요 · '+surface.join(', '):
+      media.length?'독립 화면 사용 가능 · 빈 UI와 소리 연결에 필요 · '+media.join(', '):'독립 화면 · 빈 UI · 소리 연결 가능');
+    const project=draft;
+    const create=button('프로젝트 생성',()=>openProject(project.id));
+    create.dataset.openProject=project.id;create.disabled=opening.has(project.id);
+    connect.replaceChildren(text,create);
+  }
+  function inspectCreation(row){
+    if(row.kind!=='embedded'){
+      detail.append('이 팩은 원본 프로젝트에만 등록돼 있습니다. 새 프로젝트에서 사용하려면 생성 후 프로젝트 설정의 팩에서 별도로 등록하세요.');
+      return;
+    }
+    const deps=row.meta.dependencies.map(p=>p.namespace+' '+p.version);
+    const needed=row.parents.map(p=>p.namespace);
+    const facts=document.createElement('p');
+    facts.textContent=[row.meta.declarations.map(k=>k.kind+' '+k.count).join(', '),
+      deps.length?'함께 포함 · '+deps.join(', '):'',needed.length?'필요한 곳 · '+needed.join(', '):'',
+      row.meta.targetProviders.length?'타깃 · '+draft.creationPacks.targets.join(', '):''].filter(Boolean).join(' · ');
+    const toggle=button(row.fixed?'기본 포함':needed.length?'의존성으로 포함':row.used?'포함 해제':'프로젝트에 포함',()=>{
+      if(!draft||!rows.includes(row)||toggle.disabled)return;
+      const roots=draft.packRoots??=new Set();
+      if(row.used)roots.delete(row.id);else roots.add(row.id);
+      rows=[...creationRows(),...rows.filter(r=>r.kind!=='embedded')];
+      reconcile();render();($('home-pack-detail').querySelector('[data-pack-draft-toggle]')||$('home-pack-installed')).focus();
+    });
+    toggle.dataset.packDraftToggle='';toggle.disabled=row.fixed||!!needed.length||opening.has(draft.id);
+    toggle.setAttribute('aria-pressed',String(row.used));
+    detail.append(facts,toggle);
+  }
+  const groups=()=>manager||draft?tabs:tabs.slice(1);
   // The same browser moves between Home and the current project's settings.
   // Keep only navigation hints per scope. Re-read rights and documents on every mount.
   function leave(){
     ++epoch;rows=[];loading=false;list.replaceChildren();inspect();notice.textContent='';
     $('home-pack-connect').replaceChildren();browser.hidden=true;
     if(manager)dock.insertBefore(browser,after);
-    clearFile();manager=basis=null;$('home-pack-installed').hidden=true;
+    clearFile();manager=basis=draft=null;intro.textContent=originalIntro;$('home-pack-installed').textContent='설치됨';$('home-pack-installed').hidden=true;
   }
   function manage(editor){
     const settings=editor.settings;
@@ -1496,7 +1554,7 @@ const homePacks=(()=>{
   let group='local',rows=[],epoch=0,loading=false,storageKey;
   // Only navigation hints survive a reload of this tab. Never restore pack data or rights.
   function restore(){
-    const key=manager?'confectory-project-packs-v1:'+JSON.stringify([homeCatalog.key,manager.id]):'confectory-home-packs-v1:'+homeCatalog.key;
+    const key=draft?'confectory-create-packs-v1:'+JSON.stringify([homeCatalog.key,draft.id]):manager?'confectory-project-packs-v1:'+JSON.stringify([homeCatalog.key,manager.id]):'confectory-home-packs-v1:'+homeCatalog.key;
     if(storageKey!==key){
       storageKey=key;
       for(const name of Object.keys(views))delete views[name];
@@ -1523,7 +1581,8 @@ const homePacks=(()=>{
     try{return row.registered&&localStorage.getItem(bookmarkKey(row))==='1'}catch{return false}
   }
   function belongs(row,name){
-    if(name==='installed')return row.registered&&row.used;
+    if(name==='installed')return row.registered&&row.used&&(!draft||row.kind==='embedded');
+    if(draft&&row.kind==='embedded'&&name!=='favorite')return name==='local'&&row.meta!==draft.creationPacks.project;
     if(name==='favorite')return starred(row);
     if(row.kind==='view')return name==='mine';
     return name==='local'||row.entries.length||row.anchor;
@@ -1592,7 +1651,8 @@ const homePacks=(()=>{
     const ticket=++epoch;
     action.disabled=true;
     let current;
-    try{current=(await collect(row.project,row.editor)).find(r=>r.key===row.key)}catch{}
+    if(row.kind==='embedded')current=rows.find(r=>r.key===row.key);
+    else try{current=(await collect(row.project,row.editor)).find(r=>r.key===row.key)}catch{}
     if(ticket!==epoch||!action.isConnected){action.disabled=false;return}
     if(!current?.registered||current.configuration!==row.configuration||current.version!==row.version){
       await refresh();return;
@@ -1709,7 +1769,8 @@ const homePacks=(()=>{
     heading.textContent=row.name+' · '+row.label;
     info.textContent=[row.usage,row.description].filter(Boolean).join(' · ');
     detail.append(heading,info);
-    if(row.view){
+    if(draft)inspectCreation(row);
+    else if(row.view){
       const save=button('로컬 저장',async()=>{
         const ticket=++epoch;save.disabled=true;
         try{
@@ -1728,7 +1789,7 @@ const homePacks=(()=>{
       return;
     }
     const meta=row.meta;
-    if(meta){
+    if(!draft&&meta){
       const facts=document.createElement('p');
       facts.textContent=[
         meta.sourceDigest?'승인된 로컬 복사본':'승인된 최초 등록',
@@ -1740,13 +1801,14 @@ const homePacks=(()=>{
       ].filter(Boolean).join(' · ');
       detail.append(facts);
     }
-    if(group!=='mine'&&row.registered){
+    if(group!=='mine'&&row.registered&&(!draft||row.kind==='embedded')){
       const marked=starred(row);
       const star=button(marked?'★ 즐겨찾기 해제':'☆ 즐겨찾기 추가',()=>toggleFavorite(row,star,marked));
       star.id='home-pack-star';star.setAttribute('aria-pressed',String(marked));
       star.title='이 브라우저의 개인 목록만 변경합니다.';
       detail.append(star);
     }
+    if(draft)return;
     if(row.anchor){
       const create=button('첫 스키마와 객체 만들기',()=>edit(row,null,create));
       create.id='home-pack-first';
@@ -1797,6 +1859,7 @@ const homePacks=(()=>{
   function render(focus=false){
     clearFile();
     if(loading){rememberView();return}
+    if(draft)creationInfo();
     if(manager&&group==='local'&&rows.canInstall)localFile(manager);
     const view=views[group],query=view.query.trim().toLocaleLowerCase();
     const matches=rows.filter(r=>belongs(r,group)&&
@@ -1815,7 +1878,7 @@ const homePacks=(()=>{
         view.key=row.key;render(true);
       });
       b.dataset.packProject=row.project.id;b.dataset.packKind=row.kind;b.dataset.packName=row.name;
-      if(manager&&row.meta){
+      if((manager||draft)&&row.meta){
         b.dataset.pack=row.name;
         b.textContent=row.name+' · v'+row.version+' · '+row.usage+(row.managed?' · 관리 팩':'');
       }
@@ -1825,7 +1888,9 @@ const homePacks=(()=>{
     $('home-pack-page').textContent=(view.page+1)+' / '+pages;
     $('home-pack-prev').disabled=view.page===0;$('home-pack-next').disabled=view.page+1>=pages;
     notice.textContent=view.key!==null&&!chosen?'이전 선택을 확인할 수 없습니다. 팩을 다시 선택하세요.':matches.length?matches.length+'개':'검색 결과가 없습니다.';
-    if(group==='favorite'&&!query&&!matches.length)notice.textContent='열린 프로젝트에서 확인한 즐겨찾기가 없습니다. 로컬에서 등록된 팩을 선택해 추가하세요.';
+    if(draft&&!query&&!matches.length&&group==='mine')notice.textContent='열린 프로젝트에서 확인된 내 팩이 없습니다.';
+    if(draft&&!query&&!matches.length&&group==='favorite')notice.textContent='로컬에서 팩을 선택해 개인 즐겨찾기에 추가하세요.';
+    else if(group==='favorite'&&!query&&!matches.length)notice.textContent='열린 프로젝트에서 확인한 즐겨찾기가 없습니다. 로컬에서 등록된 팩을 선택해 추가하세요.';
     if(query)notice.textContent+=' · 적용한 검색어 “'+view.query.trim()+'”';
     inspect(chosen);rememberView();
     if(focus&&!chosen)search.focus();
@@ -1836,7 +1901,7 @@ const homePacks=(()=>{
     $('home-pack-prev').disabled=$('home-pack-next').disabled=true;
     notice.textContent='팩 확인 중…';
     const connect=$('home-pack-connect');connect.replaceChildren();
-    for(const p of projects)if(!p.template&&!editors.has(p.id)){
+    for(const p of projects)if(!draft&&!p.template&&!editors.has(p.id)){
       const b=button(title(p)+' 열기',()=>openProject(p.id,true));b.dataset.packConnect=p.id;connect.append(b);
     }
     const fetched=[];let failed=false;
@@ -1846,12 +1911,13 @@ const homePacks=(()=>{
       try{const packs=await collect(p,editor);fetched.push(...packs);if(manager)fetched.canInstall=packs.canInstall}catch{failed=true}
       if(ticket!==epoch)return;
     }
-    rows=fetched;loading=false;reconcile();render(focus);
+    rows=draft?[...creationRows(),...fetched.filter(row=>row.kind==='view'||row.registered&&(row.anchor||row.entries.length||starred(row)))]:fetched;
+    loading=false;reconcile();render(focus);
     if(failed)notice.textContent+=' 연결을 확인할 수 없는 프로젝트는 제외했습니다.';
   }
-  function open(focus=false){restore();panel(true);if(!focus)search.focus();void refresh(focus)}
+  function open(focus=false){panel(true);restore();if(!focus)search.focus();void refresh(focus)}
   $('home-packs-tab').onclick=()=>open();
-  $('home-projects-tab').onclick=()=>panel(false);
+  $('home-projects-tab').onclick=()=>{panel(false);renderCatalog()};
   $('home-pack-return').onclick=()=>{showHome();open(true)};
   $('home-pack-refresh').onclick=()=>refresh();
   // Changes during a fetch apply to the pending list. A pending edit must not open afterwards.
@@ -1893,7 +1959,7 @@ const homePacks=(()=>{
     rememberView();
     if(!browser.hidden)void refresh();
   }
-  return {close:()=>panel(false),open,forget,manage,leaveProject:()=>{if(manager)leave()}};
+  return {close:()=>panel(false),open,choose,updated:()=>draft?refresh():open(true),forget,manage,leaveProject:()=>{if(manager)leave()}};
 })();
 function placeProjectMenu(){
   const menu=$('project-menu');
@@ -2074,8 +2140,8 @@ async function openProject(id,fromPacks=false){
   const project=homeCatalog.projects.find(p=>p.id===id);if(!project)return;
   opening.add(id);renderCatalog();status('프로젝트 확인 중…');
   try{
-    const creating=project.template&&!project.available&&project.viewPacks?.length;
-    const result=await request(creating?'/home/open-new':'/home/open',{id,...(creating&&project.includePacks?{packs:project.includeFunctions?project.viewPacks.concat(project.functionPacks):project.viewPacks}:{})});
+    const creating=project.template&&!project.available&&project.creationPacks;
+    const result=await request(creating?'/home/open-new':'/home/open',{id,...creationRequest(project)});
     const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
     const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
     frame.onload=()=>{
@@ -2535,7 +2601,7 @@ const projectPictures=(()=>{
     try{
       if(mode==='create'){
         const project=homeCatalog.projects.find(item=>item.id===id);
-        await request('/home/open-new',{id,...(project?.includePacks?{packs:project.includeFunctions?project.viewPacks.concat(project.functionPacks):project.viewPacks}:{})});project.available=true;created=true;
+        await request('/home/open-new',{id,...creationRequest(project)});project.available=true;created=true;
       }
       const command=resourceId();
       if(item)await request(path+'/import',{id,revision,command,item});
@@ -8105,7 +8171,7 @@ async function requestRun(execute,{context=null,interactiveStage=false,runtimeEx
 }
 async function connectHome(credential,project=null){
   $('home-connect').disabled=true;homeToken=credential;
-  try{homeCatalog=await request('/home/catalog');loadChatLayout();conversationLayout.hidden=false;await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.viewPacks?.length)await openProject(project)}
+  try{homeCatalog=await request('/home/catalog');loadChatLayout();conversationLayout.hidden=false;await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.creationPacks)await openProject(project)}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
 }
 $('home-connect').onclick=()=>connectHome($('home-token').value);
@@ -8365,7 +8431,7 @@ window.addEventListener('message',async event=>{
     else if(!panel.open)panel.tab='chat';
     if(!editor.ready)forgetResourceAccess(editor);
     if(selected===editor.id&&editor.settingsOpen)homePacks.manage(editor);
-    if(editor.ready&&!$('catalog').hidden&&!$('home-packs').hidden)homePacks.open(true);
+    if(editor.ready&&!$('catalog').hidden&&!$('home-packs').hidden)homePacks.updated();
     if(editor.returnHome){
       editor.returnHome=false;
       if(editor.ready&&selected===editor.id)showHome();

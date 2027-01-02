@@ -176,42 +176,29 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 if(!unlocked)throw new InvalidOperationException("Creator proof required");
                 if(requireNew&&(project.TemplateName is null||state is not null||Exists(project.Store)))
                     throw new InvalidOperationException("New template required");
-                bool functions=packs!=null&&packs.SequenceEqual(ProjectViewPacks.Contracts.Concat(ProjectViewPacks.Optional));
-                if(packs!=null&&(!OffersViewPacks||!requireNew||!functions&&!packs.SequenceEqual(ProjectViewPacks.Contracts)))
-                    throw new InvalidOperationException("Exact embedded pack selection required");
-                return OpenCore(viewPacks:packs!=null,includeFunctions:functions);
+                if(packs!=null&&(!OffersViewPacks||!requireNew))
+                    throw new InvalidOperationException("Only new project slots can select packs");
+                return OpenCore(packs:packs);
             }
         }
-        TargetCollaborationProbe OpenCore(bool? expectedNew=null,bool viewPacks=false,bool includeFunctions=false)
+        TargetCollaborationProbe OpenCore(bool? expectedNew=null,string[]? packs=null)
         {
                 if(state is not null)return state;
                 bool create=!Exists(project.Store);
                 if(expectedNew.HasValue&&expectedNew.Value!=create)
                     throw new InvalidOperationException("Wrong template store mode");
-                var alternate=OffersViewPacks&&(viewPacks||!create)?ProjectViewPacks.Approval(project.TemplateName!,includeFunctions):null;
-                var extended=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true):null;
-                // Reconstruct the previous signed pack set exactly, without upgrading an existing project.
-                var firstTracks=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,liveCaptions:false):null;
-                var firstTrackFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,liveCaptions:false):null;
-                var originalIO=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,captions:false):null;
-                var originalFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,captions:false):null;
-                var picturesOnly=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,io:false):null;
-                var pictureFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,io:false):null;
-                var layoutOnly=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,pictures:false):null;
-                var layoutFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,pictures:false):null;
-                var fixedView=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,layout:false):null;
-                var fixedFunctions=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,true,layout:false):null;
-                var previous=OffersViewPacks&&!create?ProjectViewPacks.Approval(project.TemplateName!,legacyValues:true):null;
+                string? template=OffersViewPacks?project.TemplateName:null;
+                var alternate=packs==null?null:ProjectViewPacks.Approval(template!,packs);
                 byte[]? baseline=null;
                 if(create)
                 {
-                    if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name,viewPacks:viewPacks,includeFunctions:includeFunctions);
+                    if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name,packs:packs);
                     string file=project.ProjectFile??Path.Combine(project.Root,ReconstructionInputs.ProjectFile);
                     baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:alternate??approval,authored:!project.ClosedDataOnly,
                         objectSchema:project.ClosedDataOnly?ObjectCreationSpec.DataScope:ObjectCreationSpec.MultiScope,managedPacks:project.ManagedPacks,managedAuthoring:project.ManagedAuthoring);
                     if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator,project.ClosedDataOnly);
                 }
-                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,viewApprovals:new[]{alternate,extended,previous,fixedView,fixedFunctions,layoutOnly,layoutFunctions,picturesOnly,pictureFunctions,originalIO,originalFunctions,firstTracks,firstTrackFunctions}.OfType<string>().ToArray());
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,packTemplate:template);
                 state.SetPackPolicy(project.AllowWidgetPackApproval?(project.WidgetPackCandidates??[project.ConfigurationPack!]):[],project.LocalPacks?.Length>0?project.ConfigurationPack:null);
                 if(project.ProjectionMaintenance)state.EnableLocalProjectionMaintenance();
                 return state;
@@ -2187,7 +2174,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapGet("/run-output.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","run-output.js"),"text/javascript"));
         app.MapGet("/press-input.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","press-input.js"),"text/javascript"));
         app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,globalHelpersAvailable=home.globalHelperRoot is not null,homeCardsAvailable=home.homeCardsRoot is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
-            functionPacks=slot.OffersViewPacks&&slot.Unlocked&&!Exists(slot.Project.Store)?ProjectViewPacks.Optional:null,viewPacks=slot.OffersViewPacks&&slot.Unlocked&&!Exists(slot.Project.Store)?ProjectViewPacks.Contracts:null,template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
+            creationPacks=slot.OffersViewPacks&&slot.Unlocked&&!Exists(slot.Project.Store)?ProjectViewPacks.Catalog(slot.Project.TemplateName!):null,template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
         app.MapGet("/home/cards",(HttpContext c)=>home.Access(c,home.ReadCards));
         app.MapPost("/home/cards/move",(HttpContext c,HomeCardLedger.MoveRequest request)=>home.Access(c,()=>home.MoveFavorite(request)));
         app.MapPost("/home/reveal-folder",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.RevealFolder(request)));
