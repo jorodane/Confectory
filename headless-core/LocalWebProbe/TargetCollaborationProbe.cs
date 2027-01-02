@@ -2255,6 +2255,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             {
                 var destination=saved.Value.GetProperty("$ref").GetString()!;
                 var edit=target.FieldId=="Action"&&WidgetOwner(session.Role);
+                if(target.FieldId=="Panel"&&Widgets?.NestedOnly==true&&WidgetOwner(session.Role)&&MayWrite(session,target))
+                    return (object)new {saved.Version,saved.Value,field.Type,canWrite=true,
+                        choices=GameParents(input.Id,session.Role),referenceSchema=WidgetLayouts.Panel,graph=(object?)null};
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=edit,
                     choices=edit?functions.WidgetActions(input.Id).Where(session.Role.Read.Contains).ToArray():new[]{destination},
                     referenceSchema=target.FieldId=="Panel"?WidgetLayouts.Panel:functions.Navigation(saved.Value)!=null?"화면 이동":functions.RequiresBinding(input.Id)?saved.Value.GetProperty("signature").GetString():"("+functions.ValueType(input.Id)+") -> "+functions.ValueType(input.Id),graph=(object?)null};
@@ -2520,7 +2523,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 typedData?.EffectiveProjection(target,field,journal,saved).Value??saved.Value;
             if(value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("$ref",out var reference)&&reference.GetString() is { } parent&&selected.Contains(parent))
                 links.Add(new{panel=parent,control=id});
-            if(Widgets!=null&&field is {Writable:true,ReferenceSchema:WidgetLayouts.Panel})
+            if(Widgets?.NestedOnly==true&&WidgetOwner(session.Role)&&MayWrite(session,target))
+                newParents[id]=GameParents(id,session.Role);
+            else if(Widgets!=null&&field is {Writable:true,ReferenceSchema:WidgetLayouts.Panel})
                 newParents[id]=Widgets.ParentChoices(target).Where(Visible).Order(StringComparer.Ordinal).ToArray();
             if(links.Count>64)return Results.Json(new{error="Selected layout hierarchy exceeds local view budget"},statusCode:413);
         }
@@ -2551,7 +2556,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             buttonActions=choose&&creation?.FixedView(WidgetLayouts.Button,journal)!=null?
                 Widgets!.ButtonActions.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             buttonParents=choose?Widgets!.ButtonParents.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
-            documentAuthoring=choose&&creation?.FixedView(WidgetLayouts.Panel,journal)!=null,
+            documentAuthoring=choose&&Widgets!.NestedOnly==false&&creation?.FixedView(WidgetLayouts.Panel,journal)!=null,
+            containerAuthoring=choose&&creation?.FixedView(WidgetLayouts.Panel,journal)!=null,
             embedAuthoring=choose&&creation?.FixedView(WidgetLayouts.Embed,journal)!=null,
             firstDecorationId=Widgets?.FirstDecorationId??1,
             imageAuthoring=choose&&creation?.FixedView(WidgetLayouts.Image,journal)!=null,
@@ -4472,6 +4478,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     object? Graph(RevisionTarget target, JsonElement value) =>blueprints.Graph(target,journal) is { } graph?presentation.ProjectGraph(target.ObjectId,functions?.DocumentGraph(graph)??graph,journal):null;
     long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
+    string[] GameParents(string id,Role role){
+        if(Widgets?.NestedOnly!=true||functions?.ButtonPage(id) is not {} screen)return [];
+        return Widgets.ButtonParents.Where(parent=>role.Read.Contains(parent)&&CatalogContains(parent)&&
+            Widgets.ScreenRoot(parent,t=>journal.Get(t).Value)==screen).Order(StringComparer.Ordinal).ToArray();
+    }
     bool Valid(RevisionTarget target,JsonElement value) =>
         functions?.GameObject(target.ObjectId)==true?functions.WidgetValue(target,value):
         PrivateOwnerStructure.IsValue(target)?functions?.PrivateSlots?.Structure.ValidValue(target,value)==true:

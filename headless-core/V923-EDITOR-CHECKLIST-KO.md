@@ -709,6 +709,14 @@ v923 원본 `blueprint.js` 2635~2663의 구현·노드 경로와 `app.js` 5562~5
 - 배치 저장은 기존 선언 예약과 대상 투표를 거친다. [WidgetCopies](LocalWebProbe/WidgetCopies.cs)는 같은 리비전에서 이전 부모의 검증을 마친 뒤 표준 생성 계약으로 각 자식을 검사한다. 실패하면 임시 등록을 해제하며 프로젝트에는 아무것도 추가하지 않는다. 확정한 묶음은 마지막 본인 리비전에서만 [제거와 복원](LocalWebProbe/WidgetRemoval.cs)으로 전체 Undo와 Redo가 가능하다. 한 번에 최대 32개다.
 - [widget-drafts](NativeAcceptance/WidgetDrafts.cs)에서 일반 Home과 편집자 브라우저를 함께 연다. 세로 박스와 버튼 네 쌍 중 세 쌍만 저장하고 r1 → 전체 Undo r2 → 동일 ID 복원 r3 → 글자 변경 r4를 확인한다. 재시작 후 독립 Play에서 왼쪽, 가운데, 오른쪽을 차례로 눌러 활성 색상과 실제 카운터를 비교한다. 같은 호스트에서 r3과 r4의 런타임 DLL 해시를 대조하고 컴파일과 링크가 없는지 확인한다.
 
+## b3abe013 이후 · I02 실행 화면 안의 중첩 UIOrder 배치
+
+- v923 `dist/io-editor.js` 316~329, 1143~1153, 2134의 가시 영역·포인터 선택·하위 복제를 대조했다. Chromium에서 세로 박스 → 가로 박스 → 버튼을 만들고 복제하면 두 번째 계층도 세 항목이 된다. 원본의 `dist/style.css` 6323은 일반 컨테이너의 넘침을 허용한다. 현행 [UIOrder](../packs/ui-order/README.md)의 실행 계약은 부모 경계에서 자른다. 이번 작업은 제품 미리보기와 실행 모두 후자를 유지한다.
+- [배치 문서](LocalWebProbe/wwwroot/target-collaboration.html)에서 현재 팩의 CanvasLayout 계약이 확인된 실행 화면은 하위 컨테이너를 만들 수 있다. 새 화면은 기존 화면 선언을 거친다. 등록한 버튼은 같은 화면에 확정된 부모만 선택할 수 있다. 임의의 미등록 부모로 실행 연결을 옮기지 않는다. 부모를 바꿔도 입력·소리·상태는 원래 화면에 귀속된다. [음성 문맥](LocalWebProbe/SpokenCaptions.cs)과 [복원](LocalWebProbe/McpWidgetLifetime.cs)도 같은 소유 관계를 확인한다.
+- [실행 배치](LocalWebProbe/WidgetPlacement.cs)는 확정된 부모 관계에서 각 화면의 컨테이너와 그림을 골라 기존 배치 값으로 공급한다. UIOrder의 Arrange 결과에서 그리기 순서와 입력용 영역을 구별한다. 투명한 그림 뒤 버튼의 판정은 기존 Hit를 그대로 사용한다. 스크롤 위치를 움직이는 실행 입력과 EmbeddedLayout의 독립 원본 합성은 이 실행 경로에 포함하지 않았다.
+- [first-image-view](NativeAcceptance/FirstImageView.cs)는 세로·가로·캔버스와 그림을 한 번에 저장한다. 버튼 부모와 그림 자료·위치 변경을 함께 되돌리고 다시 저장한 뒤 분리된 Play에서 경계 양쪽 픽셀과 포인터·키 입력을 확인한다.
+- 남은 차이로 일반 UI의 ButtonLayout.Action은 팩의 Activate 공급자에 연결되지만 실행 화면의 입력은 승인된 함수 호출과 상태 핀을 가진다. 복제된 컨테이너에 서로 다른 등록 버튼을 각각 배치할 수 있다. 기존 실행 연결과 단축키 일체를 일반 위젯 복제에서 자동 생성하지 않는다.
+
 ## cf251f6 이후 · I02 빈 프로젝트 실행 화면의 그림 초안
 
 - v923 `dist/io-editor.js`의 위젯 추가와 `duplicateWidget`을 Chromium에서 확인했다. 저장 전 자식이 있는 세로 박스를 복제하고 사본의 글자를 고쳐 임시 저장한 뒤 다시 열었다. 실행 화면은 새 CanvasLayout을 선언할 수 없어도 ImageLayout을 제공한다. 그 경우 제품에서 그림만 즉시 저장되어 같은 초안 편집이 끊어졌다.

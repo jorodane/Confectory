@@ -22,11 +22,20 @@ internal sealed partial class FunctionCreation
             roots.Add(root);
             controls.Add("new string[]{"+string.Join(",",ids.Select(id=>JsonSerializer.Serialize(id)))+"}");
             numbers.AddRange(ids.Select(id=>read(id,"Id").GetInt32()));
-            // Reuse the ordinary layout declarations and their confirmed
-            // fields. An image belongs to one canvas and never owns a call.
+            // Project the active screen's ownership tree, never the other
+            // pages, viewport, archived rows or reusable source documents.
+            var panels=new HashSet<string>(StringComparer.Ordinal){root};
+            if(GameWidgets?.NestedOnly==true)
+                foreach(var child in GameWidgets.ButtonParents)
+                    if(GameWidgets.ScreenRoot(child,t=>read(t.ObjectId,t.FieldId))==root)panels.Add(child);
+            var parentIds=panels.Select(id=>read(id,"Id").GetInt32()).ToHashSet();
             var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value==WidgetLayouts.Image&&
-                read(pair.Key,"ParentId").GetInt32()==read(root,"Id").GetInt32()).Select(p=>p.Key).Order(StringComparer.Ordinal):Enumerable.Empty<string>();
-            string payload=JsonSerializer.Serialize(ids.Prepend(root).Concat(leaves).Select<string,object>(id=>{
+                parentIds.Contains(read(pair.Key,"ParentId").GetInt32())).Select(p=>p.Key):Enumerable.Empty<string>();
+            if(ids.Any(id=>!panels.Contains(read(id,"Panel").GetProperty("$ref").GetString()!)))
+                throw new InvalidDataException("Button placement escaped its screen");
+            string payload=JsonSerializer.Serialize(panels.Order(StringComparer.Ordinal).Concat(ids).Concat(leaves.Order(StringComparer.Ordinal)).Select<string,object>(id=>{
+                if(id!=root&&WidgetSchemas[id]==WidgetLayouts.Panel)
+                    return new{id,typedData=referenceTypes!.ProjectContainer(id,read)};
                 if(WidgetSchemas[id]==WidgetLayouts.Image){
                     var data=referenceTypes!.ProjectImage(id,read);
                     return new{id,typedData=data,typedDataContracts=new{Id=new{origin=WidgetLayouts.Image}}};
@@ -47,6 +56,7 @@ internal sealed partial class FunctionCreation
         string[][] controls={ {{string.Join(",",controls)}} };
         int[] numbers={ {{string.Join(",",numbers)}} };
         string[] scenes={ {{string.Join(",",layouts)}} };
+        var panelsByPage=Array.ConvertAll(roots,root=>new[]{root});
         {{(pictures?PictureRenderer:"")}}
         int lastPage=-1,lastWidth=0,lastHeight=0;
         string snapshot="";
@@ -73,13 +83,16 @@ internal sealed partial class FunctionCreation
         }
         void Draw(){
             if(page!=lastPage||w!=lastWidth||h!=lastHeight){
-                snapshot=calls.Arrange.Invoke(scenes[page],new[]{w,h},new[]{roots[page]},controls[page]);
+                snapshot=calls.Arrange.Invoke(scenes[page],new[]{w,h},panelsByPage[page],controls[page]);
                 lastPage=page;lastWidth=w;lastHeight=h;
             }
             if(scratch.Length!=checked(w*h))scratch=new int[w*h];
             Array.Fill(scratch,unchecked((int)0xff312412));
             using var frame=System.Text.Json.JsonDocument.Parse(snapshot);
-            foreach(var window in frame.RootElement.GetProperty("windows").EnumerateArray())
+            // Transparent artwork follows UIOrder's paint order. Hit keeps
+            // its own clipped window masks, including higher siblings.
+            var layers=frame.RootElement.TryGetProperty("paint",out var paint)?paint:frame.RootElement.GetProperty("windows");
+            foreach(var window in layers.EnumerateArray())
             foreach(var control in window.GetProperty("controls").EnumerateArray()){
                 int i=Index(control.GetProperty("id").GetInt32());
                 {{(pictures?"bool decoration=!control.GetProperty(\"input\").GetBoolean();if(decoration!=(i<0))":"if(i<0)")}}throw new InvalidOperationException("Unlinked control");

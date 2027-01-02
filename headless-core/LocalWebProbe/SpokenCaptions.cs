@@ -151,7 +151,11 @@ internal sealed partial class FunctionCreation
         foreach(string button in buttons){
             var page=AllPages().Single(p=>PageButtons(p).Any(b=>Control(p,b)==button));
             var owner=Root(page);
-            if(read(button,"Panel").GetProperty("$ref").GetString()!=owner)throw new InvalidDataException("Wrong sound receiver");
+            // Placement may be nested. Speech belongs to the declaring screen,
+            // never the immediate container or an unrelated page.
+            string parent=read(button,"Panel").GetProperty("$ref").GetString()!;
+            if(GameWidgets!.ScreenRoot(parent,t=>read(t.ObjectId,t.FieldId))!=owner)
+                throw new InvalidDataException("Wrong sound receiver");
             // Use the same expressions that ResolveCall validated for the actual
             // call. A live reference supplier is retained by Core per run.
             foreach(var pin in Pins(read(button,"Action"))){

@@ -355,13 +355,15 @@ sealed partial class Scenarios
             if(io)await PlayIO(game,Verify,actors);
             else if(pictures){
                 await game.Capture(Path.Combine(tools.Evidence,"picture-play.png"));
-                var colors=(await game.Eval("(()=>{const ctx=canvas.getContext('2d');return [93,112,130,155].map(x=>[...ctx.getImageData(x,106,1,1).data].join(',')).join('|')})()")).S();
+                var colors=(await game.Eval("(()=>{const ctx=canvas.getContext('2d');return [93,112,130,155,169,170].map(x=>[...ctx.getImageData(x,106,1,1).data].join(',')).join('|')})()")).S();
                 Console.WriteLine("IMAGE pixels "+colors);
-                That(colors=="127,128,0,255|0,255,0,255|255,0,0,255|43,84,120,255","Wrong image, layer, alpha or bounds");
+                That(colors=="127,128,0,255|0,255,0,255|255,0,0,255|43,84,120,255|43,84,120,255|18,36,49,255","Wrong image, layer, alpha or bounds");
                 var rect=await game.Eval("canvas.getBoundingClientRect().toJSON()");
+                await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*181/640,rect["y"].D()+rect["height"].D()*106/360);
+                await game.Wait("job.frame.inputAck===1&&!job.frame.inputPending");
                 await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*112/640,rect["y"].D()+rect["height"].D()*106/360);
-                await Verify(1,"Energy = 7");
-                await game.KeyPress("Enter","Enter",13);await Verify(2,"Energy = 11");
+                await Verify(2,"Energy = 7");
+                await game.KeyPress("Enter","Enter",13);await Verify(3,"Energy = 11");
             }else{
             await game.KeyPress("Enter","Enter",13);
             await Verify(1,live?"[Detail] = 12":objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");

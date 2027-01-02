@@ -39,15 +39,32 @@ sealed partial class Scenarios
         await Click("#layout-open");
         await page.Wait(In("uiCatalog.root==="+J(root)+"&&!layoutState.loading"));
         Console.WriteLine("IMAGE authoring "+await page.Eval(In("[layoutState.imageAuthoring,schemaEditBootstrap.has(imageLayoutSchema),layoutState.pictureOwner,layoutState.firstDecorationId]")));
+        // The live screen is the root. Its children use the standard UIOrder
+        // picker, tree and ordinary declaration transaction.
+        async Task<string> Container(string kind,string name,int count){
+            await page.Wait(In("!layoutState.loading&&!layoutState.scheduled&&layoutState.containerAuthoring"));
+            await Click("#layout-add");await Click("[data-widget-choice="+kind+"]");
+            await page.Fill(El("[data-panel-name]"),name);await Click("[data-panel-create]");
+            await page.Wait(In("pendingWidgets.size==="+count+"&&widgetDrafts.safe()&&!layoutState.scheduled"));
+            return (await page.Eval(In("[...pendingWidgets.keys()].at(-1)"))).S();
+        }
+        string stack=await Container("column","Stack",1);
+        string Property(string id,string key)=>El("[data-layout-properties='"+id+"'] [data-layout-field='"+key+"']");
+        // Centre anchor and pivot. Bounds in the 640 x 360 viewport are
+        // (0, 0, 170, 148), clipping the 192-wide live button on two axes.
+        foreach(var (key,value) in new[]{("Width","170"),("Height","148"),("X","-235"),("Y","-106")})
+            await page.Fill(Property(stack,key),value);
+        await Container("row","Line",2);
+        string canvas=await Container("canvas","Slot",3);
         await Click("#layout-add");await Click("[data-widget-choice=image]");
         await page.Fill(El("[data-image-name]"),"Layer");
         await Click("[data-image-create]");
-        await page.Wait(In("pendingWidgets.size===1&&widgetDrafts.safe()&&document.activeElement.hasAttribute('data-widget-move')"));
+        await page.Wait(In("pendingWidgets.size===4&&widgetDrafts.safe()&&document.activeElement.hasAttribute('data-widget-move')"));
         await page.KeyPress("d","KeyD",68,2);
-        await page.Wait(In("pendingWidgets.size===2&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
         That(Frames(store).Count==2,"An unregistered picture or its copy was published");
         await page.KeyPress("z","KeyZ",90,2);
-        await page.Wait(In("pendingWidgets.size===1&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        await page.Wait(In("pendingWidgets.size===4&&widgetDrafts.safe()&&!layoutState.scheduled"));
         Console.WriteLine("IMAGE create, duplicate and undo before the first placement commit");
         await SaveNewWidget(page,In);
         try{await page.Wait(model+".info.revision===3&&"+In("!layoutState.loading&&[...layoutState.selected].some(isLayoutImage)"));}
@@ -83,18 +100,22 @@ sealed partial class Scenarios
         check="[data-layout-select='"+image+"']";
         if(!(await page.Eval(El(check)+".checked"))!.GetValue<bool>())await Click(check);
         string Field(string name)=>El("[data-layout-properties='"+image+"'] [data-layout-field='"+name+"']");
+        string buttonCheck="[data-layout-select='"+control+"']";
+        if(!(await page.Eval(El(buttonCheck)+".checked"))!.GetValue<bool>())await Click(buttonCheck);
         for(int i=0;i<2;i++){
+            await page.Wait(Property(control,"Panel")+".value==="+J(root));
+            await page.Fill(Property(control,"Panel"),canvas);
             await page.Wait(Field("Image")+"?.value.includes("+J(blue)+")");
             await PickWidgetSource(page,Field("Image"),picture,"Layer");
             foreach(var (key,value) in new[]{("X","72"),("Y","100"),("Width","54"),("Height","54")})await page.Fill(Field(key),value);
-            await page.Wait(In("layoutDirty().length===5&&!$('layout-save').disabled"));
+            await page.Wait(In("layoutDirty().length===6&&!$('layout-save').disabled"));
             await Click("#layout-save");
             await page.Wait(model+".info.revision==="+(5+i*2)+"&&"+In("!layoutDirty().length&&!$('layout-undo').disabled"));
             var saved=Frames(store).Last().Commit;
-            That(saved["WorkerOrigin"]==null&&saved["Changes"]!.AsArray().Count==5,"Wrong owner group");
+            That(saved["WorkerOrigin"]==null&&saved["Changes"]!.AsArray().Count==6,"Wrong owner group");
             if(i==0){
                 await Click("#layout-undo");await page.Wait(model+".info.revision===6");
-                That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==5,"Partial picture Undo");
+                That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==6,"Partial picture Undo");
             }
         }
         await page.Capture(Path.Combine(tools.Evidence,"picture-editor.png"));

@@ -10,10 +10,14 @@ internal sealed partial class FunctionCreation
             try{
                 for(int n=0;n<scenes.Length;n++){
                     using var scene=System.Text.Json.JsonDocument.Parse(scenes[n]);
+                    var panels=new System.Collections.Generic.List<string>();
                     var leaves=new System.Collections.Generic.List<string>();
                     foreach(var row in scene.RootElement.EnumerateArray()){
                         var data=row.GetProperty("typedData");
-                        if(!data.TryGetProperty("Image",out var slot))continue;
+                        if(!data.TryGetProperty("Image",out var slot)){
+                            panels.Add(row.GetProperty("id").GetString()!);
+                            continue;
+                        }
                         leaves.Add(row.GetProperty("id").GetString()!);
                         string raw=slot.GetProperty("scalar").GetString()!;
                         if(raw.Length==0)continue;
@@ -40,6 +44,7 @@ internal sealed partial class FunctionCreation
                         int[] size=leaf?new[]{Scalar("ImageDisplayWidth").GetInt32(),Scalar("ImageDisplayHeight").GetInt32()}:new[]{1,1};
                         artwork.Add((n,Scalar("Id").GetInt32()),(id,fit,size,scale));
                     }
+                    panelsByPage[n]=panels.ToArray();
                     controls[n]=leaves.ToArray();
                 }
             }finally{manifest?.Dispose();}

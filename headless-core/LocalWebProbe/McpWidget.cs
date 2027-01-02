@@ -46,6 +46,8 @@ internal sealed partial class FunctionCreation
             "DocumentTitle"=>value.ValueKind==JsonValueKind.String&&WidgetLayouts.ValidDocumentTitle(value.GetString())&&
                 value.GetString()!.IndexOfAny(['\u2028','\u2029'])<0,_=>false};
         return kind==WidgetLayouts.Button&&(target.FieldId switch{
+            "Panel"=>GameWidgets?.NestedOnly==true&&value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==1&&
+                value.TryGetProperty("$ref",out var panel)&&panel.ValueKind==JsonValueKind.String&&GameWidgets.ButtonParents.Contains(panel.GetString()),
             "Action"=>ResolveCall(value)!=null||!RequiresBinding(target.ObjectId)&&value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==1&&
                 value.TryGetProperty("$ref",out var id)&&id.ValueKind==JsonValueKind.String&&WidgetActions(target.ObjectId).Contains(id.GetString()),
             "InputAction" or "SoundCue"=>IOSurface&&GameWidgets!.AcceptsLink(target.FieldId,value),
@@ -59,11 +61,13 @@ internal sealed partial class FunctionCreation
     }
     internal bool WidgetSlot(RevisionTarget t)=>t.ObjectId.StartsWith(projectNamespace+"::Widget__",StringComparison.Ordinal)&&
         t.ObjectId.Length<=projectNamespace.Length+80;
-    // A new image is reserved against its enclosing game canvas. This is
+    internal string? ButtonPage(string id)=>AllPages().Where(p=>PageButtons(p).Any(b=>Control(p,b)==id)).Select(Root).SingleOrDefault();
+    // New images and containers reserve against their enclosing game canvas. This is
     // an object declaration receipt, never a mutable game property. The
     // object validator reconstructs every change (including Undo) on replay.
     internal bool PlacementReceipt(RevisionTarget t)=>PictureSurface&&IsGameRoot(t.ObjectId)&&
-        ObjectCreationSpec.NewWidget(t)&&t.FieldId.EndsWith(":new-ImageLayout",StringComparison.Ordinal);
+        ObjectCreationSpec.NewWidget(t)&&(t.FieldId.EndsWith(":new-ImageLayout",StringComparison.Ordinal)||
+            GameWidgets?.NestedOnly==true&&t.FieldId.EndsWith(":new-CanvasLayout",StringComparison.Ordinal));
     internal bool WidgetCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(commit.Changes.Any(c=>IsMembership(c.Target)))
@@ -164,6 +168,7 @@ internal sealed partial class FunctionCreation
         installed=p;
         if(IOSurface){
             GameWidgets=referenceTypes!.Widgets!;
+            GameWidgets.ButtonScreen=ButtonPage;
             if(GameWidgets.Spoken)GameWidgets.CaptionPins=this;
             WidgetSchemas=GameWidgets.GameIds;
         }

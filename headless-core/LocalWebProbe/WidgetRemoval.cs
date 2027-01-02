@@ -40,6 +40,9 @@ internal sealed partial class WidgetLayouts
                     if(get(new(button,key))?.Value.GetString() is {} link&&removed.Contains(link))return false;
             return true;
         }
+        if(NestedOnly)
+            foreach(var (button,prior) in removedWidgets)
+                if(prior.Schema==Button&&removed.Contains(get(new(button,"Panel"))!.Value.GetProperty("$ref").GetString()!))return false;
         foreach(var (id,kind) in ids){
             if(removed.Contains(id))continue;
             var field=kind switch{Embed=>"SourceUI",Press=>"Button",Button=>"Panel",_=>null};

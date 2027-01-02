@@ -17,6 +17,14 @@ internal sealed partial class TypedDataCatalog
         if(!pictureView||Widgets!=null)throw new InvalidOperationException("Unexpected View layout");
         Widgets=layout;
     }
+    internal Dictionary<string,object> ProjectContainer(string id,Func<string,string,JsonElement> read){
+        if(!pictureView||Widgets?.NestedOnly!=true||Widgets.CopyType(id)!=WidgetLayouts.Panel||Widgets.DocumentRoots.Contains(id))
+            throw new InvalidDataException("Expected a child canvas in this View");
+        return registry.Get(WidgetLayouts.Panel).Fields.Where(f=>f.Key is not ("Name" or "DocumentTitle")&&
+            (!WidgetLayouts.SizingFields.Contains(f.Key)||Widgets.Responsive.Contains(id))&&
+            (!WidgetLayouts.FitFields.Contains(f.Key)||Widgets.Fitted.Contains(id)))
+            .ToDictionary(f=>f.Key,f=>(object)new{scalar=WideNumeric.ForBuild(f.Value.Type,read(id,f.Key))});
+    }
     internal Dictionary<string,object> ProjectImage(string id,Func<string,string,JsonElement> read){
         if(!pictureView||Widgets?.Decoration(id)!=WidgetLayouts.Image)throw new InvalidDataException("Expected an image in this View");
         var fields=registry.Get(WidgetLayouts.Image).Fields;
@@ -76,6 +84,9 @@ internal sealed partial class TypedDataCatalog
             firstAction=supplied.Id;
         var types=ids.Values.ToHashSet(StringComparer.Ordinal);
         if(firstAction!=null)types.Add(WidgetLayouts.Button);
+        // The linked game's root is a compact live canvas. Its children use
+        // the same full, checked UIOrder schema as authored UI documents.
+        if(captionView&&capturedIds.Contains(WidgetLayouts.Panel))types.Add(WidgetLayouts.Panel);
         foreach(var type in types)
         {
             var schema=registry.Get(type,"schema");
@@ -231,7 +242,7 @@ internal sealed partial class TypedDataCatalog
         schema.Fields.All(row=>row.Value.Cardinality=="single"&&row.Value.Origin==schema.Id&&(row.Key=="SourceUI"
                 ?row.Value.Kind=="reference"&&row.Value.Type==WidgetLayouts.Panel
                 :row.Value.Kind=="general"&&row.Value.Type==(FractionalField(schema,row.Key)?"double":WidgetLayouts.DecorationType(row.Key))));
-    internal bool DocumentSchema(Element schema)=>schema.Id==WidgetLayouts.Panel&&Widgets?.DocumentAuthoring==true&&Widgets.Screens.Any();
+    internal bool DocumentSchema(Element schema)=>schema.Id==WidgetLayouts.Panel&&Widgets?.DocumentAuthoring==true&&(pictureView||Widgets.Screens.Any());
     internal bool DecorationSchema(Element schema)=>
         (pictureView?schema.Id==WidgetLayouts.Image:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
 
@@ -263,6 +274,21 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     // archived controls). Decorations must not take a future input's ID.
     internal int FirstDecorationId {get;init;}=1;
     internal bool DocumentAuthoring {get;init;}
+    internal bool NestedOnly=>IOEnabled&&DocumentAuthoring;
+    internal Func<string,string?>? ButtonScreen {get;set;}
+    // Resolve from the final candidate graph. A panel move cannot silently
+    // migrate the function, key route or sound of a descendant to another page.
+    internal string? ScreenRoot(string panel,Func<RevisionTarget,JsonElement> read){
+        if(ids.GetValueOrDefault(panel)!=Panel)return null;
+        if(DocumentRoots.Contains(panel))return panel;
+        var panels=ButtonParents.ToDictionary(id=>read(new(id,"Id")).GetInt32());
+        for(int depth=0;depth<panels.Count;depth++){
+            if(!panels.TryGetValue(read(new(panel,"ParentId")).GetInt32(),out var owner))return null;
+            panel=owner;
+            if(DocumentRoots.Contains(panel))return panel;
+        }
+        return null;
+    }
     internal bool SizeToContent {get;init;}
     // Older native declarations omit the whole profile. Never synthesize
     // revision targets or change the meaning of an existing anchor range.
@@ -761,7 +787,8 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                 }
                 foreach(string axis in new[]{"X","Y"})
                     if(Percent("Anchor"+axis) is <0 or >100||Percent("Pivot"+axis) is <0 or >100||Math.Abs(Offset(axis))>1040384)return false;
-                if(schema is Text or Image or Embed||extended.Contains(schema))
+                bool compact=NestedOnly&&DocumentRoots.Contains(id);
+                if(schema is Text or Image or Embed||extended.Contains(schema)&&!compact)
                 {
                     bool ValidAxis(string axis,string first,string last)
                     {
@@ -772,7 +799,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                     }
                     if(!ValidAxis("X","MarginLeft","MarginRight")||!ValidAxis("Y","MarginTop","MarginBottom"))return false;
                 }
-                if(flow&&schema==Panel)
+                if(flow&&schema==Panel&&!compact)
                 {
                     string? layout=Get("Layout").GetString();
                     if(scroll&&(N("ScrollContentWidth") is <0 or >8192||N("ScrollContentHeight") is <0 or >8192))return false;
@@ -786,10 +813,12 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                 // containers use the same pack contract without that optional field.
                 if(schema==Panel&&id==newLeaf&&!newValues.TryGetProperty("DocumentTitle",out _)){
                     // Use the same mode and scroll-capability checks as edits above.
-                    if(!flow||N("ParentId")<=0)return false;
+                    if(!flow||N("ParentId")<=0||N("Id")<FirstDecorationId)return false;
                 }
+                else if(NestedOnly&&schema==Panel&&id==newLeaf)return false;
                 else if((DocumentRoots.Contains(id)||schema==Panel&&id==newLeaf)&&
                     (N("ParentId")!=0||!ValidDocumentTitle(Get("DocumentTitle").GetString())))return false;
+                if(NestedOnly&&schema==Panel&&!compact&&N("ParentId")<=0)return false;
                 if(schema==Panel&&!parents.TryAdd(N("Id"),extended.Contains(schema)?N("ParentId"):0))return false;
                 string parent="";
                 if(schema==Text||CaptionedButtons.Contains(id)||schema==Button&&id==newLeaf)
@@ -830,6 +859,8 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                         !ButtonActions.Contains(ReferenceValue(Get("Action")).GetProperty("$ref").GetString()!))return false;
                     parent=ReferenceValue(Get("Panel")).GetProperty("$ref").GetString()!;
                     if(ids.GetValueOrDefault(parent)!=Panel)return false;
+                    if(NestedOnly&&(ButtonScreen?.Invoke(id) is not {} screen||
+                        ScreenRoot(parent,t=>delta.TryGetValue(t,out var v)?v:current(t))!=screen))return false;
                     var image=Get("Image");
                     if(!SpriteLink(image))_=Picture(image);
                     else if(source!=null&&delta.ContainsKey(new(id,"Image"))){

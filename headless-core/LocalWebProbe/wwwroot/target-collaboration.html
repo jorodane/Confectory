@@ -26518,7 +26518,7 @@ const widgetDrafts=(()=>{
       case imageLayoutSchema:return layoutState.imageAuthoring;
       case textLayoutSchema:return layoutState.textAuthoring;
       case embedLayoutSchema:return layoutState.embedAuthoring;
-      case documentLayoutSchema:return layoutState.documentAuthoring;
+      case documentLayoutSchema:return layoutState.containerAuthoring;
       case buttonLayoutSchema:return layoutState.buttonActions.length>0;
       default:return false;
     }
@@ -31677,7 +31677,7 @@ function closeLayoutPreview(){
   // Dispose only the projection. Its old controls must not accept input
   // while another layout is loading. Canonical documents keep their drafts.
   for(const id of ['layout-tree','layout-properties','layout-canvas'])$(id).replaceChildren();
-  layoutPreviews.main.slots?.clear();releaseWidgetImages();layoutState.sprites=[];layoutState.language=[];layoutState.contentIds.clear();layoutState.buttonActions=[];layoutState.buttonParents=[];layoutState.documentAuthoring=false;layoutState.embedAuthoring=false;layoutState.imageAuthoring=false;layoutState.textAuthoring=false;layoutState.screens=[];layoutState.screen=null;layoutState.pictures=[];layoutState.pictureOwner=false;
+  layoutPreviews.main.slots?.clear();releaseWidgetImages();layoutState.sprites=[];layoutState.language=[];layoutState.contentIds.clear();layoutState.buttonActions=[];layoutState.buttonParents=[];layoutState.containerAuthoring=layoutState.documentAuthoring=false;layoutState.embedAuthoring=false;layoutState.imageAuthoring=false;layoutState.textAuthoring=false;layoutState.screens=[];layoutState.screen=null;layoutState.pictures=[];layoutState.pictureOwner=false;
   spokenSamples.clear();layoutState.spoken=null;slotSamples.clear();sentencePreviewLocales.clear();$('sentence-words')?.close();widgetOffsets.clear();definitionQueries.clear();layoutState.definitionsOnly=false;layoutState.serial++;resetWidgetCopy();layoutState.open=false;layoutState.ids.clear();layoutState.selected.clear();layoutState.lastGroup=null;layoutState.gesture=null;layoutState.loading=false;layoutState.panels=[];layoutState.actions=[];layoutState.createdPending.clear();$('layout-editor').hidden=true;
 }
 function layoutFields(id){
@@ -32948,7 +32948,7 @@ async function refreshLayoutHierarchy(){
     layoutState.gameCalls=result.gameCalls;layoutState.panels=result.panels||[];layoutState.actions=result.actions||[];
     uiCatalog.allowed=new Set(result.uiDocuments||[]);
     layoutState.buttonActions=result.buttonActions||[];layoutState.buttonParents=result.buttonParents||[];
-    layoutState.documentAuthoring=!!result.documentAuthoring;layoutState.embedAuthoring=!!result.embedAuthoring;layoutState.imageAuthoring=!!result.imageAuthoring;layoutState.firstDecorationId=result.firstDecorationId||1;layoutState.textAuthoring=!!result.textAuthoring;layoutState.screens=layoutState.ioOnly?[]:result.screens||[];layoutState.pictureOwner=result.pictureOwner;layoutState.pictures=result.pictures||[];
+    layoutState.containerAuthoring=!!result.containerAuthoring;layoutState.documentAuthoring=!!result.documentAuthoring;layoutState.embedAuthoring=!!result.embedAuthoring;layoutState.imageAuthoring=!!result.imageAuthoring;layoutState.firstDecorationId=result.firstDecorationId||1;layoutState.textAuthoring=!!result.textAuthoring;layoutState.screens=layoutState.ioOnly?[]:result.screens||[];layoutState.pictureOwner=result.pictureOwner;layoutState.pictures=result.pictures||[];
     layoutState.bindings=result.bindings||[];layoutState.waves=result.waves||[];layoutState.clipEffects=!!result.clipEffects;
     layoutState.sprites=result.sprites||[];
     for(const id of layoutState.sprites){
@@ -33274,7 +33274,7 @@ const childPanels=[
   {kind:'scroll-free',name:widgetModes['scroll-free'],icon:'✥',width:480,height:320}
 ];
 function canAddPanel(){
-  return layoutState.documentAuthoring&&schemaEditBootstrap.has(documentLayoutSchema)&&
+  return layoutState.containerAuthoring&&schemaEditBootstrap.has(documentLayoutSchema)&&
     [...layoutState.ids].filter(id=>widgetKind(id)==='panel').length<32;
 }
 const widgetPicker=(()=>{
