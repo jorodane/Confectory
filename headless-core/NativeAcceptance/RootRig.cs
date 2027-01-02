@@ -237,7 +237,8 @@ sealed partial class Scenarios
         // A shared host has no local Include Resources command. Exercise that
         // permission model first, then launch the owner's isolated Run host.
         string local=source+"-local.json";
-        File.WriteAllText(local,J(new{projects=new[]{new{id="assembly",label="Bind",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval=digest,frameRuntime=play}}}));
+        string? runtimeExportRoot=play?Directory.CreateDirectory(Path.Combine(tools.Evidence,"mesh-distribution")).FullName:null;
+        File.WriteAllText(local,J(new{projects=new[]{new{id="assembly",label="Bind",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval=digest,frameRuntime=play,runtimeExportRoot}}}));
         string V(string key)=>F("dialog[data-rig-variant][open] [data-part="+key+"]");
         await using(var host=await StartHome(config,environment:fbx?McpEnvironment():null)){
             await host.ParticipantReply("owner assembly "+secret,true);
@@ -941,6 +942,25 @@ sealed partial class Scenarios
                             new[]{"compiledUnits","packs","links","contracts"}.All(k=>metrics![k].I()==0),"Placement recompiled code");
                         File.WriteAllText(Path.Combine(tools.Evidence,"joint-placement-data.json"),J(new{before=Assemblies(artifact),hashes,metrics}));
                         Console.WriteLine($"Placement r{rev}, {hashes.Length} unchanged DLLs and no compiler or linker");
+                        await page.Click(Q("#runtime-export"));
+                        string export=editor+".jobs.find(j=>j.kind==='export')";
+                        await page.Wait(export+"?.state==='awaiting-approval'||"+export+"?.state==='failed'",120);
+                        string ticket=(await page.Eval(export+".id")).S();
+                        var review=await host.Review(ticket);
+                        string path=review["exportPath"].S();
+                        That(review["revision"].I()==rev&&review["resourceRevision"].I()==resources&&
+                            !Directory.Exists(path),"Mesh export ownership or revision");
+                        await host.Command("approve "+ticket+" "+review["approval"].S());
+                        await page.Wait(export+".state==='completed'||"+export+".state==='failed'",180);
+                        That((await page.Eval(export+".state")).S()=="completed","Mesh export failed "+host.FailureReason(ticket));
+                        var package=Parse(File.ReadAllText(Path.Combine(path,"runtime-package.json")));
+                        That(package["player"]?["routes"]?["Enter"]?.ToString()=="Enter"&&
+                            package["modsEnabled"]!.GetValue<bool>()==false&&
+                            File.Exists(Path.Combine(path,"player","Confectory.Player.dll"))&&
+                            !Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories).Any(file=>
+                                Path.GetExtension(file) is ".js" or ".html" or ".celem" or ".csbody"||
+                                Path.GetFileName(file) is "LocalWebProbe.dll" or "Edit.dll"),"Game player or public inventory differs");
+                        Console.WriteLine($"Standalone mesh package r{rev}, approved input and data only");
                     }
                 }
             }

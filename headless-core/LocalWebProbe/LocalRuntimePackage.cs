@@ -98,18 +98,18 @@ internal static class LocalRuntimePackage
         return files;
     }
     internal static void Write(string destination,string reconstruction,JsonObject report,long revision,string target,
-        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,SceneExperiment.Plan? scenePlan=null,string? buildCacheDigest=null)
+        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,SceneExperiment.Plan? scenePlan=null,string? buildCacheDigest=null,WidgetLayouts.InputMap? inputs=null)
     {
         LocalEditorPackage.RequireFresh(destination,reconstruction);
         var files=NativeFiles(reconstruction,report,target);
-        Publish(destination,report,revision,target,resources,approval,sourceApproval,scenePlan,files,null,buildCacheDigest);
+        Publish(destination,report,revision,target,resources,approval,sourceApproval,scenePlan,files,null,buildCacheDigest,inputs);
     }
 
     // For a linked desktop image, verify its inventory ONCE and publish
     // those bytes directly, never export the prior launch directory.
     internal static void ExportImage(string destination,string reconstruction,long revision,string target,
         ManagedResourceLedger.ExportCopy resources,string approval,string? sourceApproval,
-        SceneExperiment.Cache cache,string basis,System.Diagnostics.Stopwatch clock,long readMs,long checkedMs)
+        SceneExperiment.Cache cache,string basis,System.Diagnostics.Stopwatch clock,long readMs,long checkedMs,WidgetLayouts.InputMap? inputs)
     {
         LocalEditorPackage.RequireFresh(destination,reconstruction);
         var files=SceneExperiment.Read(cache,basis,target);
@@ -119,12 +119,12 @@ internal static class LocalRuntimePackage
         var report=new JsonObject {["artifactLayout"]=Builder.ArtifactLayout,["modsEnabled"]=false};
         Publish(destination,report,revision,target,resources,approval,sourceApproval,null,files,
             ()=>OverlayBuild.BuildCost.Measure(null,readMs,readMs,checkedMs,checkedMs,clock.ElapsedMilliseconds,true)
-                with {Assets=resources.Files.Length,ExportFiles=files.Count});
+                with {Assets=resources.Files.Length,ExportFiles=files.Count},inputs:inputs);
     }
 
     static void Publish(string destination,JsonObject report,long revision,string target,
         ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,SceneExperiment.Plan? scenePlan,
-        Dictionary<string,byte[]> files,Func<OverlayBuild.BuildCost>? cost,string? buildCacheDigest=null)
+        Dictionary<string,byte[]> files,Func<OverlayBuild.BuildCost>? cost,string? buildCacheDigest=null,WidgetLayouts.InputMap? inputs=null)
     {
         bool launcher=target=="linux";
         foreach(var pair in ResourceFiles(resources))files.Add(pair.Key,pair.Value);
@@ -134,8 +134,24 @@ internal static class LocalRuntimePackage
         var compilation=stats==null?null:new {contracts=Operations("compile-contract"),packs=Operations("compile-pack"),links=Operations("link"),reusedLinks=stats["reusedFinalLinks"]?.GetValue<int>()??0};
         string artifactLayout=report["artifactLayout"]?.GetValue<string>()??throw new InvalidDataException("Missing export layout");
         bool modsEnabled=report["modsEnabled"]?.GetValue<bool>()??throw new InvalidDataException("Missing export mod policy");
-        var receipt=JsonSerializer.SerializeToUtf8Bytes(new{format="confectory-native-runtime-package-v1",compilation,artifactLayout,modsEnabled,revision,resourceRevision=resources.Revision,
-            target,approval,sourceApproval,entry=launcher?new[]{"./run"}:new[]{"dotnet","Confectory.App.dll"},runtime=".NET 10",compiled=true,executed=false,sceneDigest=scenePlan is null?null:JsonData.Digest(scenePlan),
+        if(inputs!=null)
+        {
+            if(target is not ("linux" or "windows")||modsEnabled||scenePlan!=null)
+                throw new InvalidDataException("Desktop game export required");
+            using var stream=typeof(LocalRuntimePackage).Assembly.GetManifestResourceStream("Desktop.Confectory.Player.dll")
+                ??throw new InvalidDataException("Desktop player unavailable");
+            using var player=new MemoryStream();stream.CopyTo(player);
+            files.Add("player/Confectory.Player.dll",player.ToArray());
+            files.Add("player/Confectory.Player.runtimeconfig.json",JsonSerializer.SerializeToUtf8Bytes(new{
+                runtimeOptions=new{tfm="net10.0",framework=new{name="Microsoft.NETCore.App",version="10.0.0"}}}));
+            if(launcher)files["run"]=System.Text.Encoding.UTF8.GetBytes("""
+                #!/bin/sh
+                exec "${CONFECTORY_DOTNET:-dotnet}" "$(dirname "$0")/player/Confectory.Player.dll"
+                """+"\n");
+        }
+        var receipt=JsonSerializer.SerializeToUtf8Bytes(new{format="confectory-native-runtime-package-v1",
+            player=inputs==null?null:new{routes=inputs.Routes,requires="SDL2"},compilation,artifactLayout,modsEnabled,revision,resourceRevision=resources.Revision,
+            target,approval,sourceApproval,entry=launcher?new[]{"./run"}:new[]{"dotnet",inputs==null?"Confectory.App.dll":"player/Confectory.Player.dll"},runtime=".NET 10",compiled=true,executed=false,sceneDigest=scenePlan is null?null:JsonData.Digest(scenePlan),
             files=files.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new{path=pair.Key,size=pair.Value.Length,sha256=Hash(pair.Value)}).ToArray()},Web);
         files.Add("runtime-package.json",receipt);
         LocalEditorPackage.Publish(destination,files,launcher);

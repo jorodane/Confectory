@@ -180,7 +180,8 @@ sealed partial class Scenarios
         await Compare(first,"start");
         const string size="document.querySelector('[data-run-resolution]')";
         await game.PointerClick("document.querySelector('[data-run-developer]')");
-        await game.Wait("runOutput?.view?.presets!==undefined");
+        await game.Wait("runOutput?.view?.presets!==undefined&&runOutput.resize&&"+
+            "runOutput.sizeReady===runOutput.resize.publisher&&!"+size+".disabled");
         That((await game.Eval(size+".value")).S()=="auto","A previous Play changed the new window");
         if(revision==9){
             await game.Fill(size,"custom");

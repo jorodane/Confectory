@@ -6242,6 +6242,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         [System.Text.Json.Serialization.JsonIgnore] internal long JournalLength{get;init;}
         [System.Text.Json.Serialization.JsonIgnore] internal NativeContextAction? ValueDeclaration{get;init;}
         [System.Text.Json.Serialization.JsonIgnore] internal int ValueDeltas{get;init;}
+        internal bool CanPlay{get;init;}
         internal WidgetLayouts.InputMap? Inputs{get;}=InputActions is null?null:WidgetLayouts.InputRoutes(InputActions);
         internal IReadOnlyDictionary<string,string>? InputRoutes=>Inputs?.Routes;
         internal string[]? InputKeys=>InputRoutes?.Keys.Order(StringComparer.Ordinal).ToArray();
@@ -6716,7 +6717,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             var declaration=ancestor&&candidate!=null&&prior!=null?
                 CurrentValueDeclaration(candidate,prior.Revision,target,out changes):null;
             return new(path,revision,homeApproval,digest,resources,ConfirmedInputs()){
-                JournalLength=copy.Length,ValueDeclaration=declaration,ValueDeltas=changes};
+                CanPlay=PlayerAvailable,JournalLength=copy.Length,ValueDeclaration=declaration,ValueDeltas=changes};
         }
     }
     IResult ReadPublicProjection(Session session,ConfirmedPublicProjection.Request request)

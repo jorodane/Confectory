@@ -111,6 +111,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
         inputOutcome=latest?["inputOutcome"]?.ToString()??"",inputFrame=latest?["inputFrame"]?.ToString()??"0"};
     public object Status(){lock(gate)return StatusLocked();}
     public void Observe(CancellationToken cancel){lock(gate){if(surface.Transfer is { } transfer&&Stopwatch.GetElapsedTime(transfer.Started)>TimeSpan.FromSeconds(5))surface.Transfer=null;if(!disposed&&attached&&!cancel.IsCancellationRequested)Exchange("observe",cancel);}}
+#if !CONFECTORY_PLAYER
     // Step in a running viewport means pause at a real boundary first.
     // Never translate a timeout, a lost lease or a competing command into
     // permission for the second operation. Wait without holding the pipe.
@@ -175,11 +176,19 @@ internal sealed partial class OwnedFrameControl : IDisposable
         }
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+#endif
     internal sealed record Tap([property:JsonRequired]string Publisher,[property:JsonRequired]string Sha256,
         [property:JsonRequired]int Resize,[property:JsonRequired]int Width,[property:JsonRequired]int Height,
         [property:JsonRequired]int X,[property:JsonRequired]int Y,[property:JsonRequired]int UpX,[property:JsonRequired]int UpY,
         int WheelX=0,int WheelY=0,string? Layout=null);
 
+#if CONFECTORY_PLAYER
+    // The authenticated game pipe uses Int32 sequences. Editor requests
+    // keep their separate per-session budget.
+    const int InputLimit=int.MaxValue;
+#else
+    const int InputLimit=1024;
+#endif
     public object Input(string epoch,int sequence,int expectedAck,string? key,CancellationToken cancel,Tap? tap=null)
     {
         lock(gate)
@@ -187,7 +196,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
             if(disposed||cancel.IsCancellationRequested||!attached||runtime!=epoch||reason!=""||
                 latest?["connected"]?.GetValue<bool>()!=true||!ActiveInput||latest?["inputEnabled"]?.GetValue<bool>()!=true||
                 playerWindow&&latest?["mode"]?.ToString()!="running"||
-                sent!=ack||sequence!=inputSent||expectedAck!=inputAck||inputSent!=inputAck||inputSent>=1024)
+                sent!=ack||sequence!=inputSent||expectedAck!=inputAck||inputSent!=inputAck||inputSent>=InputLimit)
                 throw new InvalidOperationException("Observe exact current logical input receipt");
             if(tap is not null)
             {

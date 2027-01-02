@@ -65,6 +65,7 @@ internal sealed partial class TargetCollaborationProbe
                 var target=settings.Targets.SingleOrDefault(t=>t.Name==name);
                 bool special=name is "browser" or "android";
                 bool desktop=name is "windows" or "linux";
+                bool graphical=desktop&&host.Frame&&PlayerAvailable;
                 bool cross=host.Desk&&name!=(host.Frame?native:"portable");
                 string? export=host.Desk&&(!host.Export||!desktop)?"이 실행기에서 승인된 로컬 데스크톱 배포 폴더가 없습니다.":!host.Export?
                     enrolled?"협업 세션에서 배포 권한 없음":"별도 로컬 배포 폴더가 등록되지 않음":null;
@@ -78,6 +79,8 @@ internal sealed partial class TargetCollaborationProbe
                     "linux"=>".NET 10 · Linux 셸 실행 파일과 관리 DLL · AppImage는 AppDir 구성과 appimagetool 공급자가 필요합니다.",
                     "windows"=>".NET 10 · 관리 DLL 폴더 · Windows EXE와 콘솔 창 선택에는 아키텍처별 Windows apphost 공급자가 필요합니다.",
                     _=>".NET 10 · 이식 가능한 관리 DLL"};
+                if(graphical)requirements+=name=="linux"?" 독립 게임 창에는 SDL2와 그래픽 세션이 필요합니다.":
+                    " 독립 게임 창에는 .NET 10과 SDL2.dll이 필요합니다. 관리형 WinExe이며 네이티브 EXE는 없습니다.";
                 var readiness=blocked==null&&!special?CheckPlatform(settings,name,display):null;
                 blocked??=mediaError??readiness?.Problem;
                 var choices=new List<PlatformChoice>();
@@ -93,6 +96,7 @@ internal sealed partial class TargetCollaborationProbe
                         if(host.Function&&!host.Frame&&!host.Desk&&pictures==0&&sounds==0)
                             choices.Add(new("function","개발용 함수 DLL",Builder.DevelopmentArtifactLayout,entry,Function:true));
                         if(export==null){
+                            if(graphical&&name=="windows")entry="dotnet player/Confectory.Player.dll";
                             choices.Add(new("modular","팩별 DLL 배포",Builder.ArtifactLayout,entry,Export:true));
                             choices.Add(new("fixed","통합 DLL + 필수 데이터 배포",Builder.FixedDataLayout,entry,Export:true,Fixed:true));
                         }

@@ -10,6 +10,10 @@
     <Compile Include="../../targets/dotnet/DotNetToolEnvironment.cs" Link="DotNetToolEnvironment.cs" />
     <Compile Include="../Shared/VerifiedWorkerContest.cs" Link="VerifiedWorkerContest.cs" />
     <Compile Include="../../targets/element-authoring/DeclarationTextMerge.cs" Link="NativeDeclarationTextMerge.cs" />
+    <ProjectReference Include="../../targets/desktop-player/Confectory.Player.csproj" ReferenceOutputAssembly="false" />
+    <EmbeddedResource Include="../../targets/desktop-player/bin/$(Configuration)/net10.0/Confectory.Player.dll">
+      <LogicalName>Desktop.Confectory.Player.dll</LogicalName>
+    </EmbeddedResource>
     <ProjectReference Include="../../targets/mcp-host/Confectory.Mcp.csproj" />
     <ProjectReference Include="../LegacyFormat/LegacyFormat.csproj" />
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />

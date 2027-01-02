@@ -2726,6 +2726,25 @@ exactly mapped picture track. It also checks the separate picture-only
 workflow without RigMotion or MeshAuthoring. The two sections remain
 part of the existing resources group.
 
+### Desktop game window after export
+
+`--section=mesh-play` also approves an export of the last confirmed
+motion and checks the player, input route and game-only inventory.
+On Linux retain stdout from this focused run and keep the trusted
+evidence directory until the following optional check has completed.
+Use a dedicated, otherwise unused X11 server without window decorations.
+Provide .NET 10 on PATH, SDL2, Pillow, xwininfo, xprop, libX11 and libXtst.
+
+```sh
+python3 tools/verify_exported_game.py mesh-play.log --isolated-display "$TEST_DISPLAY"
+```
+
+The check launches the exported folder from a different working directory
+after Home exits. It verifies the window owner, exercises Enter and a
+pointer click, compares start and end RGBA hashes to Play, requires
+intermediate frames and sends a normal window close. This check uses
+dummy audio and does not verify a physical display or Windows execution.
+
 ### Focused Helper and local participant checks
 
 Use the existing `--section=<name>` NativeAcceptance entry point.

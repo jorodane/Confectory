@@ -578,6 +578,14 @@ internal static class OverlayBuild
             throw new InvalidDataException("Explicit approved native desktop frame snapshot required");
         // Consume player configuration before the frame prefix is stripped.
         var playerKeys=interactiveFrame?Environment.GetEnvironmentVariable(DesktopPlayer.KeysVariable):null;
+        WidgetLayouts.InputMap? exportedInputs=null;
+        if(runtimeDirectory!=null&&scenePlan==null&&target is ("linux" or "windows")&&
+           Environment.GetEnvironmentVariable(DesktopPlayer.KeysVariable) is {} exportedKeys)
+        {
+            Environment.SetEnvironmentVariable(DesktopPlayer.KeysVariable,null);
+            exportedInputs=WidgetLayouts.InputRoutes(JsonSerializer.Deserialize<string[]>(exportedKeys)
+                ??throw new InvalidDataException("Confirmed game inputs required"));
+        }
         var frameEnvironment=interactiveFrame?OwnedFrameControl.TakeLaunchEnvironment():null;
         var checkpointEnvironment=RuntimeCheckpointLaunch.TakeLaunchEnvironment();
         if(checkpointEnvironment is not null&&(snapshotApproval is null||!execute||interactiveFrame||interactiveStage||context is not null||
@@ -806,7 +814,7 @@ internal static class OverlayBuild
         {
             ReplayNative(store,revision,approval,sourceApproval,snapshotApproval,target,modsEnabled,execute,
                 interactiveFrame,frameEnvironment,playerKeys,checkpointEnvironment,requested,clock,developmentFunctions,
-                resourceCopy,runtimeDirectory);
+                resourceCopy,runtimeDirectory,exportedInputs);
             return;
         }
         // Only this explicit command reconstructs files. The original source
@@ -1643,7 +1651,7 @@ internal static class OverlayBuild
             if(runtimeDirectory is not null)
             {
                 if(target=="browser")LocalBrowserRuntimePackage.Write(runtimeDirectory,root,report,revision,resourceCopy??throw new InvalidDataException("Exact resource snapshot required"),inputs.Approval,sourceApproval);
-                else LocalRuntimePackage.Write(runtimeDirectory,root,report,revision,target,resourceCopy??throw new InvalidDataException("Exact resource snapshot required"),inputs.Approval,sourceApproval,scenePlan,buildCacheDigest);
+                else LocalRuntimePackage.Write(runtimeDirectory,root,report,revision,target,resourceCopy??throw new InvalidDataException("Exact resource snapshot required"),inputs.Approval,sourceApproval,scenePlan,buildCacheDigest,exportedInputs);
                 return;
             }
             // Capture the exact publishable subset before launching any game.
@@ -1707,7 +1715,7 @@ internal static class OverlayBuild
     static void ReplayNative(string store,long revision,string approval,string? sourceApproval,string digest,string target,bool modsEnabled,
         bool execute,bool frame,Dictionary<string,string>? frameEnvironment,string? playerKeys,Dictionary<string,string>? checkpointEnvironment,
         string requested,System.Diagnostics.Stopwatch clock,bool developmentFunctions,
-        ManagedResourceLedger.ExportCopy? resources=null,string? destination=null)
+        ManagedResourceLedger.ExportCopy? resources=null,string? destination=null,WidgetLayouts.InputMap? exportedInputs=null)
     {
         string basis=NativeKey(digest,revision,approval,sourceApproval,target,modsEnabled,null,developmentFunctions);
         var nativeCache=JsonSerializer.Deserialize<SceneExperiment.Cache>(requested)??throw new InvalidDataException("Missing approved build");
@@ -1732,7 +1740,7 @@ internal static class OverlayBuild
         {
             if(developmentFunctions||modsEnabled||execute||frame)throw new InvalidDataException("Export mode mismatch");
             LocalRuntimePackage.ExportImage(destination,output,revision,target,resources!,approval,sourceApproval,
-                nativeCache,basis,clock,readMs,checkedMs);
+                nativeCache,basis,clock,readMs,checkedMs,exportedInputs);
             return;
         }
         var report=SceneExperiment.Restore(output,nativeCache,basis,target);

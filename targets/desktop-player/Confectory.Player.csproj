@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <DebugType>none</DebugType>
+    <DefineConstants>$(DefineConstants);CONFECTORY_PLAYER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../headless-core/LocalWebProbe/OwnedFrameControl.cs;../../headless-core/LocalWebProbe/OwnedRunOutput.cs;../../headless-core/LocalWebProbe/PlayVideo.cs" Link="Frame/%(Filename).cs" />
+  </ItemGroup>
+</Project>

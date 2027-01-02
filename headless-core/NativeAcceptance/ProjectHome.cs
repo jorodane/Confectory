@@ -90,7 +90,12 @@ sealed partial class Scenarios
             }
             string[] Replies()=>lines.Where(line=>line.StartsWith("HOME_PARTICIPANT ",StringComparison.Ordinal)||line.StartsWith("HOME_PARTICIPANT_REFUSED ",StringComparison.Ordinal)).ToArray();
             int before=Replies().Length;await Command(command);
-            for(int i=0;i<1000;i++)
+            // Owner unlock also inspects and loads the complete project.
+            // Allow the Home startup budget for that single receipt. Never
+            // send the command again or change the participant checks.
+            var limit=TimeSpan.FromSeconds(command.StartsWith("owner ",StringComparison.Ordinal)?120:20);
+            var wait=Stopwatch.StartNew();
+            while(wait.Elapsed<limit)
             {
                 var replies=Replies();
                 if(replies.Length>before)

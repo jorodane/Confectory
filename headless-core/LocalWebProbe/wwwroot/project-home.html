@@ -2879,14 +2879,14 @@ const platformPlans=(()=>{
       const layout=profile?.packageFormat;
       info.textContent=!profile?(c?.function?'개발용 · 함수별 DLL':''):
         '배포용 · '+({'directory':'폴더 · .NET 10 AnyCPU','android-source':'Android 프로젝트 소스 · 관리 DLL','browser-static':'정적 웹 폴더 · WebAssembly'}[layout]||layout)+
-        (layout==='directory'?' · x64·ARM64 전용 실행 파일과 런타임은 포함하지 않습니다. 모드 비허용. 프로젝트 진입점을 실행하며 그래픽 Play 창은 포함되지 않습니다.':'');
+        (layout==='directory'?' · x64·ARM64 전용 실행 파일과 런타임은 포함하지 않습니다. 모드 비허용.':'');
       const valid=!!c&&(!c.export||output()!=null);
       $('platform-destination').hidden=!c?.export;
       $('platform-note').textContent=[
         catalog.project+' '+catalog.version+' · r'+catalog.revision+' · '+(catalog.entry||'진입점 없음'),
         t?.provider,t?.requirements,t?.blocked,t?.runBlocked,t?.exportBlocked,
         c&&c.layout+' · '+c.entry+(c.export?' · 자료 r'+catalog.resourceRevision:''),
-        catalog.frame?'프레임 입력은 현재 OS의 Run에서만 사용합니다.':'',
+        catalog.frame&&!c?.export?'편집기 Run은 현재 OS 타깃에서만 가능합니다.':'',
         '입력 바인딩 · '+(catalog.inputDevices.join(', ')||'선언 없음')+' · 그림 참조 '+catalog.pictures+' · 음원 참조 '+catalog.sounds,
         ...(t?.readiness?.checks||[]).map(text=>'연결 검사 · '+text),
         catalog.policy,catalog.limit,

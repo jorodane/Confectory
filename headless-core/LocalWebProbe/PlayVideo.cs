@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Pipes;
+#if !CONFECTORY_PLAYER
 using System.Net.WebSockets;
+#endif
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -11,7 +13,25 @@ internal sealed partial class OwnedFrameControl
     // existing launch pipe and capability, but never owns input or lease ACKs.
     bool watching;
     int minimumVideoResize;
-    internal async Task Watch(WebSocket socket,CancellationToken cancel,Action? onFirstAck=null)
+#if !CONFECTORY_PLAYER
+    internal Task Watch(WebSocket socket,CancellationToken cancel,Action? onFirstAck=null)
+    {
+        var header=new byte[4];var acknowledgement=new byte[2];
+        return WatchFrames(async (safe,pixels)=>{
+            var json=JsonSerializer.SerializeToUtf8Bytes(safe);
+            BinaryPrimitives.WriteInt32LittleEndian(header,json.Length);
+            await socket.SendAsync(header.AsMemory(0,4),WebSocketMessageType.Binary,false,cancel);
+            await socket.SendAsync(json.AsMemory(),WebSocketMessageType.Binary,false,cancel);
+            await socket.SendAsync(pixels.AsMemory(),WebSocketMessageType.Binary,true,cancel);
+            var response=await socket.ReceiveAsync(acknowledgement.AsMemory(),cancel);
+            if(!response.EndOfMessage||response.MessageType!=WebSocketMessageType.Binary||
+               response.Count!=1||acknowledgement[0]!=1)return false;
+            onFirstAck?.Invoke();
+            onFirstAck=null;return true;
+        },cancel);
+    }
+#endif
+    internal async Task WatchFrames(Func<JsonObject,byte[],Task<bool>> present,CancellationToken cancel)
     {
         using var stream=new NamedPipeClientStream(".",pipe,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
         string nonce=Guid.NewGuid().ToString("N"),epoch;
@@ -32,7 +52,7 @@ internal sealed partial class OwnedFrameControl
             await stream.WriteAsync(header.AsMemory(0,4),limit.Token);
             await stream.WriteAsync(request,limit.Token);
         }
-        byte[] credit=[1],acknowledgement=new byte[2];
+        byte[] credit=[1];
         while(!cancel.IsCancellationRequested)
         {
             await stream.ReadExactlyAsync(header,cancel);
@@ -62,16 +82,7 @@ internal sealed partial class OwnedFrameControl
             }
             if(safe!=null)
             {
-                var json=JsonSerializer.SerializeToUtf8Bytes(safe);
-                BinaryPrimitives.WriteInt32LittleEndian(header,json.Length);
-                await socket.SendAsync(header.AsMemory(0,4),WebSocketMessageType.Binary,false,cancel);
-                await socket.SendAsync(json.AsMemory(),WebSocketMessageType.Binary,false,cancel);
-                await socket.SendAsync(pixels.AsMemory(),WebSocketMessageType.Binary,true,cancel);
-                var response=await socket.ReceiveAsync(acknowledgement.AsMemory(),cancel);
-                if(!response.EndOfMessage||response.MessageType!=WebSocketMessageType.Binary||
-                   response.Count!=1||acknowledgement[0]!=1)return;
-                onFirstAck?.Invoke();
-                onFirstAck=null;
+                if(!await present(safe,pixels))return;
             }
             await stream.WriteAsync(credit,cancel);
         }

@@ -13,7 +13,9 @@ This directory is the source for the desktop check package's existing Edit launc
 
 The graphical Project launcher can opt in to deployment through the existing private pairing pipe. It checks the independent Workspace/Build directory and accepts only a direct owner receipt matching the current platform plan and exact destination. The Home host rechecks the plan before approval and sends the same linked media set used by Run. Unrelated assets, project source, personal drafts and the owner key stay out of the package. The existing project catalog and enrollment bytes remain unchanged.
 
-The Linux target produces a folder with a shell launcher on Linux. The Windows target produces framework-dependent managed files. Both require .NET 10 and retain the game's own entry contract. Neither ships the editor's Play window.
+Follow the entry in runtime-package.json from the trusted export directory. Both desktop targets require .NET 10. Linux uses `./run`. Windows uses `dotnet player/Confectory.Player.dll` for graphical games and `dotnet Confectory.App.dll` for ordinary entry points. A graphical game also needs a desktop session and SDL2. Install libSDL2-2.0.so.0 on Linux or place a matching SDL2.dll beside Confectory.Player.dll on Windows. The Windows player is a managed GUI assembly. The export contains no native Windows apphost.
+
+The [desktop player](../../targets/desktop-player) checks the exported file inventory for mixed revisions, starts the game's own entry point and presents its frames through a fresh private pipe. This check assumes a trusted package and manifest. The window uses the confirmed input map, pointer interactions and PCM output. Closing it signals EOF to the child. No browser, editor credentials, development controls or Home session are required. The one-DLL layout applies to the game itself. Its window host is a separate, reusable assembly.
 
 ## Independent editing exercise
 

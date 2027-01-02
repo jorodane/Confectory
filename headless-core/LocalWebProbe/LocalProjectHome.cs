@@ -1840,6 +1840,12 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         if(job.BuildBasis!=null&&(desktopBuild||args[0]=="--execute-home-function-build-snapshot"||args[0]=="--execute-home-runtime-export"&&job.Published!=null))
             info.Environment[OverlayBuild.NativeReuse]=job.Published is {} link?JsonSerializer.Serialize(link):"capture";
         bool frame=job.Frame&&args[0] is "--execute-home-build-cache" or "--execute-home-run-snapshot" or "--execute-home-run-snapshot-resources" or "--execute-home-run-snapshot-all-resources" or "--execute-home-scene-experiment-snapshot";
+        // Only confirmed, public game bindings cross the export boundary.
+        // No player preferences, ownership token or editor session.
+        if(job.Slot.Frames&&job.Scene==null&&job.Target is ("linux" or "windows")&&
+           args[0] is ("--execute-home-runtime-export" or "--execute-home-fixed-export")&&
+           job.Snapshot is {CanPlay:true,InputActions:{Length:<=32} bindings})
+            info.Environment[DesktopPlayer.KeysVariable]=JsonSerializer.Serialize(bindings);
         if(frame)
         {
             (job.PlayerLease??job.FrameOwner??throw new InvalidOperationException("Frame owner missing")).Apply(info);
