@@ -139,6 +139,14 @@ internal static class DesktopPlayer
             req.Verb is not ("status" or "join" or "resume" or "leave" or "copy" or "withdraw")||
             (req.Verb=="join")!=(req.Data.Length>0)
                 ?Results.BadRequest():Results.Json(frame.Transfer(req.Epoch,req.Verb,req.Data,stop)));
+        // Same single-launch credential and cooperative owner as the surface.
+        // The player never gets a Home token, job selector or lease controls.
+        app.MapPost("/play/frame",async Task<IResult> (HttpContext ctx,LocalProjectHome.FrameRequest req)=>{
+            if(req.Job!="play"||string.IsNullOrEmpty(req.Epoch)||req.Operation is not ("pause" or "resume" or "step"))
+                return Results.BadRequest();
+            using var pending=CancellationTokenSource.CreateLinkedTokenSource(stop,ctx.RequestAborted);
+            return Results.Json(await frame.PlayControl(req,pending.Token));
+        });
         app.MapPost("/play/scene-input",async Task<IResult> (HttpContext ctx,LocalProjectHome.SceneInputRequest press)=>{
             if(press.Job!="play"||string.IsNullOrEmpty(press.Epoch)||
                (press.Tap is not null?press.Key is not null:press.Key is null||!routes.ContainsKey(press.Key)))return Results.BadRequest();

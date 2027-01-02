@@ -5993,6 +5993,16 @@ last shown epoch/sequence/ack. Existing status polling observes the
 real runtime; loss of observation permits the original two-second
 lease to pause at its next cooperative boundary. Reconnect observes
 the same epoch and never resumes or replays a previous command.
+An independent local Play window shares the frame receipt and command
+handler with the preview. The existing child endpoint accepts only
+pause, resume and step for its own authenticated launch. A running
+Step first waits for a confirmed Pause, then requests exactly one
+completed frame. Missing or competing acknowledgements stop the
+sequence. Detached player input requires a running frame owner. The
+editor's separate scene preview retains its intentional queued input.
+Private transfer sessions do not grant these playback commands.
+Frame boundaries do not suspend arbitrary external tasks or clocks.
+
 A runtime that never opens FrameControl does not advertise a fake
 frame or successful control. Stop still cancels only the owned job
 tree; the native process can also close its own windows and return

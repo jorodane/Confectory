@@ -6,6 +6,41 @@ using static Check;
 sealed partial class Scenarios
 {
     public Task EmptyRuntimeView()=>FirstRuntimeView(false,empty:true);
+    async Task CheckPlayerFrames(Page game,bool audio)
+    {
+        const string acknowledged="!player.frameSending&&!job.frame.pending&&job.frame.connected&&job.frame.outcome==='applied'";
+        async Task<long> Control(string op,string mode,int commands=1)
+        {
+            int previous=(await game.Eval("job.frame.ack")).I();
+            string button="document.getElementById('frame-"+op+"')";
+            await game.Wait("!"+button+".disabled&&"+button+".offsetWidth>0");
+            await game.PointerClick(button);
+            await game.Wait(acknowledged+"&&job.frame.mode==="+J(mode)+"&&job.frame.ack==="+(previous+commands),20);
+            return long.Parse((await game.Eval("job.frame.frame")).S());
+        }
+
+        long paused=await Control("pause","paused");
+        if(audio)await game.Wait("runOutput.context.state==='suspended'");
+        var rect=await game.Eval("surfaceFit(canvas)");
+        await game.PointerClickAt(rect!["left"].D()+rect["width"].D()*90/640,rect["top"].D()+rect["height"].D()*116/360);
+        await game.KeyPress(audio?"a":"Enter",audio?"KeyA":"Enter",audio?65:13);
+        await Task.Delay(650);
+        That((await game.Eval("job.frame.frame==='"+paused+"'&&job.frame.inputSequence===0&&job.frame.inputAck===0&&runOutput.inputs.length===0"))!.GetValue<bool>(),
+            "Paused Play advanced or retained input");
+        That(await Control("step","paused")==paused+1&&await Control("step","paused")==paused+2,"Step did not advance exactly once");
+        await game.Capture(Path.Combine(tools.Evidence,"play-paused.png"));
+        if(audio)That((await game.Eval("runOutput.context.state==='suspended'"))!.GetValue<bool>(),"Step restarted audio");
+        await Control("resume","running");
+        await game.Wait("document.activeElement===canvas&&BigInt(job.frame.frame)>"+(paused+2)+"n");
+        long stopped=await Control("step","paused",2);
+        await Task.Delay(600);
+        That(stopped>paused+2&&(await game.Eval("job.frame.frame==='"+stopped+"'&&job.frame.inputAck===0"))!.GetValue<bool>(),
+            "Step from running did not leave Play paused");
+        await Control("resume","running");
+        await game.Wait("document.activeElement===canvas&&job.frame.inputAck===0"+(audio?"&&runOutput.context.state==='running'":""));
+        Console.WriteLine($"PLAY pause {paused}, steps {paused+1}, {paused+2}, running step {stopped}, no buffered input, resumed, audio={audio}");
+    }
+
     public Task FirstRuntimeView()=>FirstRuntimeView(false);
     public Task FirstActorView()=>FirstRuntimeView(false,io:true,actors:true);
     public Task FirstIOView()=>FirstRuntimeView(false,io:true);
@@ -422,6 +457,7 @@ sealed partial class Scenarios
             const string image="runOutput.tapImage?.sha256";
             string previous=live?(await game.Eval(image)).S():"";
             if(empty){
+                await CheckPlayerFrames(game,false);
                 await game.KeyPress("Enter","Enter",13);await Verify(1,"Total = 9");
                 var fit=await game.Eval("surfaceFit(canvas)");
                 await game.PointerClickAt(fit!["left"].D()+fit["width"].D()*90/640,fit["top"].D()+fit["height"].D()*116/360);

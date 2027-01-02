@@ -59,7 +59,7 @@ function notifyGameAudio(state,active){
 function stopRunAudio(state){
   if(state.context)notifyGameAudio(state,false);
   state.audioGeneration++;stopQueue(state);
-  const context=state.context;state.context=null;state.audioCursor='';
+  const context=state.context;state.context=null;state.audioSwitch=false;state.audioCursor='';
   if(context)context.close().catch(()=>{});
 }
 function syncRunOutput(editor,job){
@@ -292,7 +292,7 @@ async function pollRunOutput(state){
 }
 async function pollRunAudio(state){
   try{
-    if(state.context||performance.now()>=state.audioProbe){
+    if(!state.audioPaused&&!state.audioSwitch&&(state.context||performance.now()>=state.audioProbe)){
       const generation=state.audioGeneration,cursor=state.context?state.audioCursor:'';
       state.audioProbe=performance.now()+1000;
       await consumeRunAudio(state,await outputPacket(state,'audio',cursor),generation);
@@ -310,6 +310,7 @@ async function pollRunAudio(state){
 $('run-audio-toggle').onclick=async()=>{
   const state=runOutput;if(!state?.audioAvailable)return;
   if(state.context){stopRunAudio(state);$('run-audio-toggle').textContent='Audio Off';return}
+  if(state.audioPaused)return;
   try{
     const context=new AudioContext(),generation=++state.audioGeneration;state.context=context;notifyGameAudio(state,true);state.audioCursor='';state.next=0;
     await context.resume();
@@ -324,6 +325,49 @@ $('run-output-toggle').onclick=()=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearRunOutput();else if(selected&&editors.has(selected))renderProject(editors.get(selected))});
 window.addEventListener('pagehide',clearRunOutput);
 
+// Both viewports issue commands against the last observed owner. Play
+// has no detach/reconnect authority. The shared scene in Home can also
+// intentionally step a queued input while paused.
+function renderFrameControls(editor,job){
+  const f=job.frame,paused=f?.mode==='paused',play=outputApi==='/play';
+  const ready=job.state==='running'&&f?.connected&&!f.pending&&!editor.frameSending&&
+    (!play||!f.privateTransfer&&!f.inputPending&&!runOutput?.sending&&!runOutput?.awaitObservation);
+  $('frame-pause').hidden=paused;
+  $('frame-resume').hidden=!paused;
+  $('frame-pause').disabled=!ready||f.mode!=='running';
+  $('frame-resume').disabled=!ready||!paused;
+  $('frame-step').disabled=!ready||!paused&&(!play||f.mode!=='running');
+  for(const op of ['pause','step','resume'])$('frame-'+op).onclick=()=>sendFrame(editor,job.id,op);
+  if(runOutput?.job===job.id)syncFrameAudio(runOutput,paused);
+}
+function syncFrameAudio(state,paused){
+  if(!!state.audioPaused===paused)return;
+  state.audioPaused=paused;
+  const context=state.context;
+  if(!context)return;
+  // Freeze already queued PCM and caption times at the same audio clock.
+  // Do not recreate an AudioContext or reset a confirmed stream on Step.
+  const generation=++state.audioGeneration;
+  state.audioSwitch=true;
+  (paused?context.suspend():context.resume()).then(()=>{
+    if(outputCurrent(state)&&generation===state.audioGeneration)state.audioSwitch=false;
+  },()=>{
+    if(outputCurrent(state)&&generation===state.audioGeneration)stopRunAudio(state);
+  });
+}
+async function sendFrame(editor,id,operation){
+  const job=editor.jobs.find(item=>item.id===id),receipt=job?.frame;
+  if(!job||job.state!=='running'||!receipt||editor.frameSending)return;
+  if(outputApi==='/play'&&(receipt.pending||receipt.inputPending||runOutput?.sending||runOutput?.awaitObservation))return;
+  if(runOutput?.job===id)runOutput.cancelInputs();
+  editor.frameSending=true;editor.frameCommandError=null;editor.jobEpoch++;renderProject(editor);
+  try{
+    const result=await request(outputApi+'/frame',{job:id,operation,epoch:receipt.epoch,sequence:receipt.sequence,ack:receipt.ack});
+    if(editor.jobs.includes(job))job.frame=result;
+    if(!result.connected&&operation!=='disconnect')editor.frameCommandError={id,message:'명령 확인 불가 · 현재 상태를 확인하세요 (자동 재전송 없음)'};
+  }catch(error){editor.frameCommandError={id,message:error.message+' · 현재 상태 확인 후 직접 다시 선택하세요'};if(outputApi==='/home'&&selected===editor.id)status(error.message)}
+  finally{editor.jobEpoch++;editor.frameSending=false;renderProject(editor)}
+}
 function runInputEnabled(editor,job){
   const f=job?.frame;
   return !editor.frameSending&&job?.state==='running'&&f?.connected&&f.inputEnabled&&!f.pending&&f.mode==='running';

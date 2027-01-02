@@ -55,17 +55,22 @@ function renderProject(){
   syncRunOutput(player,job);
   if(runOutput?.video)startVideo();
   configureGameInput(player,job);
-  const ready=!!(runOutput?.surfaceCursor&&job.frame.connected&&job.frame.mode==='running');
+  const frame=job.frame,paused=frame.mode==='paused',busy=player.frameSending||frame.pending;
+  $('play-controls').hidden=!!frame.privateTransfer||!frame.available;
+  renderFrameControls(player,job);
+  const ready=!!(runOutput?.surfaceCursor&&frame.connected&&!busy&&frame.mode==='running');
   listen.disabled=!(ready&&runOutput.audioAvailable);
   listen.textContent=runOutput?.context?'소리 끄기':'소리 켜기';
+  if(paused)focused=false;
   if(ready&&!focused){focused=true;canvas.focus({preventScroll:true})}
-  guide.textContent=!ready?'게임 연결 중…':document.activeElement!==canvas?'화면을 눌러 조작하세요':
-    runOutput.context&&!runOutput.audioCursor?'소리 준비 중…':'게임 실행 중';
+  guide.textContent=player.frameCommandError?.message||(busy?'재생 상태 확인 중…':
+    paused&&frame.connected?'일시 정지 · '+frame.frame+' 프레임':!ready?'게임 연결 중…':document.activeElement!==canvas?'화면을 눌러 조작하세요':
+    runOutput.context&&!runOutput.audioCursor?'소리 준비 중…':'게임 실행 중');
 }
 function finish(message){
   if(ended)return;
   ended=true;video?.close();homeToken='';editors.clear();clearRunOutput();socket?.close();
-  $('run-output-content').hidden=true;listen.disabled=true;
+  $('run-output-content').hidden=true;$('play-controls').hidden=true;listen.disabled=true;
   guide.textContent=message;
 }
 listen.onclick=async()=>{
@@ -88,7 +93,8 @@ window.addEventListener('DOMContentLoaded',()=>{
     homeToken=token;job.gameKeys=keys;job.gameLayouts=layouts;
     // A periodic observation must not roll back an acknowledgement or
     // race an in-flight response. Uncertain requests are never replayed.
-    if(runOutput?.sending||job.frame&&(frame.inputSequence<job.frame.inputSequence||frame.inputAck<job.frame.inputAck))return;
+    if(player.frameSending||runOutput?.sending||job.frame&&(frame.inputSequence<job.frame.inputSequence||
+      frame.inputAck<job.frame.inputAck||frame.ack<job.frame.ack||BigInt(frame.frame)<BigInt(job.frame.frame)))return;
     $('transfer-open').hidden=!frame.privateTransfer;
     if(!frame.privateTransfer&&$('transfer').open)$('transfer').close();
     job.frame=frame;

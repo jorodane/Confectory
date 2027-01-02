@@ -17,9 +17,18 @@ footer{font-size:.87rem;justify-content:space-between;color:#c0cfdd}details{widt
 .options{padding:.5em 0}#run-keys{font-size:inherit}#run-actions{flex:1}
 #transfer{background:#132131;color:#e0f4ff;border:1px solid #577088;border-radius:12px;width:min(26rem,80vw);overflow-wrap:anywhere}
 #transfer::backdrop{background:#061021aa}#transfer input{width:min(13rem,80%)}#transfer button{margin:.3rem .15rem}#transfer p{line-height:1.45}#transfer-open{color:#74edcc}
+#play-controls{display:flex;gap:.35rem}
+#play-controls button{min-width:2.55rem;line-height:1.35;padding:.4rem .55rem}
+#play-controls svg{width:1.25em;height:1.25em;vertical-align:middle;fill:currentColor}
+@media(max-width:540px){header{padding:.4rem .55rem;gap:.35rem}#guide{order:1;flex-basis:100%;font-size:.8rem}header button{font-size:.84rem;padding:.4rem .55rem}#play-controls{margin-left:auto}}
 </style></head>
 <body><main>
 <header><strong>PLAY</strong><span id="guide" role="status">게임 연결 중…</span>
+<div id="play-controls" role="group" aria-label="재생 제어" hidden>
+<button id="frame-pause" aria-label="일시정지" title="일시정지" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg></button>
+<button id="frame-resume" aria-label="계속 재생" title="계속 재생" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18l15-9z"/></svg></button>
+<button id="frame-step" aria-label="다음 프레임" title="다음 프레임" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16l12-8zm14 0h3v16h-3z"/></svg></button>
+</div>
 <button id="transfer-open" hidden>참가 관리</button><button id="listen" disabled>소리 켜기</button><button id="quit">종료</button></header>
 <dialog id="transfer" aria-labelledby="transfer-title">
 <strong id="transfer-title">게임 참가</strong><p id="transfer-who"></p><p role="status" id="transfer-message"></p>

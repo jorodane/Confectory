@@ -48,8 +48,10 @@ internal sealed partial class OwnedFrameControl : IDisposable
     string reason="Awaiting an actual cooperative frame owner";
     // Home allocates and later cleans up the private endpoint. Only the
     // approved player child exchanges frames on it in separate-window mode.
+    readonly bool playerWindow;
     internal OwnedFrameControl(IReadOnlyDictionary<string,string> launch)
     {
+        playerWindow=true;
         pipe=launch["CONFECTORY_FRAME_PIPE"];
         secret=launch["CONFECTORY_FRAME_SECRET"];
         handle=launch["CONFECTORY_FRAME_HANDLE"];
@@ -109,6 +111,41 @@ internal sealed partial class OwnedFrameControl : IDisposable
         inputOutcome=latest?["inputOutcome"]?.ToString()??"",inputFrame=latest?["inputFrame"]?.ToString()??"0"};
     public object Status(){lock(gate)return StatusLocked();}
     public void Observe(CancellationToken cancel){lock(gate){if(surface.Transfer is { } transfer&&Stopwatch.GetElapsedTime(transfer.Started)>TimeSpan.FromSeconds(5))surface.Transfer=null;if(!disposed&&attached&&!cancel.IsCancellationRequested)Exchange("observe",cancel);}}
+    // Step in a running viewport means pause at a real boundary first.
+    // Never translate a timeout, a lost lease or a competing command into
+    // permission for the second operation. Wait without holding the pipe.
+    internal async Task<object> PlayControl(LocalProjectHome.FrameRequest request,CancellationToken cancel)
+    {
+        int boundary;
+        lock(gate)
+        {
+            if(!playerWindow||latest?["privateTransfer"]?.GetValue<bool>()==true||inputSent!=inputAck||
+                request.Operation is not ("pause" or "resume" or "step"))
+                throw new InvalidOperationException("Current local frame owner required");
+            bool runningStep=request.Operation=="step"&&latest?["mode"]?.ToString()=="running";
+            var receipt=Control(runningStep?"pause":request.Operation,request.Epoch,request.Sequence,request.Ack,cancel);
+            if(!runningStep||reason!=""||sent<=request.Sequence)return receipt;
+            boundary=sent;
+        }
+        long start=Stopwatch.GetTimestamp();
+        while(true)
+        {
+            lock(gate)
+            {
+                if(disposed||cancel.IsCancellationRequested||!attached||runtime!=request.Epoch||
+                    reason!=""||sent!=boundary||sentAction!="pause"||inputSent!=inputAck||
+                    latest?["privateTransfer"]?.GetValue<bool>()==true||Stopwatch.GetElapsedTime(start).TotalSeconds>=1)
+                    throw new InvalidOperationException("Unconfirmed pause boundary");
+                if(ack==boundary)
+                {
+                    if(latest?["outcome"]?.ToString()!="applied")throw new InvalidOperationException("Pause interrupted");
+                    return Control("step",runtime,boundary,boundary,cancel);
+                }
+            }
+            await Task.Delay(16,cancel);
+            Observe(cancel);
+        }
+    }
     public object Control(string operation,string? epoch,int sequence,int expectedAck,CancellationToken cancel)
     {
         lock(gate)
@@ -149,6 +186,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
         {
             if(disposed||cancel.IsCancellationRequested||!attached||runtime!=epoch||reason!=""||
                 latest?["connected"]?.GetValue<bool>()!=true||!ActiveInput||latest?["inputEnabled"]?.GetValue<bool>()!=true||
+                playerWindow&&latest?["mode"]?.ToString()!="running"||
                 sent!=ack||sequence!=inputSent||expectedAck!=inputAck||inputSent!=inputAck||inputSent>=1024)
                 throw new InvalidOperationException("Observe exact current logical input receipt");
             if(tap is not null)

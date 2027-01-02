@@ -586,7 +586,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p>실행 중 스칼라 값은 프로젝트 데이터나 편집 초안이 아닙니다.</p><span id="stage-status"></span><div id="stage-slots"></div><button id="stage-finish">모든 Stage 닫기 / 종료</button></aside>
 <aside id="frame-controls" hidden aria-label="실행 중 네이티브 프레임"><strong>편집기 미리보기 · 네이티브 런타임</strong>
 <p>실행 팩이 제공한 소프트웨어 영상과 오디오만 표시합니다. 실행물이 허용한 키·탭만 현재 게임 화면에서 전달됩니다.</p>
-<span id="frame-status"></span><button id="frame-pause">Pause</button><button id="frame-step">Step</button><button id="frame-resume">Resume</button><button id="frame-disconnect">Disconnect</button><button id="frame-reconnect">Reconnect</button>
+<span id="frame-status"></span><button id="frame-pause">일시정지</button><button id="frame-resume" hidden>계속 재생</button><button id="frame-step">다음 프레임</button><button id="frame-disconnect">Disconnect</button><button id="frame-reconnect">Reconnect</button>
 <div id="scene-live-input" hidden tabindex="0" role="group" aria-label="실험 A/B 공유 입력" style="border:1px solid var(--line);padding:.4rem;margin:.4rem 0"><span id="scene-live-input-status"></span><div id="scene-live-input-buttons"></div><small>이 영역에 초점을 둔 상태의 허용 키만 A/B에 전달됩니다.</small></div>
 <button id="run-output-toggle">Hide output</button><div id="run-output-content"><div id="run-surface-status"></div><small id="run-fit"></small>
 <div id="run-actions" hidden><small id="run-keys"></small></div>
@@ -7891,14 +7891,13 @@ function renderFrame(editor,job){
     };
   }
   if(!active)return;
-  const receipt=job.frame,ready=job.state==='running'&&!editor.frameSending,connected=ready&&receipt?.connected&&!receipt.pending;
+  const receipt=job.frame,ready=job.state==='running'&&!editor.frameSending;
   $('frame-status').textContent='r'+job.revision+' · '+job.state+' · '+(receipt?.available?(receipt.mode+' · 완료 프레임 '+receipt.frame+' · ack '+receipt.ack):'실제 프레임 응답 대기')+
     (receipt?.pending?' · 명령 완료 대기':'')+(receipt?.outcome&&receipt.outcome!=='applied'?' · 결과 '+receipt.outcome:'')+(receipt?.reason?' · '+receipt.reason:'')+(editor.frameCommandError?.id===job.id?' · '+editor.frameCommandError.message:'');
-  $('frame-pause').disabled=!connected||receipt.mode!=='running';
-  $('frame-step').disabled=$('frame-resume').disabled=!connected||receipt.mode!=='paused';
+  renderFrameControls(editor,job);
   $('frame-disconnect').disabled=!ready||!receipt?.connected;
   $('frame-reconnect').disabled=!ready||!receipt||receipt.connected;
-  for(const op of ['pause','step','resume','disconnect','reconnect'])$('frame-'+op).onclick=()=>sendFrame(editor,job.id,op);
+  for(const op of ['disconnect','reconnect'])$('frame-'+op).onclick=()=>sendFrame(editor,job.id,op);
 }
 async function sendSceneInput(editor,id,key){
   const job=editor.jobs.find(item=>item.id===id),receipt=job?.frame;
@@ -7909,18 +7908,6 @@ async function sendSceneInput(editor,id,key){
     if(editor.jobs.includes(job))job.frame=result;
   }catch(error){if(selected===editor.id)status(error.message)}
   finally{editor.jobEpoch++;editor.sceneInputSending=false;renderProject(editor)}
-}
-async function sendFrame(editor,id,operation){
-  const job=editor.jobs.find(item=>item.id===id),receipt=job?.frame;
-  if(!job||job.state!=='running'||!receipt||editor.frameSending)return;
-  if(runOutput?.job===id)runOutput.cancelInputs();
-  editor.frameSending=true;editor.frameCommandError=null;editor.jobEpoch++;renderProject(editor);
-  try{
-    const result=await request('/home/frame',{job:id,operation,epoch:receipt.epoch,sequence:receipt.sequence,ack:receipt.ack});
-    if(editor.jobs.includes(job))job.frame=result;
-    if(!result.connected&&operation!=='disconnect')editor.frameCommandError={id,message:'명령 확인 불가 · 현재 상태를 확인하세요 (자동 재전송 없음)'};
-  }catch(error){editor.frameCommandError={id,message:error.message+' · 현재 상태 확인 후 직접 다시 선택하세요'};if(selected===editor.id)status(error.message)}
-  finally{editor.jobEpoch++;editor.frameSending=false;renderProject(editor)}
 }
 function renderStage(editor,job){
   const panel=$('stage-controls'),active=job?.kind==='stage';panel.hidden=!active;

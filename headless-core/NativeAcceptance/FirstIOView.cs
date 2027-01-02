@@ -305,6 +305,7 @@ sealed partial class Scenarios
         await game.Wait("runOutput.audioAvailable&&!document.getElementById('listen').disabled");
         await game.PointerClick("document.getElementById('listen')");
         await game.Wait("runOutput.context?.state==='running'&&!!runOutput.audioCursor&&document.activeElement===canvas");
+        if(!actors)await CheckPlayerFrames(game,true);
         await game.Eval("""
             (()=>{
               window.pulses=[];
