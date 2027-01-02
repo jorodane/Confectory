@@ -9,4 +9,29 @@
   <ItemGroup>
     <Compile Include="../../headless-core/LocalWebProbe/OwnedFrameControl.cs;../../headless-core/LocalWebProbe/OwnedRunOutput.cs;../../headless-core/LocalWebProbe/PlayVideo.cs" Link="Frame/%(Filename).cs" />
   </ItemGroup>
+  <!-- Compile the same desktop text providers that UIOrder supplies to games. -->
+  <UsingTask TaskName="GeneratePlayerLabels" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <DirectoryPath ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var code = "internal static class PlayerLabels { internal static int[] MeasureLabel(string text,int[] artwork) {\n"
+          + File.ReadAllText(Path.Combine(DirectoryPath,"MeasureLabel.csbody"))
+          + "\n} internal static string AlignedTextMask(string text,int width,bool centered) {\n"
+          + File.ReadAllText(Path.Combine(DirectoryPath,"AlignedTextMask.csbody")) + "\n}}\n";
+        if (!File.Exists(OutputFile) || File.ReadAllText(OutputFile) != code)
+            File.WriteAllText(OutputFile,code);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="CompilePlayerLabels" BeforeTargets="CoreCompile">
+    <GeneratePlayerLabels DirectoryPath="$(MSBuildProjectDirectory)/../../packs/ui-order"
+        OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)PlayerLabels.g.cs" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)PlayerLabels.g.cs" />
+    </ItemGroup>
+  </Target>
 </Project>

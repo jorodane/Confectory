@@ -6,9 +6,9 @@ using System.Security.Cryptography;
 // executable, supply startup switches or reattach an editor session.
 internal static class Program
 {
-    static int Main()
+    static int Main(string[] args)
     {
-        try { return Run(); }
+        try { return Run(args); }
         catch(Exception e) when(e is not OutOfMemoryException)
         {
             Console.Error.WriteLine("Cannot start the game: "+e.Message);
@@ -16,7 +16,7 @@ internal static class Program
         }
     }
 
-    static int Run()
+    static int Run(string[] args)
     {
         string root=Path.GetFullPath("..",AppContext.BaseDirectory);
         var package=JsonNode.Parse(File.ReadAllBytes(Path.Combine(root,"runtime-package.json")))!;
@@ -52,7 +52,16 @@ internal static class Program
             Directory.EnumerateFiles(root,"*.dll").Any(path=>!names.Contains(Path.GetFileName(path))))
             throw new InvalidDataException("Game files differ from the export.");
 
-        using var display=new Display(routes);
+        string mode="both";
+        bool muted=false;
+        foreach(string arg in args)
+        {
+            if(arg=="--mute")muted=true;
+            else if(arg is "--captions=standard" or "--captions=closed" or "--captions=both" or "--captions=off")
+                mode=arg["--captions=".Length..];
+            else throw new ArgumentException("Unknown player option.");
+        }
+        using var display=new Display(routes,mode,muted);
         using var owner=new OwnedFrameControl();
         var start=new ProcessStartInfo(Environment.ProcessPath!){
             WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,
@@ -109,6 +118,7 @@ internal static class Program
                             display.Play(packet);
                             cursor=packet["cursor"]!.GetValue<string>();
                         }
+                        else if(packet?["reason"]?.ToString()!="busy")display.StopAudio();
                         audio=now+25;
                     }
                 }
@@ -137,6 +147,8 @@ internal sealed partial class OwnedFrameControl
     {
         // Input checks the last validated layout again under the same lock.
         // If a publication superseded it, discard that gesture, never replay it.
+        if(tap!=null&&(tap.WheelX!=0||tap.WheelY!=0))
+            lock(gate)if(latest?["scrollEnabled"]?.GetValue<bool>()!=true)return;
         try { Input(runtime,inputSent,inputAck,key,stop,tap); }
         catch(InvalidOperationException) { }
     }

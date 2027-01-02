@@ -146,7 +146,7 @@ internal static class LocalRuntimePackage
                 runtimeOptions=new{tfm="net10.0",framework=new{name="Microsoft.NETCore.App",version="10.0.0"}}}));
             if(launcher)files["run"]=System.Text.Encoding.UTF8.GetBytes("""
                 #!/bin/sh
-                exec "${CONFECTORY_DOTNET:-dotnet}" "$(dirname "$0")/player/Confectory.Player.dll"
+                exec "${CONFECTORY_DOTNET:-dotnet}" "$(dirname "$0")/player/Confectory.Player.dll" "$@"
                 """+"\n");
         }
         var receipt=JsonSerializer.SerializeToUtf8Bytes(new{format="confectory-native-runtime-package-v1",

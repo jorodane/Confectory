@@ -19,13 +19,16 @@ internal sealed partial class Display : IDisposable
     public bool Pending=>queue.Count>0;
     public (string? Key,Tap? Tap) Take()=>queue.Dequeue();
 
-    internal Display(Dictionary<string,string> routes)
+    internal Display(Dictionary<string,string> routes,string mode,bool muted)
     {
-        this.routes=routes;
+        this.routes=routes;captionMode=mode;this.muted=muted;
         NativeLibrary.SetDllImportResolver(typeof(Display).Assembly,(name,_,_)=>name=="SDL2"?
             NativeLibrary.Load(OperatingSystem.IsLinux()?"libSDL2-2.0.so.0":Path.Combine(AppContext.BaseDirectory,"SDL2.dll")):0);
         SDL_SetMainReady();
+        SDL_SetHint("SDL_TOUCH_MOUSE_EVENTS","0");
+        SDL_SetHint("SDL_MOUSE_TOUCH_EVENTS","0");
         Check(SDL_Init(0x20));
+        SetupPad();
     }
     static void Check(int result)
     {
@@ -75,9 +78,11 @@ internal sealed partial class Display : IDisposable
                 info["resize"]?["ack"]?.GetValue<int>()??0,w,h,0,0,0,0,Layout:info["inputLayout"]?.ToString());
             exposed=true;
         }
+        if(image!=null)UpdateCaptions(image.Width,image.Height);
         if(exposed&&texture!=0)
         {
             Check(SDL_RenderClear(renderer));Check(SDL_RenderCopy(renderer,texture,0,0));
+            if(subtitles!=0)Check(SDL_RenderCopy(renderer,subtitles,0,ref captionBox));
             SDL_RenderPresent(renderer);exposed=false;
         }
         if(item==null)return false;
@@ -85,28 +90,10 @@ internal sealed partial class Display : IDisposable
         return true;
     }
 
-    public void Play(JsonObject packet)
-    {
-        if(!audioAttempted)
-        {
-            audioAttempted=true;
-            var spec=new AudioSpec{Rate=16000,Format=0x8010,Channels=1,Samples=512};
-            if(SDL_InitSubSystem(0x10)==0)device=SDL_OpenAudioDevice(0,0,ref spec,0,0);
-            if(device!=0)SDL_PauseAudioDevice(device,0);
-        }
-        if(device==0)return; // a machine without an audio device can still play
-        if(packet["reset"]!.GetValue<bool>())SDL_ClearQueuedAudio(device);
-        foreach(var entry in packet["chunks"]!.AsArray())
-        {
-            if(entry!["replace"]!=null||SDL_GetQueuedAudioSize(device)>64000)SDL_ClearQueuedAudio(device);
-            string pcm=entry["pcm"]!.GetValue<string>().Replace('-','+').Replace('_','/');
-            byte[] bytes=Convert.FromBase64String(pcm.PadRight((pcm.Length+3)/4*4,'='));
-            Check(SDL_QueueAudio(device,bytes,(uint)bytes.Length));
-        }
-    }
-
     public void Dispose()
     {
+        ResetPad();
+        if(subtitles!=0)SDL_DestroyTexture(subtitles);
         if(device!=0)SDL_CloseAudioDevice(device);
         if(texture!=0)SDL_DestroyTexture(texture);
         if(renderer!=0)SDL_DestroyRenderer(renderer);

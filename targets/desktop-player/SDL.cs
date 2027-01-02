@@ -7,6 +7,14 @@ internal sealed partial class Display
     {
         [FieldOffset(0)] public uint Type;
         [FieldOffset(12)] public byte Detail;
+        [FieldOffset(12)] public uint MouseId;
+        [FieldOffset(16)] public int WheelX;
+        [FieldOffset(20)] public int WheelY;
+        [FieldOffset(24)] public uint Direction;
+        [FieldOffset(8)] public long Touch;
+        [FieldOffset(16)] public long Finger;
+        [FieldOffset(24)] public float TouchX;
+        [FieldOffset(28)] public float TouchY;
         [FieldOffset(13)] public byte Repeat;
         [FieldOffset(16)] public int Scan;
         [FieldOffset(24)] public ushort Modifiers;
@@ -72,4 +80,30 @@ internal sealed partial class Display
     static extern void SDL_DestroyWindow(nint window);
     [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
     static extern void SDL_Quit();
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rect {public int X,Y,W,H;}
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern int SDL_SetHint(string name,string value);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern uint SDL_GetMouseState(out int x,out int y);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern void SDL_RenderWindowToLogical(nint renderer,int windowX,int windowY,out float x,out float y);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern int SDL_NumJoysticks();
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern int SDL_IsGameController(int index);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern nint SDL_GameControllerOpen(int index);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern void SDL_GameControllerClose(nint pad);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern int SDL_GameControllerGetAttached(nint pad);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern byte SDL_GameControllerGetButton(nint pad,int button);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern short SDL_GameControllerGetAxis(nint pad,int axis);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern int SDL_RenderCopy(nint renderer,nint texture,nint src,ref Rect dst);
+    [DllImport("SDL2",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
+    static extern int SDL_SetTextureBlendMode(nint texture,int mode);
 }
