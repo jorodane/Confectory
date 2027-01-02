@@ -42,6 +42,7 @@ sealed partial class Scenarios
         await Click("#layout-add");await Click("[data-widget-choice=image]");
         await page.Fill(El("[data-image-name]"),"Layer");
         await Click("[data-image-create]");
+        await SaveNewWidget(page,In);
         try{await page.Wait(model+".info.revision===3&&"+In("!layoutState.loading&&[...layoutState.selected].some(isLayoutImage)"));}
         catch{Console.WriteLine("IMAGE creation "+await page.Eval(In("[$('layout-status').textContent,[...layoutState.selected]]")));throw;}
         string image=(await page.Eval(In("[...layoutState.selected].find(isLayoutImage)"))).S();

@@ -49,6 +49,7 @@ sealed partial class Scenarios
                 await p.Click(C("[data-add-layout-text='"+ns+"Right']"));
                 await p.Fill(C("[data-text-name]"),"Title");await p.Fill(C("[data-text-value]"),"First");
                 await p.Click(C("[data-text-create]"));
+                await SaveNewWidget(p,Inside);
                 string text=C("#layout-canvas [data-layout-literal]");
                 await p.Wait(model+".info.revision===1&&"+text+"!=null");
                 label=(await p.Eval(text+".dataset.layoutLiteral")).S();

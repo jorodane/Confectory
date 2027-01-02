@@ -132,6 +132,7 @@ sealed partial class Scenarios
             async Task<string> Create(string parent,string target,string name,int rev){
                 await page.Click(Add(parent));await page.Fill(C("[data-embed-source]"),target);
                 await page.Fill(C("[data-embed-name]"),name);await page.Click(C("[data-embed-create]"));
+                await SaveNewWidget(page,Inside);
                 string find=Inside("[...layoutState.selected].find(id=>isLayoutEmbed(id)&&layoutValue(id,'Name')==="+J(name)+")");
                 await page.Wait(model+".info.revision==="+(rev+shift)+"&&!!"+find);
                 var id=(await page.Eval(find)).S();

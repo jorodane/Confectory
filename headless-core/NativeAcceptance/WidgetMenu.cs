@@ -94,6 +94,9 @@ sealed partial class Scenarios
             await p.KeyPress("Escape","Escape",27);await p.Wait(Move("Start")+"?.textContent==='Start'&&"+Changes(0));
             await p.ProjectPointer(Move("Back"));await p.Wait(Menu("Back")+"?.isConnected");
             await p.ProjectPointer(Move("Left"));await p.Wait("!"+Menu("Back")+"&&"+Menu("Left")+"?.isConnected");
+            // Left's popover can cover its child row. Dismiss it before
+            // pointing at Start, after verifying Back -> Left replacement.
+            await p.KeyPress("Escape","Escape",27);await p.Wait("!"+Menu("Left")+"&&"+Options("Left")+".matches(':focus')");
             await p.ProjectPointer(Move("Start"));await p.Wait(Menu("Start")+"?.isConnected");
             await p.Click(Command("copy"));await p.Wait("!"+C("#widget-confirm")+".hidden&&"+C("#widget-message")+".textContent.includes('Start')");
             await p.Click(C("#widget-cancel"));

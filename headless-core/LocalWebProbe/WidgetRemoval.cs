@@ -67,10 +67,17 @@ internal sealed partial class ObjectCreationSpec
     internal static bool RemovalTarget(RevisionTarget target)=>target.FieldId?.StartsWith(WidgetRemovalPrefix,StringComparison.Ordinal)==true;
     internal CopyReceipt? LastRemoval {get;private set;}
     internal bool WidgetRemoved(string id)=>typed?.Widgets?.Removed(id)==true;
-    internal RevisionTarget[]? RemovalTargets(string root,long revision,Func<RevisionTarget,RevisionValue?> get)
+    internal RevisionTarget[]? RemovalTargets(string root,long revision,Func<RevisionTarget,RevisionValue?> get,bool batch=false)
     {
         if(!NominalAuthoring||typed?.Widgets is not {} widgets)return null;
-        string[]? tree=widgets.IOType(root)!=null?[root]:widgets.CopyTree(root,get);
+        string[]? tree;
+        if(batch){
+            // A multi-root inverse must name every original destination and
+            // only those destinations. A Redo renews that exact receipt.
+            if(LastCopy is not {} receipt||receipt.Revision!=revision||!receipt.Targets.All(NewWidget))return null;
+            tree=receipt.Targets.Select(t=>Id(t.FieldId.Split(':')[2])).ToArray();
+            if(tree[0]!=root)return null;
+        }else tree=widgets.IOType(root)!=null?[root]:widgets.CopyTree(root,get);
         if(tree==null)return null;
         foreach(string id in tree)
         {
@@ -82,15 +89,16 @@ internal sealed partial class ObjectCreationSpec
         }
         if(!widgets.CanRemove(tree,get))return null;
         string prefix=WidgetRemovalPrefix+revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return tree.Select((id,index)=>new RevisionTarget(id,prefix+(index==0?":root":":child"))).ToArray();
+        return tree.Select((id,index)=>new RevisionTarget(id,prefix+(index==0?batch?":batch":":root":":child"))).ToArray();
     }
     internal bool ValidateWidgetRemoval(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(commit.WorkerOrigin!=null)return false;
         bool restore=commit.Changes[0].Value.ValueKind==JsonValueKind.True;
+        if(!restore&&commit.Changes[0].Target.FieldId.EndsWith(":batch",StringComparison.Ordinal)&&LastCopy?.Author!=commit.Author)return false;
         var expected=restore?
             LastRemoval is {} last&&last.Revision==commit.Revision-1&&last.Author==commit.Author?last.Targets:null:
-            RemovalTargets(commit.Changes[0].Target.ObjectId,commit.Revision-1,t=>state.GetValueOrDefault(t));
+            RemovalTargets(commit.Changes[0].Target.ObjectId,commit.Revision-1,t=>state.GetValueOrDefault(t),commit.Changes[0].Target.FieldId.EndsWith(":batch",StringComparison.Ordinal));
         return expected!=null&&expected.SequenceEqual(commit.Changes.Select(c=>c.Target))&&
             commit.Changes.All(c=>WidgetRemoved(c.Target.ObjectId)==restore&&c.BaseVersion==(restore?1:0)&&
                 c.Value.ValueKind==(restore?JsonValueKind.True:JsonValueKind.False));
@@ -99,6 +107,8 @@ internal sealed partial class ObjectCreationSpec
     {
         bool restore=commit.Changes[0].Value.GetBoolean();
         foreach(var c in commit.Changes)typed!.Widgets!.SetMembership(c.Target.ObjectId,restore);
+        if(restore&&commit.Changes[0].Target.FieldId.EndsWith(":batch",StringComparison.Ordinal))
+            LastCopy=LastCopy! with{Revision=commit.Revision};
         LastRemoval=restore?null:new(commit.Author,commit.Revision,commit.Changes.Select(c=>c.Target).ToArray());
     }
 }
@@ -112,8 +122,9 @@ internal sealed partial class TargetCollaborationProbe
     {
         if(!WidgetOwner(author.Role)||group.Any(item=>!author.Role.Read.Contains(item.Id)||!objectFields.ContainsKey(item.Id)))return null;
         bool restore=group[0].Version==1;
+        if(!restore&&group[0].Field.EndsWith(":batch",StringComparison.Ordinal)&&CopyUndo(author.Role)==null)return null;
         var expected=restore?RemovalUndo(author.Role)!=null?creation!.LastRemoval!.Targets:null:
-            creation!.RemovalTargets(group[0].Id,journal.Revision,RemovalRead);
+            creation!.RemovalTargets(group[0].Id,journal.Revision,RemovalRead,group[0].Field.EndsWith(":batch",StringComparison.Ordinal));
         if(expected==null||!group.SequenceEqual(expected.Select(t=>new TargetBasis(t.ObjectId,t.FieldId,restore?1:0))))return null;
         return new(group,group.Select(t=>new TargetBasis(t.Id,SemanticDeclarationCreation.Presence,0)).ToArray(),
             expected.Select(t=>new RevisionChange(t,restore?1:0,JsonSerializer.SerializeToElement(restore))).ToArray());
@@ -122,7 +133,7 @@ internal sealed partial class TargetCollaborationProbe
     {
         if(!WidgetOwner(author.Role)||!CopyAccess(author.Role))return Results.StatusCode(403);
         if(request.Ids is not [var root]||string.IsNullOrEmpty(root)||!author.Role.Read.Contains(root)||
-            creation!.RemovalTargets(root,journal.Revision,RemovalRead) is not {} targets||
+            creation!.RemovalTargets(root,journal.Revision,RemovalRead,request.Batch) is not {} targets||
             CopyPlan(author,targets.Select(t=>new TargetBasis(t.ObjectId,t.FieldId,0)).ToArray()) is not {} plan)
             return Results.Conflict(new{error="삭제할 수 없습니다. 프로젝트에서 만든 위젯과 자손만 선택하세요. 원본 문서·외부 참조와 연결된 항목은 보호됩니다. 한 번에 최대 16개까지 삭제할 수 있습니다."});
         return Results.Json(new{targets=plan.Targets,basis=plan.Basis,values=plan.Inverse.Select(c=>c.Value),

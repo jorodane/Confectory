@@ -44,6 +44,7 @@ sealed partial class Scenarios
             That(Frames(store).Count==0,"Duplicate name created a text declaration");
             await page.Fill(C("[data-text-name]"),"Score");await page.Fill(C("[data-text-value]"),initial);
             await page.Click(C("[data-text-create]"));
+            await SaveNewWidget(page,Inside);
             await page.Wait(model+".info.revision===1&&"+Literal()+"!=null");
             id=(await page.Eval(Literal()+".dataset.layoutLiteral")).S();
             await Expect(page,initial,240);

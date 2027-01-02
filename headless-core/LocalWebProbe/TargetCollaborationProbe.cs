@@ -1231,7 +1231,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices(role.Read.Contains)??[]:[],
                 contextActions=ContextFunctions(role,null),
                 contextOwners=MenuOwner(role)?catalog.ContextMenu.Scoped.Keys.Where(id=>ActiveEntry(role,id)).ToArray():[],
-                widgetRemoveUndo=RemovalUndo(role),widgetCopyUndo=WidgetOwner(role)&&creation?.LastCopy is {} last&&ObjectCreationSpec.WidgetHead(last.Targets[0])?CopyUndo(role):null,copyEnabled=CopyAccess(role),copyUndo=CopyUndo(role),linkUndo=LinkReceipt(role),
+                widgetRemoveUndo=RemovalUndo(role),widgetCopyUndo=WidgetOwner(role)&&creation?.LastCopy is {} last&&(ObjectCreationSpec.WidgetHead(last.Targets[0])||ObjectCreationSpec.NewWidget(last.Targets[0]))?CopyUndo(role):null,copyEnabled=CopyAccess(role),copyUndo=CopyUndo(role),linkUndo=LinkReceipt(role),
                 projectViews=integrated&&!role.Scoped?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
                 functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleProject=FullRole(role)?contracts?.ProjectOwner:null,moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }
@@ -3552,7 +3552,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(CanReceive(role,target))return true;
         if(CopyGroup(group)&&FullRole(role)&&target.FieldId=="$declaration"&&!journal.Contains(target))
             return group.Any(t=>role.Read.Contains(t.Id)&&ObjectCreationSpec.CopyAddress(new(t.Id,t.Field),journal.Revision,out string name)&&
-                (semantic?.CopyMarkerFor(t.Id,name)!=null||creation!.CopyKey(t.Id,name)!=null)&&creation!.Id(name)==target.ObjectId);
+                (semantic?.CopyMarkerFor(t.Id,name)!=null||creation!.DeclarationKey(new(t.Id,t.Field),name)!=null)&&creation!.Id(name)==target.ObjectId);
         if(MixedKind(group)!=MixedAuthoredSave.PrivateKind||!FullRole(role))return false;
         foreach(var marker in group.Select(item=>new RevisionTarget(item.Id,item.Field)).Where(PrivateSlotCopy.Target))
         {

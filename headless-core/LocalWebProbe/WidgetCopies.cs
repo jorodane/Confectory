@@ -116,6 +116,63 @@ internal sealed partial class WidgetLayouts
 
 internal sealed partial class ObjectCreationSpec
 {
+    // A new subtree uses the same revision-bound declaration reservations as
+    // a copy. Each head names its confirmed enclosing panel and a fresh local
+    // declaration. Never use the enclosing panel as the value template.
+    internal static bool NewWidget(RevisionTarget target)=>target.FieldId.Split(':') is
+        ["$duplicate",_,_,"new-CanvasLayout" or "new-ButtonLayout" or "new-TextLayout" or "new-ImageLayout" or "new-EmbeddedLayout"];
+    internal string? DeclarationKey(RevisionTarget target,string name)
+    {
+        if(!NewWidget(target))return CopyKey(target.ObjectId,name);
+        if(!NominalAuthoring||!CopyNameAvailable(name)||typed?.Widgets?.CopyType(target.ObjectId)!=WidgetLayouts.Panel)return null;
+        var schema="Confectory.UIOrder::"+target.FieldId.Split(':')[3][4..];
+        if(!fixedSchemas.ContainsKey(schema)||KeyForId(schema) is not {} local)return null;
+        var key="use:"+local+":"+name;
+        return CanKey(key)&&SchemaFor(key)==schema&&MarkerName(Marker(key))==key?key:null;
+    }
+
+    // A membership Redo renews the Undo receipt, not the immutable
+    // creation addresses in that receipt.
+    internal long OriginalWidgetRevision {get;private set;}
+
+    // Resolve each edge against a previously validated parent. Use the
+    // ordinary single-object constructor and its full pack/type checks.
+    // Only this locked planning pass can see the temporary membership.
+    bool AppendWidgetCreations(List<(string Source,string Key,SchemaView Schema)> keys,
+        Func<RevisionTarget,RevisionValue?> get,List<RevisionChange> changes)
+    {
+        var widgets=typed!.Widgets!;
+        var overlay=new Dictionary<RevisionTarget,RevisionValue>();
+        RevisionValue? Read(RevisionTarget t)=>overlay.GetValueOrDefault(t)??get(t);
+        var parents=new Dictionary<string,string>();
+        var numbers=widgets.ButtonParents.ToDictionary(id=>Read(new(id,"Id"))!.Value.GetInt32());
+        var staged=new List<string>();
+        try{
+            foreach(var (source,key,schema) in keys){
+                var data=changes[staged.Count].Value;
+                if(data.ValueKind!=JsonValueKind.Object||data.TryGetProperty("DocumentTitle",out _)||
+                    Plan(Marker(key),data,Read) is not {} plan||plan[^1].Target!=EvolutionTarget(key))return false;
+                var parent=schema.Id==WidgetLayouts.Button?
+                    TypedDataCatalog.NativeText(data.GetProperty("Panel")).GetProperty("$ref").GetString():
+                    numbers.GetValueOrDefault(data.GetProperty("ParentId").GetInt32());
+                if(parent==null||parents.GetValueOrDefault(parent,parent)!=source)return false;
+                var id=Id(key);
+                if(schema.Id==WidgetLayouts.Panel){
+                    numbers.Add(data.GetProperty("Id").GetInt32(),id);
+                    parents.Add(id,source);
+                }
+                foreach(var c in plan.SkipLast(1)){
+                    overlay.Add(c.Target,new(1,c.Value));
+                    changes.Add(c);
+                }
+                widgets.TrackCopy(id,schema.Id,true,data.TryGetProperty("Text",out _),
+                    data.TryGetProperty("Sizing",out _),data.TryGetProperty("CanvasFitWidth",out _));
+                staged.Add(id);
+            }
+            return true;
+        }finally{foreach(var id in staged)widgets.TrackCopy(id,"",false,false);}
+    }
+
     internal static bool WidgetHead(RevisionTarget t)=>t.FieldId.EndsWith(":widget",StringComparison.Ordinal);
     // Planning and peer voting see only identities. Membership is resolved
     // against the owner's submitted values under the same revision lock.

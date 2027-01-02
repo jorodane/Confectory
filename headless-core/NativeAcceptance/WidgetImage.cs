@@ -88,6 +88,7 @@ sealed partial class Scenarios
                 if(content)blue=(await page.Eval(Option("10×8"))).S();
                 That(Parse(image)["id"].S()==asset,"Incorrect image choice");
                 await page.Fill(C("[data-image-source]"),image);await page.Click(C("[data-image-create]"));
+                await SaveNewWidget(page,Inside);
                 string find=Inside("[...layoutState.selected].find(id=>isLayoutImage(id)&&layoutValue(id,'Name')==="+J(name)+")");
                 await page.Wait(model+".info.revision==="+(n+1)+"&&!!"+find);
                 ids[n]=(await page.Eval(find)).S();

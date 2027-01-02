@@ -134,6 +134,7 @@ sealed partial class Scenarios
                     await page.Fill(sourceField,(await page.Eval("[..."+sourceField+".options].find(o=>o.textContent.endsWith('12×4')).value")).S());
                 }
                 await page.Click(create);
+                await SaveNewWidget(page,Inside);
                 string find=Inside("[...layoutState.selected].find(id=>layoutValue(id,'Name')==="+J(name)+")");
                 try{await page.Wait(model+".info.revision==="+revision+"&&!!"+find,10);}
                 catch{
@@ -163,6 +164,7 @@ sealed partial class Scenarios
                 await page.Fill(action,ns+"ActivateBody");
                 if(empty)await page.Capture(Path.Combine(tools.Evidence,"first-button-create.png"));
                 await page.Click(create);
+                await SaveNewWidget(page,Inside);
                 string find=Inside("[...layoutState.selected].find(id=>layoutValue(id,'Name')==='버튼')");
                 try{await page.Wait(model+".info.revision===2&&!!"+find,10);}
                 catch{

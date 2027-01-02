@@ -81,6 +81,7 @@ sealed partial class Scenarios
             await p.Click(C("[data-add-layout-embed='"+ns+"Inset']"));
             await p.Fill(C("[data-embed-source]"),ns+"Right");await p.Fill(C("[data-embed-name]"),"Shared");
             await p.Click(C("[data-embed-create]"));
+            await SaveNewWidget(p,Inside);
             await p.Wait(model+".info.revision===2&&"+Inside("!layoutState.loading&&uiCatalog.family().list('Sample.Screens::Inset').length===1"));
             if(!(await p.Eval(Select("Start")+".checked"))!.GetValue<bool>())await p.Click(Select("Start"));
             await p.Fill(Field("Start","Text"),"original draft");

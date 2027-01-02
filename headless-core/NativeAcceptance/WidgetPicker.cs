@@ -107,6 +107,7 @@ sealed partial class Scenarios
             await Pick(page);await page.Fill(search,"텍스트");await page.Enter();
             await page.Fill(C("[data-text-name]"),"Score");await page.Fill(C("[data-text-value]"),"Scoreboard");
             await page.Click(C("[data-text-create]"));
+            await SaveNewWidget(page,Inside);
             async Task<string> Created(string expr,int revision){
                 string find=Inside("[...layoutState.selected].find(id=>"+expr+")");
                 await page.Wait(model+".info.revision==="+revision+"&&!!"+find);
@@ -131,6 +132,7 @@ sealed partial class Scenarios
             await Pick(page);await Press(page,uis);await Press(page,doc(twin));
             await page.Wait(C("[data-embed-source]")+".value==="+J(twin));
             await page.Fill(C("[data-embed-name]"),"Instance");await page.Click(C("[data-embed-create]"));
+            await SaveNewWidget(page,Inside);
             outer=await Created("isLayoutEmbed(id)&&layoutValue(id,'Name')==='Instance'",4);
             await page.Wait(Inside("uiCatalog.family().parents.get("+J(outer)+")")+"==="+J(left));
             Console.WriteLine("I02 duplicate titles "+middle+" / "+twin+"; text "+text+" placed via "+outer+" in "+left);

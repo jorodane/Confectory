@@ -58,7 +58,7 @@ internal sealed partial class ObjectCreationSpec
     {
         name="";
         string[] parts=target.FieldId.Split(':');
-        if(parts is not (["$duplicate",_,_] or ["$duplicate",_,_,"child" or "widget"])||
+        if((!NewWidget(target)&&parts is not (["$duplicate",_,_] or ["$duplicate",_,_,"child" or "widget"]))||
            parts[1]!=revision.ToString(System.Globalization.CultureInfo.InvariantCulture)||parts[2].Contains('/'))return false;
         name=parts[2];return true;
     }
@@ -116,8 +116,10 @@ internal sealed partial class ObjectCreationSpec
             var map=new Dictionary<string,string>(StringComparer.Ordinal);
             var keys=new List<(string Source,string Key,SchemaView Schema)>();
             var changes=new List<RevisionChange>();
+            bool creating=targets.All(NewWidget);
+            if(targets.Any(NewWidget)&&(!creating||undo||submitted?.Length!=targets.Length))return null;
             bool widget=targets.Any(t=>typed!.Widgets?.CopyType(t.ObjectId)!=null||WidgetHead(t));
-            if(widget ? !WidgetSelection(targets) : CopySemantics?.ExactCopies(targets)==false)return null;
+            if(!creating&&(widget ? !WidgetSelection(targets) : CopySemantics?.ExactCopies(targets)==false))return null;
             foreach(var target in targets)
             {
                 if(!CopyAddress(target,revision-(undo?1:0),out string name)||
@@ -128,7 +130,7 @@ internal sealed partial class ObjectCreationSpec
                 }
                 else
                 {
-                    if(CopyKey(target.ObjectId,name) is not {} key||!map.TryAdd(target.ObjectId,Id(key))||
+                    if(DeclarationKey(target,name) is not {} key||!map.TryAdd(creating?name:target.ObjectId,Id(key))||
                        View(key,get) is not {AddOnly:false,RetirementOnly:false} schema||
                        schema.Deleted is {Length:>0}||schema.Removed is {Count:>0})return null;
                     keys.Add((target.ObjectId,key,schema));
@@ -137,11 +139,12 @@ internal sealed partial class ObjectCreationSpec
                 changes.Add(new(target,undo?1:0,value));
             }
             if(map.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=map.Count)return null;
-            if(!undo&&CopySemantics!=null)
+            if(!creating&&!undo&&CopySemantics!=null)
                 foreach(var target in targets)
                     if(!CopySemantics.AppendCopy(target.ObjectId,target.FieldId.Split(':')[2],map,get,changes))return null;
             if(!undo&&keys.Count>0&&!typed!.WithCopyTargets(keys.Select(row=>(Id(row.Key),row.Schema.Id)),()=>
             {
+                if(creating)return AppendWidgetCreations(keys,get,changes);
                 if(widget)return AppendWidgetCopies(keys,map,get,changes);
                 foreach(var (source,key,schema) in keys)
                 {
@@ -178,14 +181,16 @@ internal sealed partial class ObjectCreationSpec
         var heads=commit.Changes.TakeWhile(c=>CopyTarget(c.Target)).Select(c=>c.Target).ToArray();
         bool active=commit.Changes[0].Value.ValueKind!=JsonValueKind.False;
         LastCopy=active?new(commit.Author,commit.Revision,heads):null;
+        if(active&&NewWidget(heads[0]))OriginalWidgetRevision=commit.Revision;
         var frame=commit.Changes.ToDictionary(change=>change.Target,change=>change.Value);
         foreach(var target in heads)
         {
             if(CopySemantics?.IsKnown(target.ObjectId)==true)continue;
-            string key=CopyKey(target.ObjectId,target.FieldId.Split(':')[2])!;
+            string key=DeclarationKey(target,target.FieldId.Split(':')[2])!;
             string id=Id(key),schema=SchemaFor(key);
             if(!consumersBySchema.TryGetValue(schema,out var members))consumersBySchema.Add(schema,members=[]);
-            if(typed!.Widgets?.CopyType(target.ObjectId)!=null)
+            if(NewWidget(target))typed!.Widgets!.RegisterDefinition(id,schema,frame[Marker(key)]);
+            else if(typed!.Widgets?.CopyType(target.ObjectId)!=null)
                 typed.Widgets.TrackCopy(id,schema,active,frame.ContainsKey(new(id,"Text")),frame.ContainsKey(new(id,"Sizing")),frame.ContainsKey(new(id,"CanvasFitWidth")));
             if(active){members.Add(id);typed!.RegisterCreatedObject(id,schema);}
             else{members.Remove(id);retiredCopies.Add(id);typed!.RetireCopy(id);}
@@ -199,7 +204,8 @@ internal sealed partial class ObjectCreationSpec
 
 internal sealed partial class TargetCollaborationProbe
 {
-    internal sealed record FinderCopyRequest(string[] Ids,bool Widget=false,string[]? Selection=null);
+    internal sealed record FinderCopyRequest(string[] Ids,bool Widget=false,string[]? Selection=null,WidgetDeclaration[]? Declarations=null,bool Batch=false);
+    internal sealed record WidgetDeclaration(string Parent,string Name,string Schema);
     static bool CopyGroup(TargetBasis[] group)=>group.Length>0&&(group.All(t=>ObjectCreationSpec.CopyTarget(new(t.Id,t.Field)))||group.All(t=>ObjectCreationSpec.RemovalTarget(new(t.Id,t.Field))));
     bool CopyAccess(Role role)=>integrated&&role.Write&&FullRole(role)&&!role.Scoped&&creation?.NominalAuthoring==true&&role.Read.Contains(creation.Anchor);
     long? CopyUndo(Role role)=>CopyAccess(role)&&creation!.LastCopy is {} receipt&&receipt.Author==role.Name&&receipt.Revision==journal.Revision?receipt.Revision:null;
@@ -209,17 +215,21 @@ internal sealed partial class TargetCollaborationProbe
     {
         var role=author.Role;
         if(!CopyAccess(role)||journal.IsUncertain||group.Length is <1 or >16||!CopyGroup(group)||
-            semantic?.TypedTransfer?.Active!=null||group.Select(t=>t.Id).Distinct().Count()!=group.Length)return null;
+            semantic?.TypedTransfer?.Active!=null||group.Any(t=>string.IsNullOrEmpty(t.Field)||string.IsNullOrEmpty(t.Id)))return null;
         if(ObjectCreationSpec.RemovalTarget(new(group[0].Id,group[0].Field)))return RemovalPlan(author,group);
         bool undo=group[0].Version==1;
         var heads=group.Select(t=>new RevisionTarget(t.Id,t.Field)).ToArray();
         bool widget=heads.Any(t=>Widgets?.CopyType(t.ObjectId)!=null||ObjectCreationSpec.WidgetHead(t));
-        if(widget ? !WidgetOwner(role)||!creation!.WidgetSelection(heads) : semantic?.ExactCopies(heads)==false)return null;
+        bool creating=heads.All(ObjectCreationSpec.NewWidget);
+        if(creating){
+            if(!WidgetOwner(role)||!widget)return null;
+        }else if(group.Select(t=>t.Id).Distinct().Count()!=group.Length||heads.Any(ObjectCreationSpec.NewWidget)||
+            (widget ? !WidgetOwner(role)||!creation!.WidgetSelection(heads) : semantic?.ExactCopies(heads)==false))return null;
         if(undo&&(CopyUndo(role)==null||!creation!.LastCopy!.Targets.SequenceEqual(heads)))return null;
         var basis=new List<TargetBasis>();
         foreach(var item in group)
         {
-            if(item.Version!=(undo?1:0)||!ObjectCreationSpec.CopyAddress(new(item.Id,item.Field),journal.Revision-(undo?1:0),out string name)||
+            if(item.Version!=(undo?1:0)||!ObjectCreationSpec.CopyAddress(new(item.Id,item.Field),(creating&&undo?creation!.OriginalWidgetRevision:journal.Revision)-(undo?1:0),out string name)||
                 !role.Read.Contains(item.Id)||!objectFields.ContainsKey(item.Id)||Describe(role,item.Id).Ownership!="local"||
                 semantic?.BlocksNativeEdit(new(item.Id,item.Field))==true||
                 semantic?.CopyDependencies(item.Id).Any(id=>!role.Read.Contains(id)||!CatalogContains(id))==true)return null;
@@ -232,11 +242,11 @@ internal sealed partial class TargetCollaborationProbe
                 basis.Add(new(creation!.Id(name),undo?SemanticDeclarationCreation.Presence:"$declaration",0));
                 continue;
             }
-            if(Describe(role,item.Id).Kind!="object"||creation!.CopyKey(item.Id,name) is not {} key)return null;
+            if(Describe(role,item.Id).Kind!="object"||creation!.DeclarationKey(new(item.Id,item.Field),name) is not {} key)return null;
             var marker=creation.CopyMarker(key);
             if(!undo&&(!creation.Available(marker,journal)||!reservations.Available(marker,journal.Contains)))return null;
             var schema=creation.SchemaViewFor(key,journal);
-            if(schema==null||!widget&&!role.Read.Contains(schema.Id)||schema.Fields.Keys.Any(field=>
+            if(schema==null||!widget&&!role.Read.Contains(schema.Id)||!creating&&schema.Fields.Keys.Any(field=>
             {
                 var t=new RevisionTarget(item.Id,field);
                 if(widget)return journal.Contains(t)?!CanReadField(role,t):
@@ -256,6 +266,16 @@ internal sealed partial class TargetCollaborationProbe
         if(!CopyAccess(author.Role)||request.Widget&&!WidgetOwner(author.Role))return Results.StatusCode(403);
         IResult Invalid()=>Results.Conflict(new{error=request.Widget?"위젯과 자손의 형식·권한을 확인하세요. 한 번에 16개까지 복제할 수 있습니다.":"복제할 수 없는 항목이 있습니다. 선택과 하위 항목의 소유 팩·권한·분류·상속 및 스키마를 확인하세요. 전체 한도는 16개입니다."});
         if(request.Ids is not {Length:>=1 and <=16} ids||ids.Any(string.IsNullOrEmpty)||ids.Distinct().Count()!=ids.Length)return Invalid();
+        if(request.Declarations is {} declarations){
+            if(!request.Widget||request.Selection!=null||declarations.Length is <1 or >16||
+               declarations.Any(d=>d==null||string.IsNullOrEmpty(d.Parent)||string.IsNullOrEmpty(d.Name)||string.IsNullOrEmpty(d.Schema)||
+                    d.Name.Contains(':')||d.Schema.Contains(':'))||
+               !ids.SequenceEqual(declarations.Select(d=>d.Parent).Distinct()))return Invalid();
+            string prefix=ObjectCreationSpec.CopyPrefix+journal.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)+":";
+            var batch=declarations.Select(d=>new TargetBasis(d.Parent,prefix+d.Name+":new-"+d.Schema,0)).ToArray();
+            if(!batch.All(t=>ObjectCreationSpec.NewWidget(new(t.Id,t.Field)))||CopyPlan(author,batch) is not {} creationPlan)return Invalid();
+            return Results.Json(new{targets=batch,basis=creationPlan.Basis,revision=journal.Revision});
+        }
         var expanded=request.Widget?(ids.Length==1?Widgets!.CopyTree(ids[0],t=>journal.Contains(t)?journal.Get(t):null):null):
             semantic==null?ids:semantic.ExpandCopies(ids);
         if(request.Selection is {} selected){
