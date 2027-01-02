@@ -3133,11 +3133,7 @@ async function loadSettings(editor){
   }finally{if(ticket===editor.settingsLoading)editor.settingsLoading=null}
 }
 let helperFormEditor=null,helperHoverTimer=null,helperHoverAnchor=null,helperRosterKey='';
-function enterToSubmit(field,submit){
-  field.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||event.repeat)return;
-    event.preventDefault();if(!submit.disabled)submit.click()});
-}
-enterToSubmit($('global-message'),$('global-send'));
+editorKeys.chat($('global-message'),$('global-send'));
 function notifyProjectVisibility(){
   helperCompanions.update();
   // A pack visit resolves a document immediately after selecting its project.
@@ -3906,16 +3902,15 @@ function renderChannel(editor,ready){
   $('channel-tools').textContent=own?.bound?'허용 도구 · '+own.tools.join(', '):'';
   const output=[own?.prompt&&'나 · '+own.prompt,own?.events?.join(' → '),own?.reply&&'외부 응답 · '+own.reply].filter(Boolean).join('\n');
   if($('channel-result').textContent!==output)$('channel-result').textContent=output;
-  $('helper-chat-send').textContent=own?'외부 MCP로 보내기':'보내기';
-  if(own&&(!own.bound||own.codex&&own.codex.phase!=='ready'||own.turn&&!own.reply)||editor.channelBusy)$('helper-chat-send').disabled=true;
 }
 function rtWork(editor,key){return editor.helperState?.runtime?.tasks.find(t=>t.task===key)?.status}
 for(const op of ['assign-work','stage-work','discard-work'])$(op).onclick=()=>{
   const editor=editors.get(selected);
   if(editor?.channel?.assignment&&editor.channel.actor===editor.helperSelected)void channelRequest(editor,op);
 };
-async function channelRequest(editor,operation,text){
-  const old=editor.channel,actor=operation==='status'?old?.actor:editor.helperSelected;
+async function channelRequest(editor,operation,text,sender){
+  const old=editor.channel,actor=operation==='status'?old?.actor:operation==='send'?sender:editor.helperSelected;
+  if(operation==='send'&&(!old||old.actor!==actor))return;
   if(editor.channelBusy||old&&old.actor!==actor)return;
   if(operation==='status'&&(!old||editor.channelChecking))return;
   const generation=editor.channelGeneration||0;
@@ -4009,20 +4004,48 @@ function reflectPin(editor){
   const on=helperCompanions.has(companionKey(editor,actor));
   pin.setAttribute('aria-pressed',String(on));pin.textContent=on?'고정 해제':'고정';
 }
+// Both composers send exactly one draft to the visible recipient. Never use
+// the sidebar selection to route a pinned conversation or to choose a client.
+function ownerConversation(editor,actor){
+  const channel=editor.channel?.actor===actor?editor.channel:null;
+  const busy=editor.helperState?.pending!==null||editor.helperSending||editor.helperChatPending||editor.channelBusy;
+  const ready=!channel||channel.bound&&Date.parse(channel.expires)>Date.now()&&(!channel.codex||channel.codex.phase==='ready')&&
+    (!channel.turn||channel.reply);
+  return {channel,route:channel?JSON.stringify([channel.version,channel.binding,channel.bound]):'local',
+    draft:editor.helperChatDrafts.get(actor)||'',canSend:!!ready&&!busy,
+    label:channel?'외부 MCP로 보내기':'보내기',
+    status:channel?(editor.channelNotice?.actor===actor?editor.channelNotice.text:
+      !channel.bound?'MCP 연결 대기':channel.codex?.decision?'Helper에서 승인 확인':
+      channel.turn&&!channel.reply?'MCP 응답 대기':channel.readOnly?'MCP · 읽기 전용':'MCP · 제안 가능'):
+      busy?'처리 중':'로컬 모의 대화'};
+}
+function sendOwnerTalk(editor,actor,text,route){
+  if(!mayPinOwner(editor,actor)||selected!==editor.id||!text.trim())return;
+  const current=ownerConversation(editor,actor);
+  if(!current.canSend||current.route!==route||current.draft!==text)return;
+  if(current.channel)return channelRequest(editor,'send',text,actor);
+  return sendLocalTalk(editor,actor,text);
+}
 function pinOwner(editor,actor){
   if(!mayPinOwner(editor,actor)||editor.id!==selected)return;
   closeHelperHover();
   const key=companionKey(editor,actor);
+  // Recent completed turns live only on this card and binding. Polls can
+  // repeat the same receipt. No transcript is stored or sent with a prompt.
+  let route,turn,recent=[];
   helperCompanions.pin(key,{
     name:actor,
     read:()=>{
       if(!mayPinOwner(editor,actor))return null;
+      const {channel,...view}=ownerConversation(editor,actor);
+      if(route!==view.route){route=view.route;turn=null;recent=[]}
       if(editor.id!==selected)return {active:false};
-      const external=editor.channel?.actor===actor;
-      const busy=editor.helperState.pending!==null||editor.helperSending||!!editor.helperChatPending;
-      return {active:true,draft:editor.helperChatDrafts.get(actor)||'',pairs:chatPairs(editor,actor),
-        canSend:!external&&!busy,
-        status:external?'외부 연결 · Helper에서 보내기':busy?'처리 중':'로컬 모의 대화'};
+      if(channel?.bound&&channel.reply&&channel.turn!==turn){
+        turn=channel.turn;
+        recent.push({turn,question:channel.prompt,answer:channel.reply});
+        if(recent.length>32)recent.shift();
+      }
+      return {...view,active:true,pairs:channel?recent:chatPairs(editor,actor)};
     },
     write:value=>{
       editor.helperChatDrafts.set(actor,value);
@@ -4030,7 +4053,7 @@ function pinOwner(editor,actor){
         $('helper-chat-input').value=value;renderHelperChat(editor);
       }
     },
-    send:()=>sendLocalTalk(editor,actor,editor.helperChatDrafts.get(actor)||''),
+    send:(text,route)=>sendOwnerTalk(editor,actor,text,route),
     closed:restore=>{
       reflectPin(editor);
       if(restore&&editor.id===selected)(editor.helperOpen?$('helper-chat-pin'):$('helper-toggle')).focus({preventScroll:true});
@@ -4049,7 +4072,9 @@ function renderHelperChat(editor){
   const input=$('helper-chat-input'),key=editor.id+':'+actor;
   if(input.ownerEditor!==editor||input.dataset.owner!==key){input.ownerEditor=editor;input.dataset.owner=key;input.value=editor.helperChatDrafts.get(actor)||''}
   const ready=editor.helperState?.state==='ready'&&editor.helperState.pending===null&&!editor.helperSending&&rt?.helpers.some(h=>h.helper===actor);
-  $('helper-chat-send').disabled=!ready||!input.value.trim();renderChannel(editor,ready);
+  const conversation=ownerConversation(editor,actor),send=$('helper-chat-send');
+  send.textContent=conversation.label;send.route=conversation.route;
+  send.disabled=!ready||!conversation.canSend||!input.value.trim();renderChannel(editor,ready);
   const turn=editor.helperState?.chatTurn;
   $('helper-chat-cancel').hidden=!turn||turn.actor!==actor;
   $('helper-chat-cancel').disabled=turn?.state==='stopping';
@@ -4066,7 +4091,7 @@ async function sendHelperCommand(editor,payload,onReceipt=null){
   finally{editor.helperSending=false;if(selected===editor.id)renderLocalPanels(editor);pollHelper(editor)}
 }
 $('helper-chat-input').oninput=()=>{const editor=editors.get(selected);if(editor){editor.helperChatDrafts.set(editor.helperSelected,$('helper-chat-input').value);renderHelperChat(editor)}};
-enterToSubmit($('helper-chat-input'),$('helper-chat-send'));
+editorKeys.chat($('helper-chat-input'),$('helper-chat-send'));
 $('helper-chat-cancel').onclick=async()=>{
   const editor=editors.get(selected),turn=editor?.helperState?.chatTurn;
   if(!turn||turn.actor!==editor.helperSelected)return;
@@ -4076,8 +4101,7 @@ $('helper-chat-cancel').onclick=async()=>{
 };
 $('helper-chat-send').onclick=async()=>{
   const editor=editors.get(selected);if(!editor)return;const actor=editor.helperSelected,text=$('helper-chat-input').value;
-  if(editor.channel?.actor===actor)return channelRequest(editor,'send',text);
-  return sendLocalTalk(editor,actor,text);
+  return sendOwnerTalk(editor,actor,text,$('helper-chat-send').route);
 };
 async function sendLocalTalk(editor,actor,text){
   if(!mayPinOwner(editor,actor)||editor.id!==selected||editor.channel?.actor===actor||editor.helperChatPending)return;
@@ -6452,6 +6476,9 @@ function renderPeople(editor){
           if(editor.helperOpen&&editor.helperSelected===h.helper)$('helper-panel-close').click();
           else openHelperCard(editor,h.helper);
         });
+        node.ondblclick=()=>{
+          if(!helperCompanions.has(companionKey(editor,h.helper)))pinOwner(editor,h.helper);
+        };
         node.dataset.helperId=h.helper;node.className='helper-tile';node.setAttribute('aria-controls','helper-panel');
         if(editor.helperUnread.has(h.helper)){const unread=document.createElement('span');unread.dataset.unread='true';unread.textContent='✉';unread.title='새 응답';node.append(unread)}
         for(const t of active){const dot=document.createElement('span');dot.className='worker-dot';dot.dataset.workerTask=t.task;dot.dataset.tone=workerTone(t.status);dot.textContent='●';dot.title=t.specification.goal+' · '+t.status;dot.setAttribute('aria-label',dot.title);node.append(dot)}

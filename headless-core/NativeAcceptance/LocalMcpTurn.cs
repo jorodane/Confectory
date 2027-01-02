@@ -20,6 +20,8 @@ sealed partial class Scenarios
         await p.Click(UI("helper-send"));await p.Wait(Tile("layout")+"!==null&&"+state+".pending===null");
         await p.Eval(UI("helper-operations")+".open=false");
         string scopeId="",turn="",code="";
+        string Pin(string css)=>"document.querySelector("+J(".helper-sd-companion "+css)+")";
+        string compose=Pin(".sd-compose textarea"),send=Pin(".sd-compose button"),answerText=Pin(".sd-answer");
         Task<JsonNode> Wait(int after=0,bool error=false,int seconds=90)=>
             client.Tool(bridge,new{scopeId,projectId,operation="wait",after,seconds},error,105);
         async Task Pair(bool write,bool expire=false)
@@ -64,7 +66,23 @@ sealed partial class Scenarios
             await p.Fill(UI("helper-chat-input"),"미전송 비공개 메모");
             await peer.Tool(bridge,new{scopeId,projectId,operation="receive"},true);
             That(!incoming.IsCompleted,"Wait resolved on unsent input");
-            await p.Fill(UI("helper-chat-input"),prompt);await p.Click(UI("helper-chat-send"));await p.Wait(channel+".turn!=null");
+            if(write){
+                await p.PointerDoubleClick(Tile("chief"));
+                await p.Wait(Pin(".sd-character")+"!=null");
+                await p.PointerClick(Tile("layout"));await p.Wait(model+".helperSelected==='layout'&&"+state+".pending===null");
+                await p.Fill(UI("helper-chat-input"),"private layout");
+                await p.PointerClick(Pin(".sd-character"));
+                await p.Wait(compose+".value==='미전송 비공개 메모'&&"+send+".textContent.includes('MCP')");
+                await p.Fill(compose,prompt);await p.PointerClick(send);
+                await p.Wait(channel+".turn!=null&&!"+compose+".value&&"+UI("helper-chat-input")+".value==='private layout'");
+                await p.Fill(compose,"later");await p.Wait(send+".disabled");
+                await p.Fill(compose,"");
+                await p.PointerClick(Pin(".sd-unpin"));
+                await p.PointerClick(Tile("chief"));await p.Wait(model+".helperSelected==='chief'&&"+state+".pending===null");
+                pass("PIN scoped MCP send while another Helper is selected, private draft and single-flight guard");
+            }else{
+                await p.Fill(UI("helper-chat-input"),prompt);await p.Click(UI("helper-chat-send"));await p.Wait(channel+".turn!=null");
+            }
             await peer.Tool(bridge,new{scopeId,projectId,operation="receive"},true);
             var message=await incoming;
             That(message["kind"].S()=="message"&&message["projectId"].S()==projectId&&message["helper"].S()=="chief"&&
@@ -106,9 +124,8 @@ sealed partial class Scenarios
         var hint=await client.Tool("workspace_list",new{scopeId,projectId,turn,goal=prompt});
         That(hint["next"].S()==stage&&hint["matches"]!.AsArray().Count==0,"Blank project discovery");
         await p.Click(Tile("layout"));await p.Wait(model+".helperSelected==='layout'&&"+state+".pending===null");
-        That((await p.Eval(UI("channel-result")+".textContent===''&&"+UI("helper-chat-input")+".value===''"))!.GetValue<bool>(),"Other Helper saw prompt");
+        That((await p.Eval(UI("channel-result")+".textContent===''&&"+UI("helper-chat-input")+".value==='private layout'"))!.GetValue<bool>(),"Other Helper saw prompt");
         That((await p.Eval("request('/home/mcp/helper',{id:'shared',actor:'layout',operation:'status',version:"+channel+".version}).then(()=>false,e=>e.status===409)"))!.GetValue<bool>(),"Wrong actor");
-        await p.Fill(UI("helper-chat-input"),"private layout");
         await p.Click(Tile("chief"));await p.Wait(model+".helperSelected==='chief'&&"+state+".pending===null");
         string entry=hint["entry"].S();
         var read=await client.Tool("workspace_read",new{scopeId,projectId,turn,id=entry,field="body:common"});
@@ -181,7 +198,15 @@ sealed partial class Scenarios
         await client.Tool(bridge,new{scopeId,projectId,operation="reply",turn,text="Play 종료 확인 <b>r1</b>"});
         await client.Tool("workspace_list",new{scopeId,projectId,turn},true);
         await p.Wait(UI("channel-result")+".textContent.includes('<b>r1</b>')&&!"+UI("channel-result")+".children.length");
-        await p.Fill(UI("helper-chat-input"),GainRequest);await p.Click(UI("helper-chat-send"));await p.Wait(channel+".reply===null");
+        await p.Click(UI("app-language"));await p.PointerClick("document.querySelector('.shortcut-settings summary')");
+        await p.PointerClick("document.querySelector('[name=chatSendMode][value=mod-enter]')");
+        await p.PointerClick("document.querySelector('#language-preferences button')");
+        await p.PointerClick(UI("helper-chat-pin"));await p.PointerClick(Pin(".sd-character"));
+        await p.Wait(answerText+".textContent.includes('<b>r1</b>')&&!"+answerText+".children.length&&"+compose+".value==='전송하지 않는 내용'");
+        await p.Fill(compose,"private note");await p.PointerClick(compose);await p.Enter();
+        await p.Wait(compose+".value==='private note\\n'&&"+channel+".reply!==null");
+        await p.Fill(compose,GainRequest);await p.KeyPress("Enter","Enter",13,2);
+        await p.Wait(channel+".reply===null&&!"+compose+".value&&!"+UI("helper-chat-input")+".value");
         await Wait(0,true);
         var following=await Wait(1);
         string next=following["turn"].S();
@@ -255,7 +280,17 @@ sealed partial class Scenarios
             ledger["verified"]!.GetValue<bool>()&&!ledger.ToJsonString().Contains("literal"),"Worker verification and adoption receipts differ");
         pass("ASSIGN approved separate Play 2 -> 5 -> 15 -> 18 with keyboard and click, completed receipt");
         await client.Tool(bridge,new{scopeId,projectId,operation="reply",turn=next,text="입력 변경 실행 확인"});
-        await p.Wait(channel+".reply!=null");
+        await p.Wait(channel+".reply!=null&&"+answerText+".textContent==='입력 변경 실행 확인'");
+        // As in v923, moving into the bubble reveals the question above
+        // the paging controls. Hit-test after that change in layout.
+        await p.Hover(Pin(".sd-character"));
+        await p.Wait("!"+Pin(".sd-question")+".hidden&&!"+Pin(".sd-actions button")+".disabled");
+        await p.Capture(Path.Combine(tools.Evidence,"chat.png"));
+        await p.PointerClick(Pin(".sd-actions button"));
+        await p.Wait(answerText+".textContent.includes('<b>r1</b>')");
+        await p.PointerClick(Pin(".sd-actions button:last-child"));
+        await p.Wait(answerText+".textContent==='입력 변경 실행 확인'&&"+Pin(".sd-question")+".textContent==="+J(GainRequest));
+        pass("PIN confirmed Play replies, previous/next, literal text, keyboard send and sidebar draft sync");
         await p.Fill(UI("helper-chat-input"),"받기 호환");
         await p.Click(UI("helper-chat-send"));await p.Wait(channel+".reply===null");
         var manual=await client.Tool(bridge,new{scopeId,projectId,operation="receive"});
@@ -270,6 +305,8 @@ sealed partial class Scenarios
         pass("ASSIGN peer, wrong Helper, stale decision, wrong type, state input, early stage, prior turn and replay refused; cancel leaves one Worker");
         string previous=scopeId;
         await client.Tool("confectory_disconnect",new{});await p.Wait(channel+"?.detached");
+        await p.Wait(Pin(".sd-compose")+".hidden&&"+send+".disabled&&!"+answerText+".textContent.includes('입력 변경')");
+        await p.PointerClick(Pin(".sd-unpin"));
         await p.Click(UI("channel-close"));await p.Wait(channel+"===null");
         var engines=await client.Tool("confectory_instances",new{});
         await client.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});

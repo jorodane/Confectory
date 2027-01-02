@@ -1719,7 +1719,7 @@ function chatVisible(){
 }
 function markChatRead(){if(chatVisible())setChatUnread(0)}
 $('shared-chat').ontoggle=markChatRead;document.addEventListener('visibilitychange',()=>{markChatRead();if(document.hidden){stopRigPreviews();stopWavePreview()}});
-$('chat-input').addEventListener('keydown',event=>{if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||event.repeat)return;event.preventDefault();if(!$('chat-send').disabled)$('chat-send').click()});
+editorKeys.chat($('chat-input'),$('chat-send'));
 function clearChat(preserveDraft=false){setChatUnread(0);resetIssues();resetNegotiations();clearYogi(preserveDraft);
   chatAvailable=false;$('chat-send').disabled=false;chatHistoryBefore=null;$('chat-scope').textContent='';$('chat-history').hidden=true;$('chat-history').disabled=false;$('chat-history').textContent='호스트 기록';chatObserved.clear();$('chat-messages').replaceChildren();previewConversation();if(!preserveDraft){chatRequest=null;$('chat-input').value='';$('chat-file').value=''}$('chat-status').textContent='';$('shared-chat').hidden=true;
 }
@@ -23634,7 +23634,7 @@ function showSharedHelpers(rows){
     if(!h.chat){delete box._peerQuestion;continue}
     const text=document.createElement('textarea'),send=document.createElement('button'),answer=document.createElement('output');
     text.className='peer-message';answer.className='peer-answer';text.maxLength=512;text.value=draft;text.setAttribute('aria-label',h.name+' 대화');answer.textContent=history;
-    text.oninput=()=>helperCompanions.update();
+    editorKeys.chat(text,send);text.oninput=()=>helperCompanions.update();
     send.textContent='보내기';body.append(text,send,answer);
     send.onclick=async()=>{
       const message=text.value,active=session;if(!message.trim())return;

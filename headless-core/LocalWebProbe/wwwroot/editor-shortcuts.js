@@ -36,6 +36,7 @@ window.editorKeys=(()=>{
       if(taken.has(key))throw Error(label(key)+'은(는) ‘'+taken.get(key)+'’에서 이미 사용합니다.');
       taken.set(key,title);
     }
+    result.chatSendMode=source.chatSendMode==='mod-enter'?'mod-enter':'enter';
     return result;
   }
 
@@ -60,14 +61,23 @@ window.editorKeys=(()=>{
   panel.className='shortcut-settings';
   panel.innerHTML=`<summary>단축키</summary>
     <p role="status" data-pref-status></p>
+    <fieldset><legend>채팅 전송 방식</legend>
+      <label><input type="radio" name="chatSendMode" value="enter">Enter로 보내기 · Shift + Enter로 줄바꿈</label>
+      <label><input type="radio" name="chatSendMode" value="mod-enter">${label('Mod+Enter')}로 보내기 · Enter로 줄바꿈</label>
+    </fieldset>
     <input type="search" data-pref-key-search aria-label="단축키 기능 검색" placeholder="기능 이름 또는 단축키 검색">
     <section></section><p>복사·붙여넣기·전체 선택과 Esc·Tab·방향키·F2는 기본 편집과 탐색에 사용합니다.</p>
     <button type="button" data-reset-shortcuts>단축키 기본값 복원</button>`;
   dialog.prepend(dialog.querySelector('button'));
   dialog.querySelector('#language-preferences-title').before(panel);
-  const search=panel.querySelector('input'),message=panel.querySelector('[role=status]'),rows=new Map();
+  const search=panel.querySelector('[data-pref-key-search]'),message=panel.querySelector('[role=status]'),rows=new Map();
   let bindings=defaults,recording=null,storageKey=null,desktop=null,writes=Promise.resolve(),focusReturn=null;
+  const modes=panel.querySelectorAll('[name=chatSendMode]');
+  for(const radio of modes)radio.onchange=()=>{
+    if(radio.checked)commit({...bindings,chatSendMode:radio.value},'채팅 전송 방식을 저장했습니다.');
+  };
   function paint(){
+    for(const radio of modes)radio.checked=radio.value===(bindings.chatSendMode||'enter');
     const query=search.value.trim().toLocaleLowerCase();
     for(const [id,title,scope] of commands){
       const {row,record,reset,clear}=rows.get(id),value=bindings[id];
@@ -86,7 +96,7 @@ window.editorKeys=(()=>{
       const key=next[changed[0]],other=commands.find(([id])=>id!==changed[0]&&bindings[id]===key);
       if(other){message.textContent=label(key)+'은(는) ‘'+other[1]+'’에서 이미 사용합니다.';return}
     }
-    try{bindings=validate(next)}catch(error){message.textContent=error.message;return}
+    try{bindings=validate(next===defaults?{...defaults,chatSendMode:bindings.chatSendMode}:next)}catch(error){message.textContent=error.message;return}
     stop(text);
     const saved=bindings;
     const failed=()=>{if(saved===bindings)message.textContent='개인 설정을 저장할 수 없어 현재 창에서만 적용됩니다.'};
@@ -163,5 +173,27 @@ window.editorKeys=(()=>{
     }
     return true;
   }
-  return {matches,settings,local,pair};
+  // All composers consult the current user's setting at keydown, including
+  // project frames. Keep references on the input, never in a global registry.
+  function chat(field,submit){
+    let composing=false;
+    const hint=()=>{
+      const mod=bindings.chatSendMode==='mod-enter',key=mod?label('Mod+Enter'):'Enter';
+      field.enterKeyHint=mod?'enter':'send';
+      field.title=key+'로 보내기 · '+(mod?'Enter':'Shift + Enter')+'로 줄바꿈';
+      submit.setAttribute('aria-keyshortcuts',mod?(mac?'Meta+Enter':'Control+Enter'):'Enter');
+    };
+    hint();field.addEventListener('focus',hint);
+    field.addEventListener('compositionstart',()=>composing=true);
+    field.addEventListener('compositionend',()=>composing=false);
+    field.addEventListener('keydown',e=>{
+      if(e.defaultPrevented||e.key!=='Enter'&&e.code!=='NumpadEnter')return;
+      e.stopImmediatePropagation();
+      if(composing||e.isComposing||e.keyCode===229||e.which===229||e.shiftKey||e.altKey||
+          bindings.chatSendMode==='mod-enter'&&!e.ctrlKey&&!e.metaKey)return;
+      e.preventDefault();
+      if(!e.repeat&&!field.disabled&&!field.readOnly&&!field.closest('[inert]')&&!submit.disabled)submit.click();
+    });
+  }
+  return {matches,settings,local,pair,chat};
 })();

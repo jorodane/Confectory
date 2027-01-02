@@ -15,7 +15,8 @@ internal sealed partial class LocalProjectHome
         if(ownerWindow==null||LocalLanTransport.IsPeer(context)||launchProject is not {} id||
             !slots.TryGetValue(id,out var slot)||!slot.Unlocked||slot.Project.CollaborationOwnerHash is not {} owner)
             return Results.StatusCode(403);
-        static bool Shape(Dictionary<string,string?> bindings)=>bindings.Count<=9&&bindings.All(pair=>
+        static bool Shape(Dictionary<string,string?> bindings)=>bindings.Count<=10&&bindings.All(pair=>
+            pair.Key=="chatSendMode"?pair.Value is "enter" or "mod-enter":
             pair.Key is ("settings.open" or "edit.find" or "edit.duplicate" or "edit.save" or "edit.undo" or
                 "edit.redo" or "yogi.open" or "project.run" or "augment.open")&&
             (pair.Value==null||pair.Value.Length<=64&&Regex.IsMatch(pair.Value,

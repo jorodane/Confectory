@@ -41,29 +41,40 @@ const helperCompanions=(()=>{
   function clamp(){
    if(card.hidden||!card.isConnected)return;
    const w=info.offsetWidth,h=info.offsetHeight;
-   x=Math.max(8,Math.min(x,innerWidth-8-w));y=Math.max(8,Math.min(y,innerHeight-8-h));
+   const toolbar=document.getElementById('project-head')?.getBoundingClientRect().bottom||0;
+   const edge=Math.max(8,Math.min(toolbar+8,innerHeight-h-80));
+   x=Math.max(8,Math.min(x,innerWidth-8-w));y=Math.max(edge,Math.min(y,innerHeight-8-h));
    const dock=document.querySelector('#shared-helpers[open]:not([hidden]),#shared-chat:not([hidden])')?.getBoundingClientRect();
-   if(dock&&x+w>dock.left-12&&y+h>dock.top-12&&dock.top>h+20)y=dock.top-h-12;
+   if(dock&&x+w>dock.left-12&&y+h>dock.top-12&&dock.top>edge+h+12)y=dock.top-h-12;
    // Keep the handle under the pointer even when the bubble expands.
    const left=Math.max(8,Math.min(x+w-card.offsetWidth,innerWidth-card.offsetWidth-8));
+   // Scroll long turns inside the larger free side. A reply must not
+   // displace the handle or cover the project's Build / Run controls.
+   const up=y-edge,down=innerHeight-8-y-h,above=up>=down;
+   bubbles.style.maxHeight=Math.max(32,Math.max(up,down)-5)+'px';
    const height=bubbles.hidden?0:bubbles.offsetHeight+5;
-   const above=y>=height+8||y>innerHeight-y-h;
-   const top=above?Math.max(8,y-height):Math.min(y,innerHeight-8-height-h);
-   card.style.left=left+'px';card.style.top=Math.max(8,top)+'px';
+   card.style.left=left+'px';card.style.top=Math.max(edge,above?y-height:y)+'px';
    info.style.marginRight=Math.max(0,left+card.offsetWidth-x-w)+'px';
    info.style.order=above?'1':'-1';
   }
   function close(restore){
-   clearTimeout(timer);cards.delete(key);card.remove();source.closed(restore);
+   clearTimeout(timer);clearTimeout(leave);cards.delete(key);card.remove();source.closed(restore);
   }
   function raise(){
    for(const c of cards.values())c.node.style.zIndex=c.node===card?'2147482020':'';
   }
+  let route,leave,hovering=false;
   function refresh(){
    const v=source.read();
    if(!v){close(false);return}
    card.hidden=!v.active;
-   if(card.hidden)return;
+   if(card.hidden){hovering=false;return}
+   if(route!==v.route){
+    // Never let an open composer silently turn into a different destination.
+    route=v.route;compose.hidden=true;icon.setAttribute('aria-expanded','false');
+    clearTimeout(timer);news=false;latest=undefined;
+   }
+   if(v.label&&send.textContent!==v.label)send.textContent=v.label;
    const last=v.pairs.at(-1),stamp=JSON.stringify(last||null);
    if(latest!==stamp){
     if(latest!==undefined&&last){
@@ -72,7 +83,7 @@ const helperCompanions=(()=>{
     latest=stamp;index=v.pairs.length-1;
    }
    const pair=v.pairs[index],q=get('.sd-question'),a=get('.sd-answer');
-   q.hidden=!pair?.question||!card.matches(':hover');
+   q.hidden=!pair?.question||!hovering;
    if(q.textContent!==(pair?.question||''))q.textContent=pair?.question||'';
    const answer=pair?.answer||'함께할 이야기를 기다리고 있습니다.';
    if(a.textContent!==answer)a.textContent=answer;
@@ -80,7 +91,7 @@ const helperCompanions=(()=>{
    get('small').textContent=v.status;
    if(input.value!==v.draft)input.value=v.draft;
    send.disabled=!v.canSend||!v.draft.trim();
-   bubbles.hidden=!news&&compose.hidden&&!card.matches(':hover')&&!bubbles.contains(document.activeElement);
+   bubbles.hidden=!news&&compose.hidden&&!hovering&&!bubbles.contains(document.activeElement);
    clamp();
   }
   function toggle(value){
@@ -89,7 +100,13 @@ const helperCompanions=(()=>{
    (value?input:icon).focus({preventScroll:true});
   }
   input.oninput=()=>{if(source.read()?.active)source.write(input.value);refresh()};
-  send.onclick=()=>{const v=source.read();if(v?.active&&v.canSend&&v.draft.trim()&&v.draft===input.value)source.send();refresh()};
+  editorKeys.chat(input,send);
+  send.onclick=()=>{
+   const v=source.read();
+   if(!compose.hidden&&v?.active&&v.route===route&&v.canSend&&v.draft.trim()&&v.draft===input.value)
+    source.send(input.value,route);
+   refresh();
+  };
   back.onclick=()=>{if(index>0)index--;refresh()};
   next.onclick=()=>{index++;refresh()};
   get('.sd-unpin').onclick=()=>close(true);
@@ -101,7 +118,17 @@ const helperCompanions=(()=>{
    e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;
    if(compose.hidden)close(true);else toggle(false);
   },true);
-  card.onpointerenter=card.onpointerleave=refresh;
+  // The transparent wrapper is click-through. Chromium can report :hover
+  // false on it even while a child receives pointerenter. Bridge the small
+  // gap between the grab handle and the bubble without intercepting it.
+  card.onpointerenter=card.onpointermove=e=>{
+   clearTimeout(leave);
+   // A direct press can enter and hit a paging button in the same event.
+   // Do not move it between pointerdown and pointerup.
+   if(e.buttons||hovering)return;
+   hovering=true;refresh();
+  };
+  card.onpointerleave=()=>{clearTimeout(leave);leave=setTimeout(()=>{hovering=false;refresh()},150)};
   card.onpointerdown=card.onfocusin=raise;
   card.onfocusout=()=>queueMicrotask(()=>{if(card.isConnected)refresh()});
   for(const handle of [title,icon])handle.onpointerdown=e=>{
