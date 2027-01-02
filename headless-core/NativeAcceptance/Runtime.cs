@@ -382,10 +382,10 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         await browser.Send("Page.navigate",new{url},session);
         await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.readyState!=='loading'",60);
     }
-    public async Task ThrottleNetwork(int bytesPerSecond)
+    public async Task ThrottleNetwork(int bytesPerSecond,bool offline=false)
     {
         await browser.Send("Network.enable",session:session);
-        await browser.Send("Network.emulateNetworkConditions",new{offline=false,latency=0,downloadThroughput=bytesPerSecond,uploadThroughput=bytesPerSecond},session);
+        await browser.Send("Network.emulateNetworkConditions",new{offline,latency=0,downloadThroughput=bytesPerSecond,uploadThroughput=bytesPerSecond},session);
     }
     public async Task Wait(string condition,int seconds=25)
     {

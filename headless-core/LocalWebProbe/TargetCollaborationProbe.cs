@@ -1231,7 +1231,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices(role.Read.Contains)??[]:[],
                 contextActions=ContextFunctions(role,null),
                 contextOwners=MenuOwner(role)?catalog.ContextMenu.Scoped.Keys.Where(id=>ActiveEntry(role,id)).ToArray():[],
-                widgetRemoveUndo=RemovalUndo(role),widgetCopyUndo=WidgetOwner(role)&&creation?.LastCopy is {} last&&(ObjectCreationSpec.WidgetHead(last.Targets[0])||ObjectCreationSpec.NewWidget(last.Targets[0]))?CopyUndo(role):null,copyEnabled=CopyAccess(role),copyUndo=CopyUndo(role),linkUndo=LinkReceipt(role),
+                widgetAuthoring=WidgetOwner(role),widgetRemoveUndo=RemovalUndo(role),widgetCopyUndo=WidgetOwner(role)&&creation?.LastCopy is {} last&&(ObjectCreationSpec.WidgetHead(last.Targets[0])||ObjectCreationSpec.NewWidget(last.Targets[0]))?CopyUndo(role):null,copyEnabled=CopyAccess(role),copyUndo=CopyUndo(role),linkUndo=LinkReceipt(role),
                 projectViews=integrated&&!role.Scoped?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
                 functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleProject=FullRole(role)?contracts?.ProjectOwner:null,moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }

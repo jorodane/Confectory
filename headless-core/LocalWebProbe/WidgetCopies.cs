@@ -42,19 +42,22 @@ internal sealed partial class WidgetLayouts
 
     // Only ownership edges participate. A SourceUI, Action, image or external
     // PressedBinding is never a child, even when its target is also selected.
+    // Each declaration needs two basis addresses (marker and presence).
+    // ProposeTableGroup accepts at most 64 basis addresses.
+    internal const int MaxWidgetGroup=64/2;
     internal string[]? CopyTree(string source,Func<RevisionTarget,RevisionValue?> get,ISet<string>? selection=null)
     {
         if(CopyType(source)==null||DocumentRoots.Contains(source))return null;
         var children=Children(get);
         var result=new List<string>();
         void Visit(string id){
-            if(result.Count>16)return;
+            if(result.Count>MaxWidgetGroup)return;
             if(result.Contains(id))throw new InvalidDataException("Invalid widget hierarchy");
             result.Add(id);
             foreach(var child in children[id])if(selection==null||selection.Contains(child))Visit(child);
         }
         Visit(source);
-        return result.Count<=16?result.ToArray():null;
+        return result.Count<=MaxWidgetGroup?result.ToArray():null;
     }
 
     internal sealed record Destination(int Id,string Name,int Order);

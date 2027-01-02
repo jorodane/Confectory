@@ -135,7 +135,7 @@ internal sealed partial class TargetCollaborationProbe
         if(request.Ids is not [var root]||string.IsNullOrEmpty(root)||!author.Role.Read.Contains(root)||
             creation!.RemovalTargets(root,journal.Revision,RemovalRead,request.Batch) is not {} targets||
             CopyPlan(author,targets.Select(t=>new TargetBasis(t.ObjectId,t.FieldId,0)).ToArray()) is not {} plan)
-            return Results.Conflict(new{error="삭제할 수 없습니다. 프로젝트에서 만든 위젯과 자손만 선택하세요. 원본 문서·외부 참조와 연결된 항목은 보호됩니다. 한 번에 최대 16개까지 삭제할 수 있습니다."});
+            return Results.Conflict(new{error="삭제할 수 없습니다. 프로젝트에서 만든 위젯과 자손만 선택하세요. 원본 문서·외부 참조와 연결된 항목은 보호됩니다. 한 번에 최대 32개까지 삭제할 수 있습니다."});
         return Results.Json(new{targets=plan.Targets,basis=plan.Basis,values=plan.Inverse.Select(c=>c.Value),
             parent=Widgets!.WidgetParent(root,RemovalRead),names=targets.Select(t=>journal.Get(new(t.ObjectId,"Name")).Value.GetString()),revision=journal.Revision});
     }

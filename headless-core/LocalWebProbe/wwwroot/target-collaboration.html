@@ -10425,8 +10425,8 @@ function updateCheckpointStatus(){
     const d=parked.entry;
     // Already-delivered browser bytes cannot be recalled, but the app
     // does not render their details under a revoked/scoped identity.
-    const visible=canWrite&&catalogEntries.has(d.id);
-    const row=document.createElement('div');row.textContent=visible?d.id+' / '+d.field+' · '+parked.reason:'현재 권한으로 복원할 수 없는 로컬 변경';
+    const visible=d.field!=='$uiorder-new'&&canWrite&&catalogEntries.has(d.id);
+    const row=document.createElement('div');row.textContent=visible?d.id+' / '+d.field+' · '+parked.reason:d.field==='$uiorder-new'?parked.reason:'현재 권한으로 복원할 수 없는 로컬 변경';
     if(visible){const details=document.createElement('details'),summary=document.createElement('summary'),raw=document.createElement('pre');summary.textContent='보관 입력 (수동 복구용)';raw.textContent=JSON.stringify(d.raw,null,2);details.append(summary,raw);row.append(details);}
     const remove=button('이 보관 변경 폐기',()=>{if(!confirm('이 로컬 보관 변경을 폐기할까요?'))return;privateSave.Acknowledge(d.id,d.field);parkedDrafts.delete(key);updateCheckpointStatus()});row.append(remove);host.append(row);
   }
@@ -10445,7 +10445,8 @@ async function restoreCheckpoint(key){
   if(!privateSave||restoringDrafts||!connected||!canWrite||unsettled()||openingIds.size||privateSave.entries.size)return;
   restoringDrafts=true;checkpointProblem='';
   try{
-    const entries=await privateSave.Restore(key);parkedDrafts.clear();
+    const restored=await privateSave.Restore(key);parkedDrafts.clear();
+    const entries=restored.filter(d=>!widgetDrafts.receive(d));
     const ids=[...new Set(entries.map(d=>d.id))].filter(id=>catalogEntries.has(id));
     for(let i=0;i<ids.length;i+=6)await Promise.all(ids.slice(i,i+6).map(id=>documents.has(id)?refreshDocument(documents.get(id)):openObject(id,true)));
     for(const d of entries){
@@ -10486,7 +10487,7 @@ async function startPrivateSave(response){
 }
 $('checkpoint-refresh').onclick=()=>{checkpointProblem='';readCheckpointCandidates();updateCheckpointStatus()};
 $('checkpoint-retry').onclick=()=>{checkpointProblem='';if(privateSave)privateSave.Write();updateCheckpointStatus()};
-function closeNeedsWarning(){return pendingWidgets.size>0||memoWorkspace?.failed===true||!yogiCanClose()||Boolean(tableState.fill)||checkpointStarting||restoringDrafts||openingIds.size>0||[...documents.values()].some(row=>row.reloading||[...row.fields.values()].some(f=>f.pending||f.incoming))||
+function closeNeedsWarning(){return !widgetDrafts.safe()||memoWorkspace?.failed===true||!yogiCanClose()||Boolean(tableState.fill)||checkpointStarting||restoringDrafts||openingIds.size>0||[...documents.values()].some(row=>row.reloading||[...row.fields.values()].some(f=>f.pending||f.incoming))||
   Boolean(workerGroup)||Boolean(tableGroup)||dirtyObjects.size>0&&(!privateSave?.Safe()||[...dirtyObjects.values()].some(fields=>[...fields].some(f=>!privateSave.entries.has(PrivateDraftSave.Unit(f.row.id,f.name)))))}
 // Layout is deliberately tab-local metadata. Private drafts use a separate
 // origin-local Save record and never enter layout or the server.
@@ -18176,7 +18177,7 @@ $('connect').onclick=async()=>{
       throw Error('이전 프로젝트/권한의 초안이 남아 있습니다. 같은 세션 범위로 재접속하세요.');
     }
     const sameIdentity=sessionIdentity===identity,previousMode=sameIdentity?participantMode:null;
-    if(!sameIdentity)pendingWidgets.clear();
+    widgetDrafts.connect(response,sameIdentity);
     sessionIdentity=identity;canWrite=response.canWrite;connected=true;configureNativeViews(response);resetOffice();officeState.available=!!response.workspace3dAvailable;officeState.identity=response.workspaceKey||"";officeState.name=response.projectName||"";$("office-open").hidden=!officeState.available;tableGroupAllowed=!!response.integrated&&!!response.canWrite;$("mixed-save-open").hidden=!tableGroupAllowed;if(!tableGroupAllowed)$("mixed-save-panel").hidden=true;resetMap();$('map-open').hidden=!response.historyAvailable;participantMode=response.participantMode||null;showParticipantMode(participantMode,previousMode);
     durableSession=response.durableSession===true;clearChat(sameIdentity&&(resuming||response.recovered===true||yogiState.scope===identity&&(yogiUnsent()||yogiCheckpoint?.failed)));chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;
     if(chatAvailable)$('chat-scope').textContent=response.chatArchive?'호스트에 보관된 프로젝트 대화와 첨부를 볼 수 있습니다.':'호스트가 기록을 보관합니다. 현재 접속 중 받은 대화와 첨부만 볼 수 있습니다.';
@@ -18225,7 +18226,7 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
   privateSave?.Close();privateSave=null;parkedDrafts.clear();checkpointCandidates=[];checkpointProblem='';updateCheckpointStatus();
-  flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();pendingWidgets.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();$('floating-windows').replaceChildren();
+  flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();widgetDrafts.reset();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();$('floating-windows').replaceChildren();
   schemaBootstrap.clear();schemaEditBootstrap.clear();callFinder.invalidate();browserReference.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();pendingCatalogIds.clear();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;refreshVisit();status(message);
 };
@@ -21930,7 +21931,7 @@ function widgetSnapshot(root){
     if(!row||row.deleted||row.reloading||row.reconnectBlocked||family.bad.has(id)||ids.includes(id)||
        !layoutState.ids.has(id)||!uiCatalog.belongs(id,family)||uiCatalog.standalone(id))
       throw Error('위젯의 배치와 읽기 권한을 확인하세요.');
-    if(ids.length>=16)throw Error('한 번에 하위 위젯을 포함해 16개까지 복제할 수 있습니다.');
+    if(ids.length>=32)throw Error('한 번에 하위 위젯을 포함해 32개까지 복제할 수 있습니다.');
     ids.push(id);
     const edits=Object.create(null);
     for(const f of new Set(layoutFields(id))){
@@ -22029,6 +22030,7 @@ $('widget-undo').onclick=async()=>{
 $('layout-editor').addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||
      e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]'))return;
+  if(widgetDrafts.key(e))return;
   if(e.key==='Escape'&&widgetRequest){e.preventDefault();e.stopPropagation();$('widget-cancel').click();return}
   const remove=e.key==='Delete'&&!e.ctrlKey&&!e.metaKey;
   if(e.altKey||e.shiftKey||(!remove&&(!(e.ctrlKey||e.metaKey)||e.code!=='KeyD')))return;
@@ -26046,7 +26048,7 @@ async function submitTableGroup(group){
       copyUndoRevision=group.undoRevision?null:saved.revision;
       widgetUndo=group.widget?.batch||group.targets[0].field.endsWith(':widget')?copyUndoRevision:null;
       if(group.widget?.batch){
-        for(const id of duplication.ids)pendingWidgets.delete(id);
+        widgetDrafts.acknowledge(duplication.ids);
         $('layout-status').textContent='위젯 '+duplication.ids.length+'개 저장 · r'+saved.revision;
       }
       if(group.widget){
@@ -26490,10 +26492,214 @@ function inspectLayoutRow(id){
 function widgetLocalName(schema){
   return schema.split('/')[1].replace(/Layout$/,'')+crypto.randomUUID().replaceAll('-','').slice(0,20);
 }
-function draftWidget(parent,schema,types,data){
-  const name=widgetLocalName(schema),id=parent.split('::')[0]+'::'+name;
+// Keep unpublished UIOrder rows in the same leased private Save as field
+// drafts. Only current inputs survive a restart. History never enters a vote,
+// a project revision, or the checkpoint of a different browser tab.
+const widgetDrafts=(()=>{
+  const tag='$uiorder-new',unit=id=>PrivateDraftSave.Unit(id,tag);
+  let authorized=false,revision=0,scheduled=false,changed=null;
+  const undo=[],redo=[],waiting=new Map();
+  const record=row=>({
+    id:row.id,parent:row.parent,schema:row.schema,contract:row.contract,
+    input:Object.fromEntries([...row.fields].map(([key,f])=>[key,f.input.value]))
+  });
+  const schemaFor=schema=>schemaEditBootstrap.get(schema.replace('::','/'));
+  function contract(schema){
+    const s=schemaFor(schema);
+    // The fixed schema's version also advances when another instance is
+    // added. Compare its actual ABI and ownership, not its consumer count.
+    return s?.fixed&&s.id===schema?JSON.stringify([s.owner,s.ownershipRevision??null,Object.entries(s.fields).sort()]):null;
+  }
+  function valid(r){
+    if(!authorized||!canWrite||!copyEnabled||!r||typeof r.id!=='string'||typeof r.parent!=='string'||typeof r.schema!=='string'||
+       !/^Confectory\.UIOrder::(Canvas|Button|Image|Embedded|Text)Layout$/.test(r.schema)||
+       !r.contract||r.contract!==contract(r.schema)||catalogEntries.has(r.id)||!r.input)return false;
+    const [ns,name,...more]=r.id.split('::');
+    if(!ns||more.length||ns!==r.parent.split('::')[0]||!name||
+       !/^[a-f0-9]{20}$/.test(name.slice(-20))||name.slice(0,-20)!==r.schema.split('::')[1].slice(0,-6))return false;
+    const types=schemaFor(r.schema).fields,keys=Object.keys(types).filter(k=>k!=='DocumentTitle');
+    return Object.keys(r.input).length===keys.length&&keys.every(k=>typeof r.input[k]==='string'&&
+      (types[k]!=='bool'||['true','false'].includes(r.input[k])))&&
+      Number.isSafeInteger(+r.input.Id)&&+r.input.Id>0;
+  }
+  function entry(r){
+    return {id:r.id,field:tag,type:tag,base:revision,basis:[],original:null,
+      proof:{identity:sessionIdentity},raw:{input:JSON.stringify(r)}};
+  }
+  function write(ids){
+    if(!privateSave||!authorized)return;
+    for(const id of ids){
+      const row=pendingWidgets.get(id);
+      if(row)privateSave.entries.set(unit(id),entry(record(row)));
+      else privateSave.entries.delete(unit(id));
+    }
+    privateSave.Write();
+  }
+  function safe(){
+    if(!pendingWidgets.size)return !privateSave?.failed;
+    return !scheduled&&privateSave?.Safe()&&[...pendingWidgets].every(([id,row])=>
+      privateSave.entries.get(unit(id))?.raw.input===JSON.stringify(record(row)));
+  }
+  function reset(){
+    undo.length=redo.length=0;changed=null;scheduled=false;waiting.clear();pendingWidgets.clear();
+  }
+  function connect(response,same){
+    authorized=!!response.widgetAuthoring&&response.canWrite&&response.copyEnabled;
+    if(!same||!authorized)reset();
+  }
+  function receive(d){
+    if(d.field!==tag)return false;
+    if(authorized&&d.type===tag&&d.proof.identity===sessionIdentity)waiting.set(d.id,d);
+    else checkpointParked(d,'현재 배치 권한 확인 필요');
+    return true;
+  }
+  function install(r){
+    draftWidget(r.parent,r.schema.replace('::','/'),schemaFor(r.schema).fields,r.input,r.id);
+  }
+  function checkLinks(r,all){
+    const other=all.get(r.parent),row=documents.get(r.parent);
+    if(other?other.schema!=='Confectory.UIOrder::CanvasLayout':
+       !layoutState.ids.has(r.parent)||!row||row.reconnectBlocked||row.deleted||!layoutState.buttonParents.includes(r.parent))return false;
+    const fields=r.input;
+    if('Panel' in fields){
+      if(JSON.parse(fields.Panel)?.$ref!==r.parent||!layoutState.buttonActions.includes(JSON.parse(fields.Action)?.$ref))return false;
+    }else if(+fields.ParentId!==(other?+other.input.Id:row.fields.get('Id')?.saved.value))return false;
+    if(fields.SourceUI&&!uiCatalog.allowed.has(JSON.parse(fields.SourceUI)?.$ref))return false;
+    if(fields.Image){
+      if(fields.Image.startsWith('sprite:')){
+        const sprite=fields.Image.slice(7);
+        if(!layoutState.sprites.includes(sprite)||!layoutValue(sprite,'SourceImage'))return false;
+      }else if(!layoutState.pictures.some(p=>JSON.stringify(pictureRef(p))===fields.Image))return false;
+    }
+    return true;
+  }
+  function validate(all){
+    const ids=new Set([...layoutState.ids].filter(id=>!pendingWidgets.has(id)&&
+      ['panel','control'].includes(widgetKind(id))).map(id=>layoutValue(id,'Id')));
+    for(const r of all.values()){
+      if(!valid(r)||ids.has(+r.input.Id)||!checkLinks(r,all))return false;
+      ids.add(+r.input.Id);
+      const seen=new Set();
+      for(let p=r;p;p=all.get(p.parent)){
+        if(seen.has(p.id))return false;
+        seen.add(p.id);
+      }
+    }
+    return true;
+  }
+  function restore(result){
+    if(layoutState.ioOnly||layoutState.spritesOnly||layoutState.definitionsOnly||!authorized||!result.pictureOwner||!result.documentAuthoring||!Number.isSafeInteger(result.revision))return;
+    revision=result.revision;
+    if(!waiting.size)return;
+    // Restore each connected branch independently. A missing dependency
+    // blocks that branch without consuming the record or rejecting siblings.
+    const rows=new Map(),branches=new Map();
+    for(const d of waiting.values()){
+      try{
+        const r=JSON.parse(d.raw.input);
+        if(r.id===d.id&&d.base<=revision&&valid(r))rows.set(d.id,r);
+      }catch{/* Retain malformed input in the leased record. */}
+    }
+    for(const [id,d] of waiting){
+      const path=new Set([id]);
+      let root=id;
+      while(waiting.has(rows.get(root)?.parent)){
+        root=rows.get(root).parent;
+        if(path.has(root))break;
+        path.add(root);
+      }
+      if(!branches.has(root))branches.set(root,[]);
+      branches.get(root).push(d);
+    }
+    for(const branch of branches.values()){
+      const tree=new Map(branch.map(d=>[d.id,rows.get(d.id)]));
+      let ok=false;
+      try{ok=layoutState.ids.size+tree.size<=64&&validate(tree)}catch{/* invalid reference */}
+      if(!ok){
+        for(const d of branch)checkpointParked(d,'배치 계약·부모·자료 또는 확정 번호가 변경됐습니다.');
+        continue;
+      }
+      for(const r of tree.values()){install(r);layoutState.selected.delete(r.id)}
+    }
+    waiting.clear();updateCheckpointStatus();
+    if(pendingWidgets.size)$('layout-status').textContent='개인 위젯 초안 복원 · 저장할 묶음을 체크하세요.';
+  }
+  // One synchronous gesture can write geometry, several sibling orders,
+  // and a parent. Retain only the touched rows, never other documents.
+  function touch(id){
+    if(!changed)changed={root:uiCatalog.root,items:new Map(),focus:layoutState.referenceId};
+    if(!changed.items.has(id)){
+      const row=pendingWidgets.get(id);
+      changed.items.set(id,{before:row?record(row):null,checked:layoutState.selected.has(id)});
+    }
+    if(!scheduled){scheduled=true;queueMicrotask(flush)}
+  }
+  function flush(){
+    scheduled=false;
+    if(!changed)return;
+    const step=changed;changed=null;
+    for(const [id,item] of step.items){
+      const row=pendingWidgets.get(id);
+      item.after=row?record(row):null;item.selected=layoutState.selected.has(id);
+      if(JSON.stringify(item.before)===JSON.stringify(item.after))step.items.delete(id);
+    }
+    if(!step.items.size)return;
+    step.next=layoutState.referenceId;
+    undo.push(step);if(undo.length>50)undo.shift();redo.length=0;
+    write(step.items.keys());
+  }
+  function checkBatch(ids){
+    const group=new Map(ids.map(id=>[id,record(pendingWidgets.get(id))]));
+    if(!authorized||!validate(group))throw Error('배치 계약·부모·연결 변경 · 저장 전 초안을 다시 확인하세요.');
+  }
+  function acknowledge(ids){
+    flush();
+    // No local inverse can resurrect a published declaration.
+    for(const stack of [undo,redo])for(let i=stack.length-1;i>=0;i--)
+      if(ids.some(id=>stack[i].items.has(id)))stack.splice(i,1);
+    for(const id of ids)pendingWidgets.delete(id);
+    write(ids);
+  }
+  function apply(forward){
+    flush();
+    const from=forward?redo:undo,to=forward?undo:redo;
+    const index=from.findLastIndex(s=>s.root===uiCatalog.root);
+    if(index<0)return;
+    const step=from[index],all=new Map([...pendingWidgets].map(([id,row])=>[id,record(row)]));
+    for(const [id,item] of step.items){
+      const r=forward?item.after:item.before;
+      if(r)all.set(id,r);else all.delete(id);
+    }
+    if(!validate(all))throw Error('부모·연결·확정 번호가 변경되어 초안을 유지합니다.');
+    for(const [id,item] of step.items){
+      pendingWidgets.delete(id);layoutState.ids.delete(id);layoutState.selected.delete(id);
+      if(!all.has(id))continue;
+      install(all.get(id));
+      if(!(forward?item.selected:item.checked))layoutState.selected.delete(id);
+    }
+    from.splice(index,1);to.push(step);write(step.items.keys());
+    const focus=forward?step.next:step.focus;
+    layoutState.referenceId=layoutState.ids.has(focus)?focus:[...step.items.keys()].find(id=>all.has(id));
+    renderLayoutPreview();focusWidgetRow(layoutState.referenceId);
+    $('layout-status').textContent=forward?'개인 초안 다시 실행':'개인 초안 실행 취소';
+  }
+  function key(e){
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.code!=='KeyZ'||!authorized||!connected||
+       !layoutState.pictureOwner||layoutState.loading||layoutState.gesture||widgetTreeDrag.active||
+       tableGroup||widgetRequest||$('layout-editor').querySelector('dialog[open]'))return false;
+    e.preventDefault();e.stopPropagation();
+    try{apply(e.shiftKey)}catch(error){$('layout-status').textContent=error.message}
+    return true;
+  }
+  return {connect,reset,receive,restore,safe,touch,contract,checkBatch,acknowledge,key};
+})();
+function draftWidget(parent,schema,types,data,restoreId=null){
+  const name=restoreId?restoreId.split('::')[1]:widgetLocalName(schema),id=parent.split('::')[0]+'::'+name;
   const row={id,kind:'object',schema:schema.replace('/','::'),fields:new Map(),name,types,parent};
-  for(const [key,value] of Object.entries(data)){
+  row.contract=widgetDrafts.contract(row.schema);
+  if(!restoreId)widgetDrafts.touch(id);
+  for(const [key,raw] of Object.entries(data)){
+    const value=!restoreId?raw:types[key]==='int'?Number(raw):types[key]==='bool'?raw==='true':raw;
     const type=types[key],input=document.createElement(type==='bool'?'select':'textarea');
     if(type==='bool')input.append(new Option('true','true'),new Option('false','false'));
     input.value=String(value);
@@ -26538,7 +26744,7 @@ function changeDraftTree(root,remove,view){
   const family=uiCatalog.family(),members=draftMembers(root,family),parent=family.parents.get(root);
   if(remove){
     if(members.length>1&&!confirm(widgetTitle(root)+' · 저장 전 하위 위젯을 포함해 '+members.length+'개를 삭제할까요?'))return;
-    for(const id of members){pendingWidgets.delete(id);layoutState.ids.delete(id);layoutState.selected.delete(id)}
+    for(const id of members){widgetDrafts.touch(id);pendingWidgets.delete(id);layoutState.ids.delete(id);layoutState.selected.delete(id)}
     revealWidgetDraft(parent,view);return;
   }
   const ids=[...layoutState.ids];
@@ -26591,7 +26797,8 @@ function selectedWidgetBatch(){
       declarations.push({parent:path[1],name:row.name,schema:row.schema.split('::')[1]});
     }
   }
-  if(!ids.length||ids.length>16)throw Error('한 번에 새 위젯 1~16개를 하위 묶음으로 선택하세요.');
+  if(!ids.length||ids.length>32)throw Error('한 번에 새 위젯 1~32개를 하위 묶음으로 선택하세요.');
+  widgetDrafts.checkBatch(ids);
   return {ids,declarations,values};
 }
 async function saveWidgetDrafts(){
@@ -31810,7 +32017,7 @@ function widgetOrderButtons(line,id,family){
   const unique=item=>Number.isInteger(order(item))&&group.filter(other=>order(item)===order(other)).length===1;
   function add(direction,label,index){
     const peer=group[index];
-    const allowed=()=>peer&&ready(id)&&ready(peer)&&unique(id)&&unique(peer)&&!tableGroup;
+    const allowed=()=>peer&&pendingWidgets.has(id)===pendingWidgets.has(peer)&&ready(id)&&ready(peer)&&unique(id)&&unique(peer)&&!tableGroup;
     const arrow=button(label,()=>{
       if(!allowed())return;
       const before=order(id),after=order(peer);
@@ -32702,6 +32909,7 @@ function layoutSet(id,name,value){
 function writeLayoutField(id,name,value){
   if(pendingWidgets.has(id)&&(!connected||!canWrite||!layoutState.pictureOwner||tableGroup?.widget?.batch))return false;
   const f=layoutRow(id)?.fields.get(name);if(!f||f.input.disabled||f.pending||f.incoming||f.row.reloading||f.workerGroupLock)return false;
+  if(pendingWidgets.has(id))widgetDrafts.touch(id);
   if(layoutFixed(f)){
     if(['Panel','Action','SourceUI'].includes(name))f.input.value=JSON.stringify({$ref:String(value)});
     else{const n=Number(value);if(String(value).trim()===''||!Number.isInteger(n)||n<-2147483648||n>2147483647)return false;f.input.value=JSON.stringify(n)}
@@ -32752,6 +32960,7 @@ async function refreshLayoutHierarchy(){
       if(serial!==layoutState.serial||active!==session)return;
     }
     if(canWrite&&layoutState.pictureOwner&&copyEnabled){
+      widgetDrafts.restore(result);
       // A local drag can put the child before its new parent in insertion order.
       let count;
       do{
@@ -33428,6 +33637,9 @@ const widgetTreeDrag=(()=>{
     if(parent===null){
       if(!panel||uiCatalog.root)return;
     }else if(widgetKind(parent)!=='panel'||family.ancestors(parent).includes(id))return;
+    // A registered object cannot depend on a private parent. A new
+    // declaration always needs an enclosing authorized panel.
+    if(pendingWidgets.has(id)?!parent:pendingWidgets.has(parent))return;
     const siblings=family.list(parent).filter(k=>uiCatalog.belongs(k,family));
     const next=siblings.filter(k=>k!==id);
     const at=relation==='inside'?next.length:next.indexOf(anchor)+(relation==='after'?1:0);
@@ -33472,6 +33684,7 @@ const widgetTreeDrag=(()=>{
     return target();
     function target(){
       if(!changes.length||changes.length>64)return;
+      if(changes.some(({f})=>pendingWidgets.has(f.row.id)!==pendingWidgets.has(id)))return;
       // An unchecked draft must not silently join the next Save.
       if(changes.some(({f})=>!layoutState.selected.has(f.row.id)&&layoutFields(f.row.id).some(other=>other.dirty)))return;
       return {changes,relation,guide:relation==='after'&&widgetKind(anchor)==='panel'?row.parentElement:row};

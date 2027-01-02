@@ -109,7 +109,7 @@ internal sealed partial class ObjectCreationSpec
 
     internal RevisionChange[]? CopyChanges(RevisionTarget[] targets,long revision,string author,bool undo,Func<RevisionTarget,RevisionValue?> get,JsonElement[]? submitted=null)
     {
-        if(!NominalAuthoring||targets.Length is <1 or >16||undo&&(LastCopy is not {} receipt||receipt.Author!=author||
+        if(!NominalAuthoring||targets.Length is <1 or >WidgetLayouts.MaxWidgetGroup||undo&&(LastCopy is not {} receipt||receipt.Author!=author||
             receipt.Revision!=revision||!receipt.Targets.SequenceEqual(targets)))return null;
         try
         {
@@ -119,6 +119,7 @@ internal sealed partial class ObjectCreationSpec
             bool creating=targets.All(NewWidget);
             if(targets.Any(NewWidget)&&(!creating||undo||submitted?.Length!=targets.Length))return null;
             bool widget=targets.Any(t=>typed!.Widgets?.CopyType(t.ObjectId)!=null||WidgetHead(t));
+            if(!widget&&targets.Length>16)return null;
             if(!creating&&(widget ? !WidgetSelection(targets) : CopySemantics?.ExactCopies(targets)==false))return null;
             foreach(var target in targets)
             {
@@ -214,12 +215,13 @@ internal sealed partial class TargetCollaborationProbe
     GroupUndoPlan? CopyPlan(Session author,TargetBasis[] group)
     {
         var role=author.Role;
-        if(!CopyAccess(role)||journal.IsUncertain||group.Length is <1 or >16||!CopyGroup(group)||
+        if(!CopyAccess(role)||journal.IsUncertain||group.Length is <1 or >WidgetLayouts.MaxWidgetGroup||!CopyGroup(group)||
             semantic?.TypedTransfer?.Active!=null||group.Any(t=>string.IsNullOrEmpty(t.Field)||string.IsNullOrEmpty(t.Id)))return null;
         if(ObjectCreationSpec.RemovalTarget(new(group[0].Id,group[0].Field)))return RemovalPlan(author,group);
         bool undo=group[0].Version==1;
         var heads=group.Select(t=>new RevisionTarget(t.Id,t.Field)).ToArray();
         bool widget=heads.Any(t=>Widgets?.CopyType(t.ObjectId)!=null||ObjectCreationSpec.WidgetHead(t));
+        if(!widget&&group.Length>16)return null;
         bool creating=heads.All(ObjectCreationSpec.NewWidget);
         if(creating){
             if(!WidgetOwner(role)||!widget)return null;
@@ -264,10 +266,10 @@ internal sealed partial class TargetCollaborationProbe
     IResult FinderCopy(Session author,FinderCopyRequest request)
     {
         if(!CopyAccess(author.Role)||request.Widget&&!WidgetOwner(author.Role))return Results.StatusCode(403);
-        IResult Invalid()=>Results.Conflict(new{error=request.Widget?"위젯과 자손의 형식·권한을 확인하세요. 한 번에 16개까지 복제할 수 있습니다.":"복제할 수 없는 항목이 있습니다. 선택과 하위 항목의 소유 팩·권한·분류·상속 및 스키마를 확인하세요. 전체 한도는 16개입니다."});
-        if(request.Ids is not {Length:>=1 and <=16} ids||ids.Any(string.IsNullOrEmpty)||ids.Distinct().Count()!=ids.Length)return Invalid();
+        IResult Invalid()=>Results.Conflict(new{error=request.Widget?"위젯과 자손의 형식·권한을 확인하세요. 한 번에 32개까지 생성하거나 복제할 수 있습니다.":"복제할 수 없는 항목이 있습니다. 선택과 하위 항목의 소유 팩·권한·분류·상속 및 스키마를 확인하세요. 전체 한도는 16개입니다."});
+        if(request.Ids is not {Length:>=1 and <=WidgetLayouts.MaxWidgetGroup} ids||!request.Widget&&ids.Length>16||ids.Any(string.IsNullOrEmpty)||ids.Distinct().Count()!=ids.Length)return Invalid();
         if(request.Declarations is {} declarations){
-            if(!request.Widget||request.Selection!=null||declarations.Length is <1 or >16||
+            if(!request.Widget||request.Selection!=null||declarations.Length is <1 or >WidgetLayouts.MaxWidgetGroup||
                declarations.Any(d=>d==null||string.IsNullOrEmpty(d.Parent)||string.IsNullOrEmpty(d.Name)||string.IsNullOrEmpty(d.Schema)||
                     d.Name.Contains(':')||d.Schema.Contains(':'))||
                !ids.SequenceEqual(declarations.Select(d=>d.Parent).Distinct()))return Invalid();
@@ -279,7 +281,7 @@ internal sealed partial class TargetCollaborationProbe
         var expanded=request.Widget?(ids.Length==1?Widgets!.CopyTree(ids[0],t=>journal.Contains(t)?journal.Get(t):null):null):
             semantic==null?ids:semantic.ExpandCopies(ids);
         if(request.Selection is {} selected){
-            if(!request.Widget||ids.Length!=1||selected.Length is <1 or >16||selected[0]!=ids[0]||
+            if(!request.Widget||ids.Length!=1||selected.Length is <1 or >WidgetLayouts.MaxWidgetGroup||selected[0]!=ids[0]||
                 selected.Any(string.IsNullOrEmpty)||selected.Distinct().Count()!=selected.Length)return Invalid();
             expanded=selected;
         }
