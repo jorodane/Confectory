@@ -5,8 +5,8 @@ sealed partial class Scenarios
     static async Task SaveNewWidget(Page page,Func<string,string> inside)
     {
         await page.Wait(inside("!layoutState.scheduled&&!document.querySelector('dialog[open]')"));
-        // Older placement profiles have no CanvasLayout authoring grant.
-        if((await page.Eval(inside("copyEnabled&&layoutState.pictureOwner&&layoutState.documentAuthoring")))!.GetValue<bool>())
+        // A fixed image slot can stage independently of CanvasLayout creation.
+        if((await page.Eval(inside("pendingWidgets.size>0")))!.GetValue<bool>())
         {
             await page.Click(inside("document.querySelector('#layout-save')"));
             // A local child already satisfies a family lookup before the

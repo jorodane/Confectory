@@ -59,6 +59,11 @@ internal sealed partial class FunctionCreation
     }
     internal bool WidgetSlot(RevisionTarget t)=>t.ObjectId.StartsWith(projectNamespace+"::Widget__",StringComparison.Ordinal)&&
         t.ObjectId.Length<=projectNamespace.Length+80;
+    // A new image is reserved against its enclosing game canvas. This is
+    // an object declaration receipt, never a mutable game property. The
+    // object validator reconstructs every change (including Undo) on replay.
+    internal bool PlacementReceipt(RevisionTarget t)=>PictureSurface&&IsGameRoot(t.ObjectId)&&
+        ObjectCreationSpec.NewWidget(t)&&t.FieldId.EndsWith(":new-ImageLayout",StringComparison.Ordinal);
     internal bool WidgetCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(commit.Changes.Any(c=>IsMembership(c.Target)))
@@ -79,7 +84,9 @@ internal sealed partial class FunctionCreation
             return commit.Changes.Where(c=>instances.ContainsKey(c.Target.ObjectId)).All(c=>WidgetValue(c.Target,c.Value));
         }
         if(commit.Changes.Any(c=>c.Target==EntryBody))return false;
-        var fields=commit.Changes.Where(c=>GameObject(c.Target.ObjectId)||WidgetSlot(c.Target)&&!state.ContainsKey(c.Target)).ToArray();
+        bool creating=ObjectCreationSpec.NewWidget(commit.Changes[0].Target)&&commit.WorkerOrigin==null;
+        var fields=commit.Changes.Where(c=>(GameObject(c.Target.ObjectId)||WidgetSlot(c.Target)&&!state.ContainsKey(c.Target))&&
+            !(creating&&PlacementReceipt(c.Target))).ToArray();
         if(!ValidInputs(commit.Changes,t=>state[t].Value))return false;
         if(fields.Length==0)return true;
         if(fields.Any(c=>!state.ContainsKey(c.Target)||!WidgetValue(c.Target,c.Value)))return false;

@@ -451,7 +451,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 try
                 {
                 journal = new RevisionJournal(journalFile, create, scope, initial,
-                    (target,value)=>functions?.ChainField(target,value)==true||rigAssets?.ValidCreated(target,value)==true||functions?.PrivateSlots?.Shape(target,value)==true||typedData?.OwnedTrees?.Shape(target,value)==true||presentation.JournalLabel(target,value)||Valid(target,value)||blueprints.JournalReturnInverseBinding(target,value)||creation?.JournalSpecialValue(target,value)==true||semantic?.JournalGroupShape(target,value)==true, () =>
+                    (target,value)=>functions?.ChainField(target,value)==true||rigAssets?.ValidCreated(target,value)==true||functions?.PrivateSlots?.Shape(target,value)==true||typedData?.OwnedTrees?.Shape(target,value)==true||presentation.JournalLabel(target,value)||
+                        functions?.PlacementReceipt(target)==true&&creation?.ValidField(target,value)==true||Valid(target,value)||blueprints.JournalReturnInverseBinding(target,value)||creation?.JournalSpecialValue(target,value)==true||semantic?.JournalGroupShape(target,value)==true, () =>
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();

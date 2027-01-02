@@ -26510,9 +26510,22 @@ const widgetDrafts=(()=>{
     // added. Compare its actual ABI and ownership, not its consumer count.
     return s?.fixed&&s.id===schema?JSON.stringify([s.owner,s.ownershipRevision??null,Object.entries(s.fields).sort()]):null;
   }
+  // A game View can supply ImageLayout without granting the right to
+  // define another CanvasLayout. Gate each row by its live layout offer.
+  function offered(schema){
+    if(!authorized||!copyEnabled||!canWrite||!layoutState.pictureOwner)return false;
+    switch(schema){
+      case imageLayoutSchema:return layoutState.imageAuthoring;
+      case textLayoutSchema:return layoutState.textAuthoring;
+      case embedLayoutSchema:return layoutState.embedAuthoring;
+      case documentLayoutSchema:return layoutState.documentAuthoring;
+      case buttonLayoutSchema:return layoutState.buttonActions.length>0;
+      default:return false;
+    }
+  }
   function valid(r){
     if(!authorized||!canWrite||!copyEnabled||!r||typeof r.id!=='string'||typeof r.parent!=='string'||typeof r.schema!=='string'||
-       !/^Confectory\.UIOrder::(Canvas|Button|Image|Embedded|Text)Layout$/.test(r.schema)||
+       !offered(r.schema.replace('::','/'))||
        !r.contract||r.contract!==contract(r.schema)||catalogEntries.has(r.id)||!r.input)return false;
     const [ns,name,...more]=r.id.split('::');
     if(!ns||more.length||ns!==r.parent.split('::')[0]||!name||
@@ -26588,7 +26601,7 @@ const widgetDrafts=(()=>{
     return true;
   }
   function restore(result){
-    if(layoutState.ioOnly||layoutState.spritesOnly||layoutState.definitionsOnly||!authorized||!result.pictureOwner||!result.documentAuthoring||!Number.isSafeInteger(result.revision))return;
+    if(layoutState.ioOnly||layoutState.spritesOnly||layoutState.definitionsOnly||!authorized||!result.pictureOwner||!Number.isSafeInteger(result.revision))return;
     revision=result.revision;
     if(!waiting.size)return;
     // Restore each connected branch independently. A missing dependency
@@ -26691,7 +26704,7 @@ const widgetDrafts=(()=>{
     try{apply(e.shiftKey)}catch(error){$('layout-status').textContent=error.message}
     return true;
   }
-  return {connect,reset,receive,restore,safe,touch,contract,checkBatch,acknowledge,key};
+  return {connect,reset,receive,restore,safe,touch,contract,offered,checkBatch,acknowledge,key};
 })();
 function draftWidget(parent,schema,types,data,restoreId=null){
   const name=restoreId?restoreId.split('::')[1]:widgetLocalName(schema),id=parent.split('::')[0]+'::'+name;
@@ -33485,7 +33498,7 @@ async function createLayoutDecoration(parent,image=false,embed=false,pick=null){
     name.value=uiPanelName(title,ids);
   }
   let submitted=false;
-  const stage=copyEnabled&&layoutState.pictureOwner&&layoutState.documentAuthoring;
+  const stage=widgetDrafts.offered(schema);
   const cancel=button('취소',()=>dialog.close()),save=button(stage?'추가':'생성 저장',async()=>{
     const label=name.value.trim(),literal=text?.value??'';
     if(isButton&&!layoutState.buttonActions.includes(action.value)){
@@ -33537,7 +33550,7 @@ async function createLayoutDecoration(parent,image=false,embed=false,pick=null){
         Object.assign(data,{Width:fields.get('Width').saved.value,Height:fields.get('Height').saved.value,AnchorX:50,AnchorY:50,PivotX:50,PivotY:50});
       }
       if(stage){
-        if(!copyEnabled||!layoutState.pictureOwner||!layoutState.documentAuthoring)throw Error('배치 생성 권한을 확인하세요.');
+        if(!widgetDrafts.offered(schema))throw Error('배치 생성 권한을 확인하세요.');
         widgetSizingDefaults(form,data);
         const values={};
         for(const [key,type] of form.values){

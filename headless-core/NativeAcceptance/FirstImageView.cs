@@ -42,6 +42,13 @@ sealed partial class Scenarios
         await Click("#layout-add");await Click("[data-widget-choice=image]");
         await page.Fill(El("[data-image-name]"),"Layer");
         await Click("[data-image-create]");
+        await page.Wait(In("pendingWidgets.size===1&&widgetDrafts.safe()&&document.activeElement.hasAttribute('data-widget-move')"));
+        await page.KeyPress("d","KeyD",68,2);
+        await page.Wait(In("pendingWidgets.size===2&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        That(Frames(store).Count==2,"An unregistered picture or its copy was published");
+        await page.KeyPress("z","KeyZ",90,2);
+        await page.Wait(In("pendingWidgets.size===1&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        Console.WriteLine("IMAGE create, duplicate and undo before the first placement commit");
         await SaveNewWidget(page,In);
         try{await page.Wait(model+".info.revision===3&&"+In("!layoutState.loading&&[...layoutState.selected].some(isLayoutImage)"));}
         catch{Console.WriteLine("IMAGE creation "+await page.Eval(In("[$('layout-status').textContent,[...layoutState.selected]]")));throw;}

@@ -709,6 +709,14 @@ v923 원본 `blueprint.js` 2635~2663의 구현·노드 경로와 `app.js` 5562~5
 - 배치 저장은 기존 선언 예약과 대상 투표를 거친다. [WidgetCopies](LocalWebProbe/WidgetCopies.cs)는 같은 리비전에서 이전 부모의 검증을 마친 뒤 표준 생성 계약으로 각 자식을 검사한다. 실패하면 임시 등록을 해제하며 프로젝트에는 아무것도 추가하지 않는다. 확정한 묶음은 마지막 본인 리비전에서만 [제거와 복원](LocalWebProbe/WidgetRemoval.cs)으로 전체 Undo와 Redo가 가능하다. 한 번에 최대 32개다.
 - [widget-drafts](NativeAcceptance/WidgetDrafts.cs)에서 일반 Home과 편집자 브라우저를 함께 연다. 세로 박스와 버튼 네 쌍 중 세 쌍만 저장하고 r1 → 전체 Undo r2 → 동일 ID 복원 r3 → 글자 변경 r4를 확인한다. 재시작 후 독립 Play에서 왼쪽, 가운데, 오른쪽을 차례로 눌러 활성 색상과 실제 카운터를 비교한다. 같은 호스트에서 r3과 r4의 런타임 DLL 해시를 대조하고 컴파일과 링크가 없는지 확인한다.
 
+## cf251f6 이후 · I02 빈 프로젝트 실행 화면의 그림 초안
+
+- v923 `dist/io-editor.js`의 위젯 추가와 `duplicateWidget`을 Chromium에서 확인했다. 저장 전 자식이 있는 세로 박스를 복제하고 사본의 글자를 고쳐 임시 저장한 뒤 다시 열었다. 실행 화면은 새 CanvasLayout을 선언할 수 없어도 ImageLayout을 제공한다. 그 경우 제품에서 그림만 즉시 저장되어 같은 초안 편집이 끊어졌다.
+- [배치 문서](LocalWebProbe/wwwroot/target-collaboration.html)는 추가·복구·묶음 저장 때 각 배치 종류에 대한 현재 저작 권한을 확인한다. [실행 화면](LocalWebProbe/McpWidget.cs)의 그림 생성 예약은 선언 검증을 거친다. 예약에 적힌 실행 화면은 부모이며 변경할 게임 속성이 아니다. [first-image-view](NativeAcceptance/FirstImageView.cs)는 첫 저장 전 그림 추가와 Ctrl+D, Ctrl+Z가 확정 이력을 늘리지 않는지도 검사한다.
+- Linux Home에서 두 로컬 팩을 고르고 빈 프로젝트의 실행 화면에 IntegerOffset과 IntegerScale을 잇는 두 셀 함수를 연결했다. 그림 두 개의 배치 초안을 닫고 다시 열어 묶음 저장·Undo·Redo 후 직접 만든 PNG, 입력 행동과 소리 선언을 연결했다. Build와 분리된 Play에서 A와 클릭으로 4 → 14 → 34, 두 위치의 픽셀과 입력당 4,800개 비음악 시험 신호 샘플을 확인했다.
+- 같은 프로젝트의 stdio MCP 제안에서 초깃값만 승인했다. 버튼 X는 16에 머물렀고 실행 결과는 5 → 16 → 38이었다. 권한 회수 후 읽기가 거부됐다. 새 컴파일과 링크 없이 빌드 캐시의 DLL 49개 해시가 일치했다. Windows x64 관리형 빌드를 Linux .NET 호스트에서도 확인했다. Windows 네이티브 실행은 별도다.
+- 남은 차이로 [실행 배치](LocalWebProbe/WidgetPlacement.cs)는 화면 루트, 등록 버튼과 직접 연결한 그림을 내보낸다. 일반 UI 문서에서 만든 임의의 중첩 컨테이너를 이 경로에서도 그대로 실행하는 작업은 남아 있다.
+
 ## c6c8b36 이후 · I02 개인 위젯 편집 이력과 복구
 
 - 원본 v923 `dist/io-editor.js`의 `update`, `widgetMove`, `duplicateWidget`, `removeWidget`은 한 동작을 한 번에 적용한다. `app.js`의 `recordProjectEdit`은 최대 50단계를 보관한다. Chromium에서 세로 박스와 버튼 생성을 두 번에 취소했다. 하위 트리 복제와 삭제는 각각 한 번에 되돌아왔다. F2로 바꾼 이름과 고정 크기에서 바꾼 X 위치(0 → 43)도 각각 한 번에 취소하고 다시 실행했다. 계층에서 사본의 버튼을 원본 세로 박스로 끌어 옮긴 뒤 한 번에 원래 부모와 순서로 되돌렸다. 임시 저장 후 다시 연 문서에는 여섯 행과 사본의 표시 글자가 남았다.
