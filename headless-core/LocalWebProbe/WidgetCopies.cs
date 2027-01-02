@@ -142,9 +142,10 @@ internal sealed partial class ObjectCreationSpec
     // ordinary single-object constructor and its full pack/type checks.
     // Only this locked planning pass can see the temporary membership.
     bool AppendWidgetCreations(List<(string Source,string Key,SchemaView Schema)> keys,
-        Func<RevisionTarget,RevisionValue?> get,List<RevisionChange> changes)
+        Func<RevisionTarget,RevisionValue?> get,List<RevisionChange> changes,HashSet<string> live)
     {
         var widgets=typed!.Widgets!;
+        var inputs=changes.Where(c=>!LiveButton(c.Target)).ToArray();
         var overlay=new Dictionary<RevisionTarget,RevisionValue>();
         RevisionValue? Read(RevisionTarget t)=>overlay.GetValueOrDefault(t)??get(t);
         var parents=new Dictionary<string,string>();
@@ -152,7 +153,7 @@ internal sealed partial class ObjectCreationSpec
         var staged=new List<string>();
         try{
             foreach(var (source,key,schema) in keys){
-                var data=changes[staged.Count].Value;
+                var data=inputs[staged.Count].Value;
                 if(data.ValueKind!=JsonValueKind.Object||data.TryGetProperty("DocumentTitle",out _)||
                     Plan(Marker(key),data,Read) is not {} plan||plan[^1].Target!=EvolutionTarget(key))return false;
                 var parent=schema.Id==WidgetLayouts.Button?
@@ -172,7 +173,16 @@ internal sealed partial class ObjectCreationSpec
                     data.TryGetProperty("Sizing",out _),data.TryGetProperty("CanvasFitWidth",out _));
                 staged.Add(id);
             }
-            return true;
+            if(live.Count==0)return true;
+            var buttons=new List<(string,string,JsonElement)>();
+            foreach(var c in changes.Where(c=>LiveButton(c.Target))){
+                string name=c.Target.FieldId.Split(':')[2];
+                if(!live.Remove(name)||c.Value.ValueKind!=JsonValueKind.Object||
+                    c.Value.GetProperty("Panel").GetProperty("$ref").GetString() is not {} parent||
+                    parents.GetValueOrDefault(parent,parent)!=c.Target.ObjectId)return false;
+                buttons.Add((Id(name),parent,c.Value));
+            }
+            return live.Count==0&&widgets.Game!.AppendButtons(buttons,Read,changes);
         }finally{foreach(var id in staged)widgets.TrackCopy(id,"",false,false);}
     }
 

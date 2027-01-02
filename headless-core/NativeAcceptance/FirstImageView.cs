@@ -124,5 +124,35 @@ sealed partial class Scenarios
         await Click("#layout-close");
         That(before.Length>0&&before.SequenceEqual(await build()),"Media data changed binary");
         Console.WriteLine("IMAGE grouped owner edit and Undo, clear draft private, unchanged DLLs "+before.Length);
+
+        // Duplicate the actual bound control and its layout. Leave the
+        // original picture draft unchecked and keep it out of the journal.
+        await Click("#layout-open");
+        await page.Wait(In("uiCatalog.root==="+J(root)+"&&!layoutState.loading&&layoutState.ids.has("+J(control)+")"));
+        if((await page.Eval(El(check)+".checked"))!.GetValue<bool>())await Click(check);
+        await FlowPointer(page,El("[data-widget-move='"+stack+"']"),"Open widget menu",context:true);
+        await page.Wait(El("[data-widget-command=copy]")+"?.isConnected");
+        await Click("[data-widget-command=copy]");
+        await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        string copy=(await page.Eval(In("[...pendingWidgets.keys()].find(id=>localControl(id))"))).S();
+        string outer=(await page.Eval(In("[...pendingWidgets.keys()][0]"))).S();
+        That((await page.Eval(El("#layout-save")+".disabled"))!.GetValue<bool>()&&Frames(store).Count==7,"Duplicate Enter was accepted");
+        await page.Fill(Property(copy,"KeyCode"),"KeyB");
+        await page.Fill(Property(outer,"X"),"85");
+        await page.Wait(In("!layoutState.scheduled&&!$('layout-save').disabled"));
+        await page.Capture(Path.Combine(tools.Evidence,"picture-copy.png"));
+        await SaveNewWidget(page,In);
+        async Task Buttons(int revision,int count){
+            await page.Wait(model+".info.revision==="+revision+"&&"+In("!layoutState.loading&&!tableGroup"));
+            var data=(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!["controls"]!.AsArray();
+            That(data.Count==count&&data[0]!["key"].S()=="Enter"&&(count==1||
+                data[1]!["id"].S()==copy&&data[1]!["key"].S()=="KeyB"&&data[1]!["action"].S()==data[0]!["action"].S()&&
+                data[1]!["result"].S()==root),"Wrong membership, shortcut or shared function");
+        }
+        await Buttons(8,2);
+        await Click("#widget-undo");await Buttons(9,1);
+        await Click("#widget-remove-undo");await Buttons(10,2);
+        await Click("#layout-close");
+        Console.WriteLine("IMAGE bound subtree saved, undone and restored, verified both calls via MCP");
     }
 }

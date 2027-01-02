@@ -63,6 +63,9 @@ internal sealed partial class FunctionCreation
         if(instances.ContainsKey(id))return refs.ContainsKey(id)?"사용 중인 상태입니다. 보관된 버튼도 확인하세요.":null;
         if(!directButtons.TryGetValue(id,out var b))return "화면 또는 기존 선언에 포함된 항목입니다.";
         if(!Archived(id))return null;
+        if(CopiedButton(id)&&WidgetSchemas.Any(p=>p.Value is WidgetLayouts.Button or WidgetLayouts.Image&&
+            get(new(p.Key,"Id")).Value.GetInt32()==get(new(id,"Id")).Value.GetInt32()))
+            return "기존 버튼의 입력 번호가 사용 중입니다.";
         if(GameWidgets?.NestedOnly==true&&GameWidgets.ScreenRoot(
             get(new(id,"Panel")).Value.GetProperty("$ref").GetString()!,t=>get(t).Value)!=b.Screen)
             return "원래 화면의 부모 배치를 먼저 복원하세요.";

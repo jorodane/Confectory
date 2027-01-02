@@ -115,6 +115,7 @@ internal sealed partial class ObjectCreationSpec
         {
             var map=new Dictionary<string,string>(StringComparer.Ordinal);
             var keys=new List<(string Source,string Key,SchemaView Schema)>();
+            var live=new HashSet<string>(StringComparer.Ordinal);
             var changes=new List<RevisionChange>();
             bool creating=targets.All(NewWidget);
             if(targets.Any(NewWidget)&&(!creating||undo||submitted?.Length!=targets.Length))return null;
@@ -125,7 +126,11 @@ internal sealed partial class ObjectCreationSpec
             {
                 if(!CopyAddress(target,revision-(undo?1:0),out string name)||
                     (get(target)?.Version??0)!=(undo?1:0))return null;
-                if(CopySemantics?.IsKnown(target.ObjectId)==true)
+                if(creating&&LiveButton(target)){
+                    if(author!="owner"||ButtonReservation(name)==null||!map.TryAdd(name,Id(name)))return null;
+                    live.Add(name);
+                }
+                else if(CopySemantics?.IsKnown(target.ObjectId)==true)
                 {
                     if(CopySemantics.CopyMarkerFor(target.ObjectId,name)==null||!map.TryAdd(target.ObjectId,Id(name)))return null;
                 }
@@ -143,9 +148,9 @@ internal sealed partial class ObjectCreationSpec
             if(!creating&&!undo&&CopySemantics!=null)
                 foreach(var target in targets)
                     if(!CopySemantics.AppendCopy(target.ObjectId,target.FieldId.Split(':')[2],map,get,changes))return null;
-            if(!undo&&keys.Count>0&&!typed!.WithCopyTargets(keys.Select(row=>(Id(row.Key),row.Schema.Id)),()=>
+            if(!undo&&keys.Count+live.Count>0&&!typed!.WithCopyTargets(keys.Select(row=>(Id(row.Key),row.Schema.Id)),()=>
             {
-                if(creating)return AppendWidgetCreations(keys,get,changes);
+                if(creating)return AppendWidgetCreations(keys,get,changes,live);
                 if(widget)return AppendWidgetCopies(keys,map,get,changes);
                 foreach(var (source,key,schema) in keys)
                 {
@@ -186,6 +191,11 @@ internal sealed partial class ObjectCreationSpec
         var frame=commit.Changes.ToDictionary(change=>change.Target,change=>change.Value);
         foreach(var target in heads)
         {
+            if(LiveButton(target)){
+                string name=target.FieldId.Split(':')[2];
+                typed!.Widgets!.Game!.ObserveButtonCopy(Id(name),frame[ButtonReservation(name)!]);
+                continue;
+            }
             if(CopySemantics?.IsKnown(target.ObjectId)==true)continue;
             string key=DeclarationKey(target,target.FieldId.Split(':')[2])!;
             string id=Id(key),schema=SchemaFor(key);
@@ -235,6 +245,13 @@ internal sealed partial class TargetCollaborationProbe
                 !role.Read.Contains(item.Id)||!objectFields.ContainsKey(item.Id)||Describe(role,item.Id).Ownership!="local"||
                 semantic?.BlocksNativeEdit(new(item.Id,item.Field))==true||
                 semantic?.CopyDependencies(item.Id).Any(id=>!role.Read.Contains(id)||!CatalogContains(id))==true)return null;
+            if(creating&&creation!.LiveButton(new(item.Id,item.Field))){
+                if(Widgets?.CopyType(item.Id)!=WidgetLayouts.Panel||creation.ButtonReservation(name) is not {} ticket||
+                    !role.Read.Contains(ticket.ObjectId)||!undo&&journal.Contains(ticket))return null;
+                basis.Add(new(ticket.ObjectId,ticket.FieldId,0));
+                basis.Add(new(creation.Id(name),undo?SemanticDeclarationCreation.Presence:"$declaration",0));
+                continue;
+            }
             if(semantic?.IsKnown(item.Id)==true)
             {
                 if(semantic.CopyMarkerFor(item.Id,name) is not {} receipt||!role.Read.Contains(receipt.ObjectId)||
@@ -260,7 +277,7 @@ internal sealed partial class TargetCollaborationProbe
             basis.Add(new(marker.ObjectId,marker.FieldId,schema.Version));
             basis.Add(new(creation.Id(key),undo?SemanticDeclarationCreation.Presence:"$declaration",0));
         }
-        if(basis.Select(t=>t.Id).Where(id=>id!=creation!.Anchor).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=group.Length)return null;
+        if(basis.Where((_,i)=>i%2==1).Select(t=>t.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=group.Length)return null;
         return new(group,basis.ToArray(),heads.Select(t=>new RevisionChange(t,undo?1:0,JsonSerializer.SerializeToElement(!undo))).ToArray());
     }
     IResult FinderCopy(Session author,FinderCopyRequest request)
@@ -342,7 +359,8 @@ internal sealed partial class TargetCollaborationProbe
             {Cancel(p);return Results.Conflict(new{error="위젯의 입력값·자료·참조 또는 쓰기 권한을 확인하세요. 원본 초안을 유지했습니다."});}
         }
         var changes=creation!.CopyChanges(heads,journal.Revision,author.Role.Name,undo,RemovalRead,values);
-        if(changes==null||!SameChanges(changes.Take(requested.Length).ToArray(),requested)||!ValidWidgetSave(author.Role,changes,true))
+        if(changes==null||!SameChanges(changes.Take(requested.Length).ToArray(),requested)||!ValidWidgetSave(author.Role,changes,true)||
+            heads.Any(creation.LiveButton)&&!CopyButtonAccess(author.Role,changes))
         {Cancel(p);return Results.Conflict(new{error="객체 값, 참조 또는 확정 상태가 달라 전체 복제를 취소했습니다."});}
         var recipients=Viewers(p).ToArray();
         RevisionCommit commit;
@@ -359,6 +377,7 @@ internal sealed partial class TargetCollaborationProbe
         if(!undo)
         {
             foreach(string key in keys)PublishObject(key);
+            if(heads.Any(creation.LiveButton))PublishGameWidgets();
             foreach(var change in changes)
                 if(semantic?.Marker(change.Target) is {} marker)
                     PublishSemantic(semantic.ReadCreated(marker.Kind,marker.Name,journal));

@@ -86,6 +86,10 @@ internal sealed partial class ObjectCreationSpec
         {
             // Source-declared objects can have uninspectable code consumers.
             // Only declarations issued by this project's creation journal qualify.
+            if(widgets.Game?.CopiedButton(id)==true&&widgets.CopyType(id)==WidgetLayouts.Button){
+                if(Lifetime?.HasIncoming(id)==true||CopySemantics?.WidgetLinked(id)==true)return null;
+                continue;
+            }
             if(get(new(id,Claim))?.Value.GetString() is not {} key||!IsReuse(key)||Id(key)!=id||
                 (widgets.IOType(id)??widgets.CopyType(id)) is not {} type||SchemaFor(key)!=type||!typed.ManagedWidget(id,type)||
                 Lifetime?.HasIncoming(id)==true||CopySemantics?.WidgetLinked(id)==true)return null;
@@ -109,7 +113,11 @@ internal sealed partial class ObjectCreationSpec
     void ObserveRemoval(RevisionCommit commit)
     {
         bool restore=commit.Changes[0].Value.GetBoolean();
-        foreach(var c in commit.Changes)typed!.Widgets!.SetMembership(c.Target.ObjectId,restore);
+        foreach(var c in commit.Changes){
+            var widgets=typed!.Widgets!;
+            if(widgets.Game?.CopiedButton(c.Target.ObjectId)==true)widgets.Game.SetButtonActive(c.Target.ObjectId,restore);
+            widgets.SetMembership(c.Target.ObjectId,restore);
+        }
         if(restore&&commit.Changes[0].Target.FieldId.EndsWith(":batch",StringComparison.Ordinal))
             LastCopy=LastCopy! with{Revision=commit.Revision};
         LastRemoval=restore?null:new(commit.Author,commit.Revision,commit.Changes.Select(c=>c.Target).ToArray());

@@ -15,7 +15,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false,bool actors=false)
     {
-        int finalRevision=actors?26:io?17:pictures?7:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=actors?26:io?17:pictures?10:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -364,6 +364,9 @@ sealed partial class Scenarios
                 await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*112/640,rect["y"].D()+rect["height"].D()*106/360);
                 await Verify(2,"Energy = 7");
                 await game.KeyPress("Enter","Enter",13);await Verify(3,"Energy = 11");
+                await game.PointerClickAt(rect["x"].D()+rect["width"].D()*432/640,rect["y"].D()+rect["height"].D()*106/360);
+                await Verify(4,"Energy = 15");
+                await game.KeyPress("b","KeyB",66);await Verify(5,"Energy = 19");
             }else{
             await game.KeyPress("Enter","Enter",13);
             await Verify(1,live?"[Detail] = 12":objects?"Energy = 20":typed?"Length = 7":"[Detail] = 12");

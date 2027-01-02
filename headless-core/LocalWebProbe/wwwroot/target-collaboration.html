@@ -9352,16 +9352,16 @@ async function editWidgetCall(f,root){
   const snapshot=()=>call('/api/layout-hierarchy',{panels:[root]});
   const layout=layoutState.open;
   const current=()=>connected&&canWrite&&session===active&&layoutState.open===layout&&layoutState.serial===serial&&
-    (layout?layoutState.selected.has(id)&&layoutState.gameCalls?.controls.some(c=>c.id===id&&c.screen===root):
-      !!latestLocation(f.row,row=>!!documentUnit(row,'Action'))&&callFinder.confirmed(id)?.c.screen===root)&&documents.get(id)?.fields.get('Action')===f&&
+    (layout?layoutState.selected.has(id)&&(localControl(id)?.screen===root||layoutState.gameCalls?.controls.some(c=>c.id===id&&c.screen===root)):
+      !!latestLocation(f.row,row=>!!documentUnit(row,'Action'))&&callFinder.confirmed(id)?.c.screen===root)&&layoutRow(id)?.fields.get('Action')===f&&
     !f.input.disabled&&!f.row.reloading&&!f.pending&&!f.workerGroupLock&&!f.incoming&&f.saved.version===version&&
     sameWidgetCall(original,draftCandidate(f));
   const stale='화면이나 권한이 바뀌었습니다. 기존 초안을 유지합니다. 다시 열어 확인하세요.';
   const warn=()=>{if(layout)$('layout-status').textContent=stale;else status(stale)};
   let data;
   try{data=await snapshot()}catch{return warn()}
-  const spec=data.gameCalls,ctrl=spec?.controls.find(c=>c.id===id);
-  if(!current()||ctrl?.screen!==root||ctrl?.version!==version||!sameWidgetCall(ctrl.binding,f.saved.value)||$('widget-call-editor'))return warn();
+  const spec=data.gameCalls,ctrl=spec&&(localControl(id)??spec.controls.find(c=>c.id===id));
+  if(!current()||ctrl?.screen!==root||ctrl?.version!==version||!sameWidgetCall(ctrl.binding,pendingWidgets.has(id)?original:f.saved.value)||$('widget-call-editor'))return warn();
   const dialog=document.createElement('dialog');dialog.id='widget-call-editor';
   dialog.setAttribute('aria-labelledby','widget-call-title');
   function add(parent,tag,text){
@@ -9533,7 +9533,11 @@ async function editWidgetCall(f,root){
       const latest=await snapshot();
       if(!dialog.open)return;
       if(!current()||latest.revision!==data.revision||!latest.gameCalls||JSON.stringify(collect())!==JSON.stringify(next))throw Error();
-      dialog.close();widgetCallDraft(f,next,data.revision);if(layout)scheduleLayoutPreview();
+      dialog.close();
+      if(pendingWidgets.has(id)){
+        widgetDrafts.touch(id);f.input.value=JSON.stringify(next);f.input.oninput();
+      }else widgetCallDraft(f,next,data.revision);
+      if(layout)scheduleLayoutPreview();
     }catch{alert.textContent=stale}
   }
   choose.onchange=render;render();
@@ -18701,6 +18705,7 @@ function mountProviderCopy(field,label){
   box.append(donor,name,owner,history,undo,refresh);label.append(box);field.providerCopy={donor,name,owner,history,undo,refresh};
 }
 function draftCandidate(field,localDefinition=field.type==='local-create'?localDraft(field):null){
+  if(field.name==='Action'&&field.row?.fields.has('KeyCode')&&layoutFixed(field))return JSON.parse(field.input.value);
   if(field.gameCall&&field.gameCall.value.$ref===field.input.value)return field.gameCall.value;
   if(field.collection)return field.collection.read();
   if(field.type==='document-functions')return JSON.parse(field.input.value);
@@ -21963,7 +21968,7 @@ function checkWidgetSnapshot(request){
 }
 async function previewWidgetCopy(id,remove=false,view=null){
   if(widgetRequest||!canWrite||!copyEnabled||!connected||!layoutState.pictureOwner||tableGroup||layoutState.loading||layoutState.gesture||widgetTreeDrag.active)return;
-  if(pendingWidgets.has(id)){
+  if(pendingWidgets.has(id)||!remove&&layoutState.containerAuthoring&&layoutState.gameCalls?.screens.some(s=>s.id===uiCatalog.root)){
     try{changeDraftTree(id,remove,view)}catch(error){resetWidgetCopy(error.message)}
     return;
   }
@@ -26482,6 +26487,24 @@ const layoutGeometry=['X','Y','Width','Height'],layoutPanelFields=['Id',...layou
 // Unpublished declarations belong to this editor identity. Only the layout
 // projection can see them (never the shared catalog or open-object requests).
 const pendingWidgets=new Map();
+// Game controls use the compact, live ButtonLayout fields. Derive their
+// private edit contract from a visible control on the same screen.
+function controlScreen(id){
+  return layoutState.gameCalls?.screens.find(s=>id.startsWith(s.id+'__'))?.id;
+}
+function controlTypes(screen){
+  const sample=layoutState.gameCalls?.controls.find(c=>c.screen===screen&&documents.get(c.id)?.fields.has('KeyCode'));
+  if(!sample)return null;
+  return Object.fromEntries(layoutFields(sample.id).filter(f=>f.name!=='Initial').map(f=>
+    [f.name,f.type==='reference'?'fixed:Confectory.UIOrder::ButtonLayout/'+f.name:f.type]));
+}
+function localControl(id){
+  const row=pendingWidgets.get(id);
+  if(!row?.fields.has('KeyCode'))return null;
+  const binding=JSON.parse(row.fields.get('Action').input.value);
+  return {id,screen:controlScreen(id),label:layoutValue(id,'Text'),key:PressInput.summary(layoutValue(id,'KeyCode')),
+    managed:!!binding.arguments?.some(a=>a.resource),binding,version:0};
+}
 const layoutRow=id=>pendingWidgets.get(id)??documents.get(id);
 const layoutEntry=id=>pendingWidgets.get(id)??catalogEntries.get(id);
 const panelChoices=()=>[...new Set([...layoutState.buttonParents,...[...pendingWidgets.keys()].filter(id=>layoutState.ids.has(id)&&widgetKind(id)==='panel')])];
@@ -26503,9 +26526,16 @@ const widgetDrafts=(()=>{
     id:row.id,parent:row.parent,schema:row.schema,contract:row.contract,
     input:Object.fromEntries([...row.fields].map(([key,f])=>[key,f.input.value]))
   });
-  const schemaFor=schema=>schemaEditBootstrap.get(schema.replace('::','/'));
-  function contract(schema){
-    const s=schemaFor(schema);
+  function schemaFor(schema,id){
+    const screen=id&&schema==='Confectory.UIOrder::ButtonLayout'&&controlScreen(id);
+    if(screen){
+      const fields=controlTypes(screen);
+      return fields&&{fixed:true,id:schema,owner:screen,fields};
+    }
+    return schemaEditBootstrap.get(schema.replace('::','/'));
+  }
+  function contract(schema,id){
+    const s=schemaFor(schema,id);
     // The fixed schema's version also advances when another instance is
     // added. Compare its actual ABI and ownership, not its consumer count.
     return s?.fixed&&s.id===schema?JSON.stringify([s.owner,s.ownershipRevision??null,Object.entries(s.fields).sort()]):null;
@@ -26519,18 +26549,19 @@ const widgetDrafts=(()=>{
       case textLayoutSchema:return layoutState.textAuthoring;
       case embedLayoutSchema:return layoutState.embedAuthoring;
       case documentLayoutSchema:return layoutState.containerAuthoring;
-      case buttonLayoutSchema:return layoutState.buttonActions.length>0;
+      case buttonLayoutSchema:return layoutState.buttonActions.length>0||layoutState.containerAuthoring&&!!layoutState.gameCalls;
       default:return false;
     }
   }
   function valid(r){
     if(!authorized||!canWrite||!copyEnabled||!r||typeof r.id!=='string'||typeof r.parent!=='string'||typeof r.schema!=='string'||
        !offered(r.schema.replace('::','/'))||
-       !r.contract||r.contract!==contract(r.schema)||catalogEntries.has(r.id)||!r.input)return false;
-    const [ns,name,...more]=r.id.split('::');
+       !r.contract||r.contract!==contract(r.schema,r.id)||catalogEntries.has(r.id)||!r.input)return false;
+    const screen=r.schema==='Confectory.UIOrder::ButtonLayout'&&controlScreen(r.id);
+    const [ns,name,...more]=(screen?r.id.replace(screen+'__',screen.split('::')[0]+'::'):r.id).split('::');
     if(!ns||more.length||ns!==r.parent.split('::')[0]||!name||
        !/^[a-f0-9]{20}$/.test(name.slice(-20))||name.slice(0,-20)!==r.schema.split('::')[1].slice(0,-6))return false;
-    const types=schemaFor(r.schema).fields,keys=Object.keys(types).filter(k=>k!=='DocumentTitle');
+    const types=schemaFor(r.schema,r.id).fields,keys=Object.keys(types).filter(k=>k!=='DocumentTitle');
     return Object.keys(r.input).length===keys.length&&keys.every(k=>typeof r.input[k]==='string'&&
       (types[k]!=='bool'||['true','false'].includes(r.input[k])))&&
       Number.isSafeInteger(+r.input.Id)&&+r.input.Id>0;
@@ -26567,7 +26598,7 @@ const widgetDrafts=(()=>{
     return true;
   }
   function install(r){
-    draftWidget(r.parent,r.schema.replace('::','/'),schemaFor(r.schema).fields,r.input,r.id);
+    draftWidget(r.parent,r.schema.replace('::','/'),schemaFor(r.schema,r.id).fields,r.input,r.id);
   }
   function checkLinks(r,all){
     const other=all.get(r.parent),row=documents.get(r.parent);
@@ -26575,7 +26606,15 @@ const widgetDrafts=(()=>{
        !layoutState.ids.has(r.parent)||!row||row.reconnectBlocked||row.deleted||!layoutState.buttonParents.includes(r.parent))return false;
     const fields=r.input;
     if('Panel' in fields){
-      if(JSON.parse(fields.Panel)?.$ref!==r.parent||!layoutState.buttonActions.includes(JSON.parse(fields.Action)?.$ref))return false;
+      if(JSON.parse(fields.Panel)?.$ref!==r.parent)return false;
+      const action=JSON.parse(fields.Action);
+      if('KeyCode' in fields){
+        const spec=layoutState.gameCalls;
+        if(!controlScreen(r.id)||!PressInput.read(fields.KeyCode)||
+           (action.navigate?!spec.screens.some(s=>s.id===action.$ref):
+            ![...spec.functions,...spec.outputFunctions??[]].some(fn=>fn.id===action.$ref&&fn.signature===action.signature)))return false;
+        for(const key of ['InputAction','SoundCue'])if(fields[key]&&!layoutState.io.some(i=>i.id===fields[key]))return false;
+      }else if(!layoutState.buttonActions.includes(action.$ref))return false;
     }else if(+fields.ParentId!==(other?+other.input.Id:row.fields.get('Id')?.saved.value))return false;
     if(fields.SourceUI&&!uiCatalog.allowed.has(JSON.parse(fields.SourceUI)?.$ref))return false;
     if(fields.Image){
@@ -26707,9 +26746,10 @@ const widgetDrafts=(()=>{
   return {connect,reset,receive,restore,safe,touch,contract,offered,checkBatch,acknowledge,key};
 })();
 function draftWidget(parent,schema,types,data,restoreId=null){
-  const name=restoreId?restoreId.split('::')[1]:widgetLocalName(schema),id=parent.split('::')[0]+'::'+name;
+  const prefix=!restoreId&&'KeyCode' in data?uiCatalog.root.split('::')[1]+'__':'';
+  const name=restoreId?restoreId.split('::')[1]:prefix+widgetLocalName(schema),id=parent.split('::')[0]+'::'+name;
   const row={id,kind:'object',schema:schema.replace('/','::'),fields:new Map(),name,types,parent};
-  row.contract=widgetDrafts.contract(row.schema);
+  row.contract=widgetDrafts.contract(row.schema,id);
   if(!restoreId)widgetDrafts.touch(id);
   for(const [key,raw] of Object.entries(data)){
     const value=!restoreId?raw:types[key]==='int'?Number(raw):types[key]==='bool'?raw==='true':raw;
@@ -26733,28 +26773,50 @@ function revealWidgetDraft(id,view=null){
   layoutState.referenceId=id;renderLayoutPreview();showLayoutReferences(id);
   returnWidgetFocus({...widgetUndoContext(null),view},id);
   $('layout-tree').querySelector('[data-widget-row="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
-  $('layout-status').textContent='개인 초안 · 저장할 위젯 묶음을 체크하세요.';
+  if($('layout-canvas').dataset.invalid==='0')$('layout-status').textContent='개인 초안 · 저장할 위젯 묶음을 체크하세요.';
 }
 function widgetData(id){
   const result={};
   for(const [key,f] of pendingWidgets.get(id).fields){
     if(!tableInputValid(f,f.input.value))throw Error(widgetTitle(id)+' · '+key+' 입력을 확인하세요.');
-    result[key]=draftCandidate(f);
+    result[key]=key==='Action'&&layoutFixed(f)?f.input.value:draftCandidate(f);
   }
   return result;
 }
-function draftMembers(root,family){
+function draftMembers(root,family,copy=false){
   const members=[];
   function visit(id){
-    if(!pendingWidgets.has(id)||family.bad.has(id)||members.includes(id))
+    if(!pendingWidgets.has(id)&&!copy||family.bad.has(id)||members.includes(id)||uiCatalog.standalone(id))
       throw Error('등록된 위젯 이동과 새 위젯 생성을 분리하세요. 초안은 유지됩니다.');
     members.push(id);
     for(const child of family.list(id))visit(child);
   }
   visit(root);return members;
 }
+function copiedWidget(id){
+  if(pendingWidgets.has(id))return {row:pendingWidgets.get(id),data:widgetData(id)};
+  const current=documents.get(id),schema=layoutEntry(id)?.schema,live=current?.fields.has('KeyCode');
+  const types=live?controlTypes(uiCatalog.root):schemaEditBootstrap.get(schema?.replace('::','/'))?.fields;
+  if(!types||current.deleted||current.reloading||current.reconnectBlocked||!uiCatalog.belongs(id,uiCatalog.family()))
+    throw Error('위젯의 배치와 읽기 권한을 확인하세요.');
+  const data={};
+  for(const [key,type] of Object.entries(types)){
+    if(key==='DocumentTitle')continue;
+    const f=current.fields.get(key);
+    if(!f||f.pending||f.incoming||f.workerGroupLock||f.dirty&&(!f.canWrite||f.base!==f.saved.version||
+       !available(f)||staleBasis(f)||!tableInputValid(f,f.input.value)))throw Error(widgetTitle(id)+' · 변경 중인 입력을 확인하세요.');
+    let value=f.dirty?draftCandidate(f):f.saved.value;
+    if(live&&key==='Action'&&!value.signature&&!value.navigate){
+      const spec=layoutState.gameCalls,ctrl=spec.controls.find(c=>c.id===id),fn=spec.functions.find(x=>x.id===value.$ref);
+      if(!ctrl?.defaultState||fn?.inputs.length!==1)throw Error('원본의 입력·결과 연결을 먼저 확인하세요.');
+      value={...value,signature:fn.signature,arguments:[{name:fn.inputs[0].name,source:ctrl.defaultState}],result:ctrl.defaultState};
+    }
+    data[key]=f.type==='reference'?JSON.stringify(value):value;
+  }
+  return {row:{schema,types},data};
+}
 function changeDraftTree(root,remove,view){
-  const family=uiCatalog.family(),members=draftMembers(root,family),parent=family.parents.get(root);
+  const family=uiCatalog.family(),members=draftMembers(root,family,!remove),parent=family.parents.get(root);
   if(remove){
     if(members.length>1&&!confirm(widgetTitle(root)+' · 저장 전 하위 위젯을 포함해 '+members.length+'개를 삭제할까요?'))return;
     for(const id of members){widgetDrafts.touch(id);pendingWidgets.delete(id);layoutState.ids.delete(id);layoutState.selected.delete(id)}
@@ -26774,10 +26836,11 @@ function changeDraftTree(root,remove,view){
     move.push(id);cursor++;
   }
   if(cursor>2147483647)throw Error('형제 순서의 범위를 확인하세요.');
-  const values=members.map(widgetData),map=new Map(),numbers=new Set(ids.map(id=>layoutValue(id,'Id')));
+  if(members.length>32)throw Error('한 번에 하위 위젯을 포함해 32개까지 복제할 수 있습니다.');
+  const values=members.map(copiedWidget),map=new Map(),numbers=new Set(ids.map(id=>layoutValue(id,'Id')));
   let next=layoutState.firstDecorationId;
   for(const [i,id] of members.entries()){
-    const row=pendingWidgets.get(id),owner=map.get(row.parent)??row.parent,data=values[i];
+    const {row,data}=values[i],original=family.parents.get(id),owner=map.get(original)??original;
     while(numbers.has(next))next++;
     data.Id=next++;data.Name=uiPanelName(data.Name,ids);
     if('Panel' in data)data.Panel=JSON.stringify({$ref:owner});
@@ -26806,7 +26869,11 @@ function selectedWidgetBatch(){
       const row=pendingWidgets.get(child);
       if(!layoutState.selected.has(child)||row.parent!==family.parents.get(child))
         throw Error('하위 위젯과 부모 연결을 함께 확인하세요.');
-      ids.push(child);values.push(widgetData(child));
+      const data=widgetData(child);
+      if('KeyCode' in data){
+        data.Panel=JSON.parse(data.Panel);data.Action=JSON.parse(data.Action);
+      }
+      ids.push(child);values.push(data);
       declarations.push({parent:path[1],name:row.name,schema:row.schema.split('::')[1]});
     }
   }
@@ -26912,13 +26979,19 @@ async function restorePress(id,field){
 function pressPeers(id){
   if(ioKind(id))return [id];
   const rows=layoutState.gameCalls?.controls||[],control=rows.find(c=>c.id===id);
-  return control?rows.filter(c=>c.screen===control.screen).map(c=>c.id):layoutState.bindings;
+  const screen=control?.screen??controlScreen(id);
+  return screen?[...rows.filter(c=>c.screen===screen).map(c=>c.id),
+    ...[...pendingWidgets.keys()].filter(k=>controlScreen(k)===screen)]:layoutState.bindings;
+}
+function pressValue(id){
+  const link=layoutValue(id,'InputAction');
+  if(!link)return layoutValue(id,'KeyCode');
+  return layoutState.io?.find(i=>i.id===link)?.key??layoutState.gameCalls?.controls.find(c=>c.inputAction===link)?.key;
 }
 function pressConflict(id,linkId,code){
   let count=0;
   for(const other of pressPeers(id)){
-    const link=layoutValue(other,'InputAction'),control=layoutState.gameCalls?.controls?.find(c=>c.id===other);
-    const action=PressInput.read(link?(control?.inputAction===link?control.key:documents.get(link)?.fields.get('KeyCode')?.saved.value):layoutValue(other,'KeyCode'));
+    const action=PressInput.read(pressValue(other));
     if(!action)return '다른 행동의 입력을 확인하세요.';
     for(const row of action.bindings){
       if(other===id&&row.id===linkId)continue;
@@ -26930,7 +27003,7 @@ function pressConflict(id,linkId,code){
 }
 function editPress(id,f,prior,change){
   const action=PressInput.read(prior);
-  if(!action||!connected||!canWrite||!layoutState.open||documents.get(id)?.fields.get('KeyCode')!==f||
+  if(!action||!connected||!canWrite||!layoutState.open||layoutRow(id)?.fields.get('KeyCode')!==f||
       f.input.value!==prior)return false;
   change(action);
   const value=PressInput.write(action);
@@ -27059,7 +27132,7 @@ function capturePress(id,field,linkId,manual=false){
   const action=PressInput.read(prior),current=action?.bindings.find(b=>b.id===linkId);
   if(!action||linkId&&!current)return;
   const valid=()=>connected&&homeActive&&canWrite&&layoutState.open&&layoutState.serial===serial&&
-    pressPeers(id).includes(id)&&documents.get(id)?.fields.get('KeyCode')===field&&
+    pressPeers(id).includes(id)&&layoutRow(id)?.fields.get('KeyCode')===field&&
     field.saved.version===basis&&field.base===basis&&field.input.value===prior&&
     !field.row.reloading&&!field.row.deleted&&!field.reconnectBlocked&&!field.removed&&
     !field.input.disabled&&!field.pending&&!field.incoming&&!field.workerGroupLock;
@@ -32881,7 +32954,7 @@ const referenceField=name=>/^(Anchor(Max)?|Pivot)[XY]$/.test(name);
 const fractionalReference=id=>layoutRow(id)?.fields.get('AnchorX')?.type==='double';
 function layoutValue(id,name){const f=layoutRow(id)?.fields.get(name);if(!f)return null;let value=f.dirty?draftCandidate(f):f.saved.value;
   if(f.type==='double'&&(offsetField(name)||referenceField(name)||name==='FillWidth'||name==='FillHeight'))return tableInputValid(f,value)?Number(value):null;
-  if(layoutFixed(f)){try{value=JSON.parse(value)}catch{return null}}
+  if(layoutFixed(f)&&typeof value==='string'){try{value=JSON.parse(value)}catch{return null}}
   return f.type==='reference'||layoutFixed(f)&&['Panel','Action','SourceUI'].includes(name)?value?.$ref:value;
 }
 function embedSized(id){return isLayoutEmbed(id)&&layoutValue(id,'SizeToContent')===true}
@@ -35101,7 +35174,7 @@ function renderLayoutPreview(){
       if(f.name==='Initial')label.textContent=(layoutValue(id,'State')||'')+' · 상태 초기값 ';
       if(f.name==='Action'&&layoutRow(id).fields.has('KeyCode')){
         label.textContent=(layoutState.io?.find(x=>x.id===layoutValue(id,'InputAction'))?.name||PressInput.summary(layoutValue(id,'KeyCode')))+' · 공개 함수 ';
-        const spec=layoutState.gameCalls,ctrl=spec?.controls.find(c=>c.id===id);
+        const spec=layoutState.gameCalls,ctrl=localControl(id)??spec?.controls.find(c=>c.id===id);
         if(ctrl){
           const info=document.createElement('small');info.dataset.callBinding=id;
           info.textContent=widgetCallSummary(f,spec,ctrl);
@@ -35109,7 +35182,7 @@ function renderLayoutPreview(){
           const edit=button(draftCandidate(f)?.navigate?'화면 이동 편집':'입력·결과 편집',()=>editWidgetCall(f,ctrl.screen));
           edit.dataset.callEdit=id;edit.disabled=f.input.disabled||!canWrite||!!f.pending||!!f.incoming||!!f.workerGroupLock;
           line.append(edit,info);
-          if(ctrl.managed||draftCandidate(f)?.navigate)continue;
+          if(pendingWidgets.has(id)||ctrl.managed||draftCandidate(f)?.navigate)continue;
           label.textContent+=' · 기본 단일 상태 연결 ';
         }else if(f.saved.value.signature){
           const info=document.createElement('small');info.textContent=f.input.title;label.append(info);
@@ -35347,17 +35420,20 @@ function renderLayoutPreview(){
   if(searchFocus)[...$('layout-editor').querySelectorAll('[data-query-key]')].find(e=>e.dataset.queryKey===searchFocus)?.focus({preventScroll:true});
   if(wordOwner)props.querySelector('[data-layout-properties="'+CSS.escape(wordOwner)+'"] [data-edit-words="'+CSS.escape(wordFocus)+'"]')?.focus({preventScroll:true});
   const gameDocument=sourceRoot&&documents.get(sourceRoot)?.fields.has('Initial')&&documents.get(sourceRoot)?.fields.has('State');
-  let bindingError=false;
+  let bindingError=false,duplicateKey='';
   if(gameDocument){
-    const controls=family.list(sourceRoot).filter(id=>layoutRow(id)?.fields.has('KeyCode'));
-    const inputs=new Set();
+    const controls=[...layoutState.ids].filter(id=>layoutRow(id)?.fields.has('KeyCode')&&family.ancestors(id)?.includes(sourceRoot));
+    const inputs=new Map();
     for(const id of controls){
-      if(layoutValue(id,'InputAction'))continue;
-      const action=PressInput.read(layoutValue(id,'KeyCode'));
+      if(pendingWidgets.has(id)&&!layoutState.selected.has(id))continue;
+      const action=PressInput.read(pressValue(id));
       if(!action)errors++;
       for(const {code} of action?.bindings||[]){
-        if(inputs.has(code)||inputs.size>=32)errors++;
-        inputs.add(code);
+        if(inputs.has(code)){
+          duplicateKey='입력 중복 · '+widgetTitle(inputs.get(code))+' · '+widgetTitle(id)+' — '+PressInput.keyName(code)+' · 다른 행동이나 키를 선택하거나 직접 연결에서 키를 제거하세요.';
+          errors++;
+        }else if(inputs.size>=32)errors++;
+        inputs.set(code,id);
       }
     }
     const bounds=controls.map(id=>({y:layoutValue(id,'Y'),h:layoutValue(id,'Height')}));
@@ -35374,10 +35450,10 @@ function renderLayoutPreview(){
   const adding=[...layoutState.selected].some(id=>pendingWidgets.has(id));
   const fields=layoutDirty();$('layout-save').disabled=partialOrder||!connected||!canWrite||(!fields.length&&!adding)||!!tableGroup||fields.some(f=>f.pending||f.incoming||f.save.disabled)||errors>0;
   $('layout-undo').disabled=!connected||!canWrite||!!tableGroup||!layoutState.lastGroup||fields.length>0;
-  canvas.dataset.invalid=String(errors);canvas.dataset.dirty=String(fields.length);if(errors)$('layout-status').textContent='이름·ID·해상도·키 중복 또는 잘못된 배치·열·간격·부모·앵커·여백·위치·음량·재생 구간·자막·스프라이트 · 초안 보존';
+  canvas.dataset.invalid=String(errors);canvas.dataset.dirty=String(fields.length);if(errors)$('layout-status').textContent=duplicateKey||'이름·ID·해상도·키 중복 또는 잘못된 배치·열·간격·부모·앵커·여백·위치·음량·재생 구간·자막·스프라이트 · 초안 보존';
   else if(partialOrder)$('layout-status').textContent=fields.some(f=>f.treeMove)?
     '함께 이동한 항목을 모두 체크하세요 · 초안 보존':'순서를 교환한 형제를 모두 체크하세요 · 초안 보존';
-  else if(/^(이름·ID·|순서를 교환한 형제|함께 이동한 항목|원본 시작은 파일 끝 전)/.test($('layout-status').textContent))$('layout-status').textContent='배치 미리보기 · 초안';
+  else if(/^(입력 중복 · |이름·ID·|순서를 교환한 형제|함께 이동한 항목|원본 시작은 파일 끝 전)/.test($('layout-status').textContent))$('layout-status').textContent='배치 미리보기 · 초안';
   if(bindingError)$('layout-status').textContent=placed?'버튼 글자는 1~32자, 문자열 초기값은 최대 32자입니다.':'버튼 Y는 높이 54일 때 80~246, 높이 36일 때 64~264인 정수입니다. 겹침 없이 배치하세요. 버튼 글자는 1~32자, 문자열 초기값은 최대 32자입니다.';
   else if(gameDocument&&$('layout-status').textContent.startsWith('버튼 Y는'))$('layout-status').textContent='배치 미리보기 · 초안';
   restoreRejectedTimes();

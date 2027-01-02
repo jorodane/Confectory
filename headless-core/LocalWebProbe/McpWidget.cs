@@ -62,18 +62,23 @@ internal sealed partial class FunctionCreation
     internal bool WidgetSlot(RevisionTarget t)=>t.ObjectId.StartsWith(projectNamespace+"::Widget__",StringComparison.Ordinal)&&
         t.ObjectId.Length<=projectNamespace.Length+80;
     internal string? ButtonPage(string id)=>AllPages().Where(p=>PageButtons(p).Any(b=>Control(p,b)==id)).Select(Root).SingleOrDefault();
-    // New images and containers reserve against their enclosing game canvas. This is
+    // Child placements reserve against their enclosing game canvas. This is
     // an object declaration receipt, never a mutable game property. The
     // object validator reconstructs every change (including Undo) on replay.
     internal bool PlacementReceipt(RevisionTarget t)=>PictureSurface&&IsGameRoot(t.ObjectId)&&
         ObjectCreationSpec.NewWidget(t)&&(t.FieldId.EndsWith(":new-ImageLayout",StringComparison.Ordinal)||
-            GameWidgets?.NestedOnly==true&&t.FieldId.EndsWith(":new-CanvasLayout",StringComparison.Ordinal));
+            GameWidgets?.NestedOnly==true&&(t.FieldId.EndsWith(":new-CanvasLayout",StringComparison.Ordinal)||t.FieldId.EndsWith(":new-ButtonLayout",StringComparison.Ordinal)));
     internal bool WidgetCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(commit.Changes.Any(c=>IsMembership(c.Target)))
             return commit.Author=="owner"&&commit.Changes is [var op]&&op.BaseVersion==0&&
                 (commit.WorkerOrigin is null or {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null})&&
                 MembershipPlan(op.Target,op.Value,commit.Revision-1,t=>state[t])!=null;
+        // Membership and subtree receipts are checked in full (including
+        // each live button) by DeclarationReservations and CopyChanges.
+        if(GameWidgets?.NestedOnly==true&&commit.WorkerOrigin==null&&commit.Author=="owner"&&
+            (commit.Changes.All(c=>ObjectCreationSpec.RemovalTarget(c.Target))||
+             ObjectCreationSpec.NewWidget(commit.Changes[0].Target)&&commit.Changes.Any(c=>IsButtonMarker(c.Target))))return true;
         if(commit.Changes.Any(c=>Archived(c.Target.ObjectId)))return false;
         if(Adoption(commit,state))return true;
         if(IsButtonMarker(commit.Changes[0].Target))return ValidButton(commit,state);
@@ -168,7 +173,7 @@ internal sealed partial class FunctionCreation
         installed=p;
         if(IOSurface){
             GameWidgets=referenceTypes!.Widgets!;
-            GameWidgets.ButtonScreen=ButtonPage;
+            GameWidgets.Game=this;
             if(GameWidgets.Spoken)GameWidgets.CaptionPins=this;
             WidgetSchemas=GameWidgets.GameIds;
         }

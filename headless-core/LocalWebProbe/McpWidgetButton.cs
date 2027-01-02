@@ -73,7 +73,10 @@ internal sealed partial class FunctionCreation
     void InstallButton(RevisionCommit commit)
     {
         var d=commit.Changes[0].Value.Deserialize<ButtonDefinition>()!;
-        var id=commit.Changes[1].Target.ObjectId;
+        InstallButton(commit.Changes[1].Target.ObjectId,d);
+    }
+    void InstallButton(string id,ButtonDefinition d)
+    {
         directButtons.Add(id,d);
         WidgetSchemas.Add(id,WidgetLayouts.Button);
         GameWidgets!.CaptionedButtons.Add(id);

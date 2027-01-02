@@ -275,7 +275,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     internal int FirstDecorationId {get;init;}=1;
     internal bool DocumentAuthoring {get;init;}
     internal bool NestedOnly=>IOEnabled&&DocumentAuthoring;
-    internal Func<string,string?>? ButtonScreen {get;set;}
+    internal FunctionCreation? Game {get;set;}
     // Resolve from the final candidate graph. A panel move cannot silently
     // migrate the function, key route or sound of a descendant to another page.
     internal string? ScreenRoot(string panel,Func<RevisionTarget,JsonElement> read){
@@ -859,7 +859,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                         !ButtonActions.Contains(ReferenceValue(Get("Action")).GetProperty("$ref").GetString()!))return false;
                     parent=ReferenceValue(Get("Panel")).GetProperty("$ref").GetString()!;
                     if(ids.GetValueOrDefault(parent)!=Panel)return false;
-                    if(NestedOnly&&(ButtonScreen?.Invoke(id) is not {} screen||
+                    if(NestedOnly&&(Game?.ButtonPage(id) is not {} screen||
                         ScreenRoot(parent,t=>delta.TryGetValue(t,out var v)?v:current(t))!=screen))return false;
                     var image=Get("Image");
                     if(!SpriteLink(image))_=Picture(image);

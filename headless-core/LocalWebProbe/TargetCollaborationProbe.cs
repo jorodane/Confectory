@@ -2567,7 +2567,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             spoken=choose&&Widgets!.Spoken?CaptionContract(session.Role,request.Sound,true):null,
             screens=profile?Widgets!.Screens.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
             bindings=profile?Widgets!.Bindings.Where(Visible).Order(StringComparer.Ordinal).ToArray():[],
-            io=profile?Widgets!.IOChoices(journal,k=>Visible(k.ObjectId)&&CanReadField(session.Role,k)):[],
+            io=profile?Widgets!.IOChoices(journal,k=>Visible(k.ObjectId)&&CanReadField(session.Role,k),inputs:choose):[],
             clipEffects=choose&&Widgets!.ClipEffects,waves=choose&&Widgets!.SoundSlots.Any()?Resources(false)?.Waves()??[]:[],
             pictureOwner=choose,pictures=choose?Resources(false)?.Pictures()??[]:[],panels=typedData?.LayoutChoices("Panel",Visible)??[],actions=typedData?.LayoutChoices("Action",Visible)??[]});
     }
@@ -3559,7 +3559,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(CanReceive(role,target))return true;
         if(CopyGroup(group)&&FullRole(role)&&target.FieldId=="$declaration"&&!journal.Contains(target))
             return group.Any(t=>role.Read.Contains(t.Id)&&ObjectCreationSpec.CopyAddress(new(t.Id,t.Field),journal.Revision,out string name)&&
-                (semantic?.CopyMarkerFor(t.Id,name)!=null||creation!.DeclarationKey(new(t.Id,t.Field),name)!=null)&&creation!.Id(name)==target.ObjectId);
+                (semantic?.CopyMarkerFor(t.Id,name)!=null||creation!.DeclarationKey(new(t.Id,t.Field),name)!=null||
+                 creation.LiveButton(new(t.Id,t.Field))&&creation.ButtonReservation(name) is {} ticket&&role.Read.Contains(ticket.ObjectId))&&creation!.Id(name)==target.ObjectId);
         if(MixedKind(group)!=MixedAuthoredSave.PrivateKind||!FullRole(role))return false;
         foreach(var marker in group.Select(item=>new RevisionTarget(item.Id,item.Field)).Where(PrivateSlotCopy.Target))
         {

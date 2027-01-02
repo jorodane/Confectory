@@ -27,9 +27,10 @@ internal sealed partial class WidgetLayouts
     internal bool IOLink(RevisionTarget t)=>IOEnabled&&ids.GetValueOrDefault(t.ObjectId)==Button&&t.FieldId is "InputAction" or "SoundCue";
     internal bool AcceptsLink(string field,JsonElement value)=>value.ValueKind==JsonValueKind.String&&
         (value.GetString()==""||IOType(value.GetString()!)==(field=="InputAction"?InputAction:SoundType));
-    internal object[] IOChoices(RevisionJournal journal,Func<RevisionTarget,bool> visible)=>io
+    internal object[] IOChoices(RevisionJournal journal,Func<RevisionTarget,bool> visible,bool inputs=false)=>io
         .Where(p=>visible(new(p.Key,"Name"))).OrderBy(p=>p.Key,StringComparer.Ordinal)
-        .Select(p=>(object)new{id=p.Key,schema=p.Value,name=journal.Get(new(p.Key,"Name")).Value.GetString()}).ToArray();
+        .Select(p=>(object)new{id=p.Key,schema=p.Value,name=journal.Get(new(p.Key,"Name")).Value.GetString(),
+            key=inputs&&p.Value==InputAction&&visible(new(p.Key,"KeyCode"))?journal.Get(new(p.Key,"KeyCode")).Value.GetString():null}).ToArray();
     internal bool NewIO(string type,JsonElement values)=>IOEnabled&&io.Count<64&&NameValid(values.GetProperty("Name").GetString())&&
         (type==InputAction?TryRoutes(values.GetProperty("KeyCode").GetString(),out _):
           type==SoundType&&(!captions||values.GetProperty("StandardCaptions").GetString()==""&&values.GetProperty("ClosedCaptions").GetString()=="")&&values.GetProperty("Sound").GetString()==""&&
