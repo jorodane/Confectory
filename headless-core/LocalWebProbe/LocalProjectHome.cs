@@ -221,6 +221,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         // Returned once to the originating request. Only the separate operator
         // process receives the verifier. Neither is a job/status capability.
         public string? ReceiptHash{get;init;}
+        public string? Preferences{get;init;}
         public string? PairedWindow{get;init;}
         public string UnitSource="none";
         public OwnerBuildImage.ValueProof? ValueProof;
@@ -963,7 +964,16 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             return Results.NotFound();
         return Results.Json(state.MaintainPublicProjection(request.Selected));
     }
-    IResult RequestRun(RunRequest request,LocalMcpBridge.Invocation? invocation=null)
+    string? ViewScope(HttpContext context,string? id)
+    {
+        if(LocalLanTransport.IsPeer(context)||id==null||!slots.TryGetValue(id,out var slot)||!slot.Unlocked||slot.State==null)return null;
+        // The desktop operator is paired to a unique local window. For
+        // token-based Home sessions distinguish independent browser profiles.
+        var viewer=ownerWindow!=null?"owner":context.Request.Headers["X-Confectory-View"].ToString();
+        if(ownerWindow==null&&!Guid.TryParseExact(viewer,"D",out _))return null;
+        return JsonData.Digest(new{slot.Project.Id,slot.Project.Store,slot.Project.CollaborationOwnerHash,viewer});
+    }
+    IResult RequestRun(RunRequest request,LocalMcpBridge.Invocation? invocation=null,string? preferences=null)
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
         if(request.Revision<0||request.Target is not ("portable" or "windows" or "linux" or "browser" or "android"))return Results.BadRequest(new{error="Explicit confirmed revision and registered target required"});
@@ -1052,7 +1062,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 !request.FixedApplication&&!request.IncludeResources&&request.ResourceRevision==null&&
                 !request.ModsEnabled&&request.Plan?.Mode is (null or "build" or "run")?RandomId():null;
             var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence,context,request.InteractiveStage,request.ResourceRevision,frame,request.FunctionBuild,request.IncludeResources,compareWith,scene,request.SourcePackage,request.ModsEnabled){Plan=request.Plan,PlayerWindow=request.PlayerWindow,NodeCheck=check,FixedApplication=request.FixedApplication,OwnerDesk=paired is not null,Invocation=invocation,
-                PairedWindow=receipt!=null?paired:null,
+                PairedWindow=receipt!=null?paired:null,Preferences=request.PlayerWindow?preferences:null,
                 ReceiptHash=receipt==null?null:Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(receipt)))};
             if(invocation is not null)invocation.Result=new("preparing");
             jobs.TryAdd(job.Id,job);
@@ -1818,7 +1828,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             if(job.PlayerWindow)
             {
                 if(job.Snapshot?.InputActions is not {Length:<=32} keys)throw new InvalidOperationException("No approved widget keys");
-                info.Environment[DesktopPlayer.KeysVariable]=JsonSerializer.Serialize(keys);
+                info.Environment[DesktopPlayer.KeysVariable]=JsonSerializer.Serialize(new DesktopPlayer.Launch(keys,job.Preferences));
                 if(input is not null)info.Environment[DesktopPlayer.LengthVariable]=input.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
         }
@@ -2294,7 +2304,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings(slot.Project.ConfigurationPack) is { } settings?Results.Json(settings):Results.NotFound()));
         app.MapGet("/home/scene-experiment",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&
             slot.State is { } state&&slot.Project.Experiment is { } settings?Results.Json(state.HomeSceneCatalog(settings)):Results.NotFound()));
-        app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
+        app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request,preferences:request.PlayerWindow?home.ViewScope(c,request.Id):null)));
+        app.MapPost("/home/run-presets",(HttpContext c,RunPresets.Request request)=>home.Access(c,()=>RunPresets.Access(home.ViewScope(c,request.Project),request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
         app.MapPost("/home/stage",(HttpContext c,StageRequest request)=>home.Access(c,()=>home.StageControl(request)));
         app.MapPost("/home/surface/resize",(HttpContext c,ResizeRequest request)=>home.Access(c,()=>home.ResizeSurface(request)));

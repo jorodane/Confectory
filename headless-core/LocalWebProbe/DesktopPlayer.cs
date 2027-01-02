@@ -9,6 +9,7 @@ using System.Text.Json;
 // Home only starts/stops the child, hands off one launch ticket and reads logs.
 internal static class DesktopPlayer
 {
+    internal sealed record Launch(string[] Actions,string? Preferences);
     sealed record PrivateTransfer(string Epoch,string Verb,string Data);
     internal const string KeysVariable="CONFECTORY_FRAME_PLAYER_KEYS";
     internal const string LengthVariable="CONFECTORY_FRAME_PLAYER_CHARS";
@@ -17,7 +18,7 @@ internal static class DesktopPlayer
 
     internal static async Task<bool> Run(Process runtime,IReadOnlyDictionary<string,string> launch,string json,Action started,Action<string> closing)
     {
-        if(JsonSerializer.Deserialize<string[]>(json) is not {Length:<=32} actions)
+        if(JsonSerializer.Deserialize<Launch>(json) is not {Actions:{Length:<=32} actions} config)
             throw new InvalidDataException("Approved logical input list required");
         var inputs=WidgetLayouts.InputRoutes(actions);
         var routes=inputs.Routes;
@@ -141,6 +142,7 @@ internal static class DesktopPlayer
                 ?Results.BadRequest():Results.Json(frame.Transfer(req.Epoch,req.Verb,req.Data,stop)));
         // Same single-launch credential and cooperative owner as the surface.
         // The player never gets a Home token, job selector or lease controls.
+        app.MapPost("/play/run-presets",(RunPresets.Request request)=>RunPresets.Access(config.Preferences,request));
         app.MapPost("/play/frame",async Task<IResult> (HttpContext ctx,LocalProjectHome.FrameRequest req)=>{
             if(req.Job!="play"||string.IsNullOrEmpty(req.Epoch)||req.Operation is not ("pause" or "resume" or "step"))
                 return Results.BadRequest();

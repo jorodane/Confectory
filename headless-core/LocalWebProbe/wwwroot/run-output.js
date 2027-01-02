@@ -17,6 +17,152 @@ function surfaceFit(canvas){
 // A job belongs to this browser only. Retain its view across a hidden
 // tab, never carry switches into the next job or any project record.
 const runViews=new WeakMap();
+const runPreviewResolutions=[
+ ['PC · 가로',[['640x360','640 × 360'],['1280x720','HD · 1280 × 720'],['1920x1080','FHD · 1920 × 1080'],['2560x1440','QHD / 2K · 2560 × 1440'],['3840x2160','4K UHD · 3840 × 2160'],['1024x768','4:3 · 1024 × 768']]],
+ ['시네마',[['2048x1080','DCI 2K · 2048 × 1080'],['4096x2160','DCI 4K · 4096 × 2160']]],
+ ['휴대폰 · 세로',[['720x1280','HD · 720 × 1280'],['1080x1920','FHD · 1080 × 1920'],['1080x2340','FHD+ · 1080 × 2340'],['1080x2400','FHD+ · 1080 × 2400'],['1179x2556','1179 × 2556'],['1290x2796','1290 × 2796'],['1440x3200','QHD+ · 1440 × 3200']]]
+];
+function validRunSize(profile,width,height){
+  return Number.isInteger(width)&&Number.isInteger(height)&&width>=240&&height>=240&&
+    width<=profile.max&&height<=profile.max&&width*height<=(profile.maxPixels??262144);
+}
+function runSizeControls(menu){
+  const box=$('run-size-controls');
+  box.innerHTML=`
+    <select aria-label="해상도" data-run-resolution></select>
+    <button type="button" data-run-preset-remove hidden>등록 삭제</button>
+    <form hidden>
+      <div><label>너비 <input id="run-width" type="number" min="240" required></label>
+        <label>높이 <input id="run-height" type="number" min="240" required></label>
+        <button id="run-resize" type="submit">적용</button></div>
+      <div><label>등록할 이름 <input data-run-preset-name maxlength="40" autocomplete="off"></label>
+        <button type="button" data-run-preset-save>등록</button></div>
+      <small>등록한 해상도는 이 프로젝트에서 다시 선택할 수 있습니다.</small>
+    </form>
+    <small id="run-size-status"></small><small data-run-preset-feedback role="status"></small>`;
+  const find=s=>box.querySelector(s),select=find('select'),form=find('form'),name=find('[data-run-preset-name]'),
+    save=find('[data-run-preset-save]'),remove=find('[data-run-preset-remove]'),feedback=find('[role=status]'),
+    width=$('run-width'),height=$('run-height'),apply=$('run-resize');
+  function visibility(){
+    form.hidden=select.value!=='custom';
+    remove.hidden=!select.value.startsWith('preset:');
+  }
+  function list(state){
+    const view=state.view,profile=state.resize;
+    if(!profile)return;
+    select.replaceChildren();
+    function option(parent,key,label,w,h){
+      const entry=new Option(label,key);
+      if(w){
+        entry.dataset.width=w;entry.dataset.height=h;
+        entry.disabled=!validRunSize(profile,w,h);
+      }
+      parent.append(entry);
+    }
+    function group(label){
+      const node=document.createElement('optgroup');node.label=label;select.append(node);return node;
+    }
+    option(select,'auto','창에 맞춤',view.width,view.height);
+    for(const [title,choices] of runPreviewResolutions){
+      const parent=group(title);
+      for(const [key,label] of choices)option(parent,key,label,...key.split('x').map(Number));
+    }
+    if(view.presets?.length){
+      const saved=group('등록한 해상도');
+      for(const item of view.presets)option(saved,'preset:'+item.id,item.name+' · '+item.width+' × '+item.height,item.width,item.height);
+    }
+    option(select,'custom','직접 입력 · 새로 등록');
+    select.value=view.choice;
+    if(!select.value)select.value=view.choice='custom';
+    visibility();
+  }
+  function enable(state){
+    const r=state.resize;
+    const busy=!r||state.resizeSending||state.editingPreset||r.ack!==r.sequence||r.sequence>=64;
+    apply.disabled=save.disabled=select.disabled=busy;
+    remove.disabled=!!state.editingPreset;
+    width.disabled=height.disabled=name.disabled=!!state.editingPreset;
+  }
+  async function change(state,choice,w,h){
+    const r=state.resize;
+    if(!r||!validRunSize(r,w,h)){
+      feedback.textContent='지원하는 해상도 범위를 확인하세요.';return;
+    }
+    const old=state.view.choice;
+    state.view.choice=choice;select.value=choice;visibility();
+    width.value=w;height.value=h;
+    if(w===r.width&&h===r.height)return;
+    try{await resizeRun(state,r,w,h)}
+    catch(error){
+      if(outputCurrent(state)){
+        select.value=state.view.choice=old;visibility();feedback.textContent=error.message;
+      }
+    }
+  }
+  async function edit(state,operation){
+    if(!state||state.editingPreset)return;
+    const serial=state.listSerial=(state.listSerial||0)+1,writing=operation.action!=='list';
+    if(writing){state.editingPreset=true;enable(state)}
+    try{
+      const result=await request(outputApi+'/run-presets',{...operation,project:state.project},state.abort.signal);
+      if(!outputCurrent(state)||state.listSerial!==serial)return;
+      state.view.presets=result.items;
+      list(state);
+      if(result.selected){
+        name.value='';
+        await change(state,'preset:'+result.selected,operation.width,operation.height);
+      }
+    }catch(error){
+      if(outputCurrent(state)&&state.listSerial===serial){
+        feedback.textContent=error.message;
+        if(operation.action==='add'){name.disabled=false;name.focus()}
+      }
+    }finally{
+      if(writing&&outputCurrent(state)){state.editingPreset=false;enable(state)}
+    }
+  }
+  menu.addEventListener('toggle',()=>{
+    if(menu.matches(':popover-open')&&runOutput?.resize)edit(runOutput,{action:'list'});
+  });
+  select.onchange=()=>{
+    feedback.textContent='';
+    const state=runOutput,entry=select.selectedOptions[0];
+    if(!state?.resize||select.disabled||!entry||entry.disabled)return;
+    if(select.value==='custom'){
+      state.view.choice='custom';visibility();
+      width.value=Math.max(240,state.resize.width);height.value=Math.max(240,state.resize.height);
+    }else change(state,select.value,+entry.dataset.width,+entry.dataset.height);
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();feedback.textContent='';
+    if(!apply.disabled)change(runOutput,'custom',width.valueAsNumber,height.valueAsNumber);
+  };
+  name.oninput=()=>feedback.textContent='';
+  save.onclick=()=>{
+    feedback.textContent='';
+    if(!form.reportValidity())return;
+    if(!name.value.trim()){feedback.textContent='등록할 해상도 이름을 입력해 주십시오.';name.focus();return}
+    if(!validRunSize(runOutput.resize,width.valueAsNumber,height.valueAsNumber)){
+      feedback.textContent='지원하는 해상도 범위를 확인하세요.';return;
+    }
+    edit(runOutput,{action:'add',name:name.value.trim(),width:width.valueAsNumber,height:height.valueAsNumber});
+  };
+  remove.onclick=()=>edit(runOutput,{action:'delete',id:select.value.slice(7)});
+  return state=>{
+    const r=state.resize,view=state.view;
+    if(view.publisher!==r.publisher){
+      // Fit the original game surface in CSS. Never send a resize on
+      // launch, reattach, list refresh or removal.
+      Object.assign(view,{publisher:r.publisher,width:r.width,height:r.height,choice:'auto'});
+    }
+    if(state.sizeReady!==r.publisher){
+      state.sizeReady=r.publisher;name.value=feedback.textContent='';
+      list(state);
+      if(menu.matches(':popover-open'))edit(state,{action:'list'});
+    }
+    enable(state);
+  };
+}
 function runDeveloperMenu(){
   const menu=document.createElement('section'),button=document.createElement('button');
   button.type='button';button.dataset.runDeveloper='';button.textContent='개발 ▾';
@@ -40,7 +186,11 @@ function runDeveloperMenu(){
     #run-development label,#run-development small{display:block;margin:.35em 0}
     #run-development input[type=checkbox]{width:auto;accent-color:#91e5d2}
     #run-development #run-size-controls:not([hidden]){display:flex;flex-wrap:wrap;gap:.4em;align-items:center}
-    #run-development #run-size-status{font-size:.82em}
+    #run-development select,#run-development form{width:100%;min-width:0}
+    #run-development form>div{display:flex;gap:.4rem;align-items:end;flex-wrap:wrap}
+    #run-development form label{flex:1;min-width:5rem;margin:0}
+    #run-development form input{box-sizing:border-box;width:100%}
+    #run-development [role=status]{color:#ffdba3}
     .run-guides{position:absolute;overflow:hidden;pointer-events:none}
     .run-guides.grid{background-image:linear-gradient(to right,#91e5d22e 1px,transparent 1px),
       linear-gradient(to bottom,#91e5d22e 1px,transparent 1px);background-size:10% 10%}
@@ -69,7 +219,7 @@ function runDeveloperMenu(){
   const layer=document.createElement('div');
   layer.className='run-guides';layer.hidden=true;layer.setAttribute('aria-hidden','true');
   $('run-surface').after(layer);
-  return {button,menu,layer};
+  return {button,menu,layer,size:runSizeControls(menu)};
 }
 const developerView=runDeveloperMenu();
 function watchRunGuides(state,editor,job){
@@ -81,6 +231,7 @@ function watchRunGuides(state,editor,job){
     options={job:job.id,grid:false,bounds:false};
     runViews.set(editor,options);
   }
+  state.view=options;
   button.hidden=!!job.frame.privateTransfer;
   const boxes=menu.querySelector('[data-run-debug=bounds]');
   function draw(){
@@ -212,6 +363,9 @@ async function verifiedBytes(encoded,length,sha){
 }
 function renderRunSize(state,packet){
   const resize=packet.resize;
+  // A surface poll may already have been in flight when the host
+  // accepted a new size. Old pixels must not re-enable another command.
+  if(state.resize?.publisher===packet.runtime&&resize&&resize.sequence<state.resize.sequence)return;
   state.resize=resize?{...resize,publisher:packet.runtime}:null;
   $('run-size-controls').hidden=!resize;
   if(!resize)return;
@@ -221,7 +375,7 @@ function renderRunSize(state,packet){
     $('run-width').value=String(Math.max(240,resize.width));$('run-height').value=String(Math.max(240,resize.height));
   }
   $('run-width').max=$('run-height').max=resize.max;
-  $('run-resize').disabled=state.resizeSending||resize.ack!==resize.sequence||resize.sequence>=64;
+  developerView.size(state);
   $('run-size-status').textContent=resize.ack!==resize.sequence?'해상도 변경 중…':
     '한 변 최대 '+resize.max+' px · 총 '+(resize.maxPixels??262144).toLocaleString('ko-KR')+' 픽셀';
 }
@@ -296,26 +450,32 @@ async function drawRunSurface(state,packet,raw){
     (rate?.ready?' · '+(Number(rate.frames)*1000/rate.windowMs).toFixed(1)+' 프레임/초':'');
   renderRunSize(state,packet);
 }
-$('run-resize').onclick=async()=>{
-  const state=runOutput,observed=state?.resize;
-  if(!observed||state.resizeSending||observed.ack!==observed.sequence||observed.sequence>=64)return;
-  const width=Number($('run-width').value),height=Number($('run-height').value);
-  if(!Number.isInteger(width)||!Number.isInteger(height)||width<240||height<240||width>observed.max||height>observed.max||width*height>(observed.maxPixels??262144)){
-    $('run-size-status').textContent='지원하는 해상도 범위를 확인하세요.';return;
-  }
-  state.cancelInputs();state.resizeSending=true;$('run-resize').disabled=true;
+async function resizeRun(state,observed,width,height){
+  if(!outputCurrent(state)||state.resizeSending||observed.ack!==observed.sequence||observed.sequence>=64)
+    throw Error('해상도 변경을 완료한 뒤 다시 선택하세요.');
+  state.cancelInputs();state.resizeSending=true;developerView.size(state);
   try{
     const command=crypto.randomUUID().replaceAll('-','');
     const result=await request(outputApi+'/surface/resize',{job:state.job,epoch:state.epoch,publisher:observed.publisher,command,sequence:observed.sequence,width,height});
     if(!outputCurrent(state))return;
-    if(!result.accepted||result.command!==command||result.sequence!==observed.sequence+1)throw Error('Size acceptance differs');
-    $('run-size-status').textContent='해상도 변경 중…';
-  }catch(error){if(outputCurrent(state))$('run-size-status').textContent=error.message}
-  finally{
-    // No automatic replay. Wait for a fresh observation before enabling again.
-    state.resizeSending=false;state.resize=null;
+    if(!result.accepted||result.publisher!==observed.publisher||result.command!==command||
+        result.sequence!==observed.sequence+1||result.width!==width||result.height!==height)
+      throw Error('해상도 변경 요청을 확인하지 못했습니다.');
+    // Paused video may send nothing until Step. Keep the last actual
+    // acknowledgement, even when we know the next command was accepted.
+    // Never replace a newer frame that arrived before the HTTP response.
+    if(state.resize?.publisher===observed.publisher&&state.resize.sequence===observed.sequence){
+      state.resize={...observed,command,sequence:result.sequence,width,height};
+      $('run-size-status').textContent='해상도 변경 중…';
+    }
+  }catch(error){
+    if(state.resize?.publisher===observed.publisher&&state.resize.sequence===observed.sequence)state.resize=null;
+    throw error;
+  }finally{
+    state.resizeSending=false;
+    if(outputCurrent(state)&&state.resize)developerView.size(state);
   }
-};
+}
 // Match the block being heard, not the poll or render frame. The native
 // publisher owns cue order, clipping, speaker label and replacement origin.
 function displayRunCaptions(state){

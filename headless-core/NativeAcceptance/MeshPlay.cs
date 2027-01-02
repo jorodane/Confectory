@@ -178,6 +178,27 @@ sealed partial class Scenarios
             Console.WriteLine($"Mesh Play r{revision} {label} RGBA {actual}");
         }
         await Compare(first,"start");
+        const string size="document.querySelector('[data-run-resolution]')";
+        await game.PointerClick("document.querySelector('[data-run-developer]')");
+        await game.Wait("runOutput?.view?.presets!==undefined");
+        That((await game.Eval(size+".value")).S()=="auto","A previous Play changed the new window");
+        if(revision==9){
+            await game.Fill(size,"custom");
+            await game.Fill("document.querySelector('[data-run-preset-name]')","  Model <A>  ");
+            await game.PointerClick("document.querySelector('[data-run-preset-save]')");
+            await game.Wait(size+".value.startsWith('preset:')&&!runOutput.editingPreset");
+        }
+        string preset=(await game.Eval(size+".querySelector('optgroup[label=\"등록한 해상도\"] option')?.value")).S();
+        That(preset.StartsWith("preset:",StringComparison.Ordinal),"Private preset did not survive detached Play");
+        await game.Fill(size,"640x360");
+        await game.Wait("runOutput?.resize?.ack===1&&canvas.width===640&&canvas.height===360");
+        await game.Capture(Path.Combine(tools.Evidence,$"mesh-{revision}-wide.png"));
+        await game.Fill(size,preset);
+        await game.Wait("runOutput?.resize?.ack===2&&canvas.width===480&&canvas.height===300");
+        await game.PointerClick("document.querySelector('#run-development>div button')");
+        await Compare(first,"restored");
+        Console.WriteLine($"PRESET mesh r{revision} 480x300 -> 640x360 -> 480x300");
+
         // The surface stream can arrive before the control socket delivers
         // the key routes, pointer binding and focus. Issue exactly one input.
         await game.Wait("document.hasFocus()&&document.activeElement===canvas&&runInputEnabled(player,job)"+

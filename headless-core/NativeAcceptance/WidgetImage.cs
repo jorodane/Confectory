@@ -169,7 +169,7 @@ sealed partial class Scenarios
                     Console.WriteLine("I02 click x="+x+" ack="+n+" counter="+n);
                 }
                 await Read(300,180);await Activate(60,1);
-                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
                 await game.Click(Q("#run-resize"));await Read(640,360);await game.Click(Q("[data-run-developer]"));
                 await Activate(60,2);await Activate(580,3);
                 await game.Wait("job.frame.inputSequence===3&&job.frame.inputAck===3");
@@ -393,7 +393,7 @@ sealed partial class Scenarios
                     That(px.S()==expectedRed+",320,0","Content image resized or clipped incorrectly");
                 }
                 await Read(300,180,1656);
-                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
                 await game.Click(Q("#run-resize"));await Read(640,360,2160);
             });
             await Slot(page,0,0,0,24,8);That(Frames(store).Count==6,"Build submitted the private edit");

@@ -305,7 +305,7 @@ sealed partial class Scenarios
                     That(pixels.S()=="625,0","Nested native resolution, clip, or draft isolation");
                 }
                 await Read(300,180);
-                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
                 await game.Click(Q("#run-resize"));await Read(640,360);
             });
             await Preview(page,45);That(Frames(store).Count==confirmed,"Build submitted draft");
@@ -384,7 +384,7 @@ sealed partial class Scenarios
             await Click(65,60,"top-level","Start");
         }
         await Exercise(300,180);
-        await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+        await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
         await game.Click(Q("#run-resize"));await game.Wait("canvas.width===640&&canvas.height===360");
         await game.Click(Q("[data-run-developer]"));await Exercise(640,360);
     }
@@ -464,7 +464,7 @@ sealed partial class Scenarios
             b=1;await Wheel(29,15,240,"front-only");
         }
         await Exercise(300,180);
-        await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+        await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
         await game.Click(Q("#run-resize"));await game.Wait("canvas.width===640&&canvas.height===360");
         await game.Click(Q("[data-run-developer]"));await Exercise(640,360);
     }

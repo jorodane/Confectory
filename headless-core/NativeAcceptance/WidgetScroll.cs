@@ -48,7 +48,7 @@ sealed partial class Scenarios
         await Press(115,false);await Observe(5,1,(115,panel));
         await Press(60,false);await Observe(6,2,(60,active));
         await page.Click("document.querySelector('[data-run-developer]')");
-        await page.Fill("document.querySelector('#run-width')","480");
+        await page.Fill("document.querySelector('[data-run-resolution]')","custom");await page.Fill("document.querySelector('#run-width')","480");
         await page.Fill("document.querySelector('#run-height')","270");
         await page.Click("document.querySelector('#run-resize')");
         w=480;h=270;await Ready();

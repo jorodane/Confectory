@@ -592,9 +592,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <div id="run-actions" hidden><small id="run-keys"></small></div>
 <div style="position:relative;width:fit-content;max-width:100%"><canvas id="run-surface" hidden style="max-width:100%;max-height:24rem;object-fit:contain;image-rendering:pixelated" aria-label="실제 RunSurface 픽셀"></canvas>
 <output id="run-captions" hidden style="position:absolute;bottom:6%;left:4%;right:4%;text-align:center;pointer-events:none;overflow-wrap:anywhere;max-height:90%;overflow:hidden;background:#000d;color:white;padding:.25rem;font-size:1rem"></output></div>
-<div id="run-size-controls" hidden><label>Width <input id="run-width" type="number" min="240" step="1" style="width:6rem"></label>
-<label>Height <input id="run-height" type="number" min="240" step="1" style="width:6rem"></label>
-<button id="run-resize">Apply size</button> <span id="run-size-status"></span></div>
+<div id="run-size-controls" hidden></div>
 <button id="run-audio-toggle" disabled>소리 켜기</button><span id="run-audio-status"></span>
 <label id="run-caption-options" hidden>자막 <select id="run-caption-mode"><option value="both">모두</option><option value="standard">일반</option><option value="closed">폐쇄</option><option value="off">끄기</option></select></label></div></aside>
 <aside id="scene-experiment-panel" hidden aria-label="독립 Experiment 장면">
@@ -838,9 +836,20 @@ const functionResults=new Map(),editors=new Map(),jobLogs=new Map(),finalJobLogs
 let backgroundTimer=null,backgroundBusy=false,stagePanelJob=null;
 function status(message){$('status').textContent=message}
 function button(text,action){const b=document.createElement('button');b.textContent=text;b.onclick=action;return b}
+let runViewer;
+function runViewProfile(){
+  if(runViewer)return runViewer;
+  const key='confectory-run-view-v1:'+homeCatalog.key;
+  try{
+    runViewer=localStorage.getItem(key)||crypto.randomUUID();
+    localStorage.setItem(key,runViewer);
+  }catch{runViewer=crypto.randomUUID()}
+  return runViewer;
+}
 async function request(path,body,signal){
   const options={signal,headers:{Authorization:'Bearer '+homeToken},cache:'no-store'};
   if(ownerWindow)options.headers['X-Confectory-Window']=ownerWindow;
+  if(!ownerWindow&&(path==='/home/run-presets'||path==='/home/run'&&body?.playerWindow))options.headers['X-Confectory-View']=runViewProfile();
   if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
   const response=await fetch(path,options),value=await response.json().catch(()=>({}));
   if(!response.ok)throw Object.assign(Error(value.error||'요청 거부 '+response.status),{status:response.status});return value;

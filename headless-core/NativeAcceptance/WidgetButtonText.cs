@@ -111,7 +111,7 @@ sealed partial class Scenarios
                     Console.WriteLine("I02 click x="+x+" ack="+n+" counter="+n);
                 }
                 string mask=await Read(300,180);await Activate(60,1);
-                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
+                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
                 await game.Click(Q("#run-resize"));
                 That(mask==await Read(480,270),"Button glyphs moved inside their control");
                 await game.Click(Q("[data-run-developer]"));

@@ -13,7 +13,10 @@ async function request(path,body,signal){
     options.body=JSON.stringify(body);
   }
   const result=await fetch(path,options);
-  if(!result.ok)throw Error('게임 요청 거부 '+result.status);
+  if(!result.ok){
+    const reason=path==='/play/run-presets'?await result.json().catch(()=>null):null;
+    throw Error(reason?.error||'게임 요청 거부 '+result.status);
+  }
   return result.json();
 }
 // One verified latest image, independent of input receipts. A new frame

@@ -167,7 +167,7 @@ sealed partial class Scenarios
                 }
                 string first=await Capture(300,180);
                 await game.Click(Q("[data-run-developer]"));
-                await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");await game.Click(Q("#run-resize"));
+                await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");await game.Click(Q("#run-resize"));
                 That(first==await Capture(480,270),"Glyph coverage shifted relative to its panel");
                 await game.Click(Q("[data-run-developer]"));
 

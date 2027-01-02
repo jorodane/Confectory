@@ -359,7 +359,7 @@ sealed partial class Scenarios
                             Console.WriteLine("I02 click x="+x+" ack=seq=counter="+ack);
                         }
                     }
-                    await Read(300,180);await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+                    await Read(300,180);await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
                     await game.Click(Q("#run-resize"));await game.Wait("canvas.width===640&&canvas.height===360");await game.Click(Q("[data-run-developer]"));
                     await Read(640,360);await game.Capture(Path.Combine(tools.Evidence,"button-picker-play.png"));
                 });
@@ -414,7 +414,7 @@ sealed partial class Scenarios
                         }
                         await Hit(mid,true);await Hit(mid-24,false);
                     }
-                    await Read(300,180);await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+                    await Read(300,180);await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
                     await game.Click(Q("#run-resize"));await game.Wait("canvas.width===640&&canvas.height===360");await game.Click(Q("[data-run-developer]"));
                     await Read(640,360);await game.Capture(Path.Combine(tools.Evidence,"grid-overlay-play.png"));
                 });
@@ -436,7 +436,7 @@ sealed partial class Scenarios
                         That(px.S()=="240,0","Incorrect stacked images");
                     }
                     await Read(300,180);await game.Click(Q("[data-run-developer]"));
-                    await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");await game.Click(Q("#run-resize"));
+                    await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");await game.Click(Q("#run-resize"));
                     await Read(640,360);await game.Capture(Path.Combine(tools.Evidence,"containers-play.png"));
                 });
                 await Slot(page,row,0,24,80,52);
@@ -497,7 +497,7 @@ sealed partial class Scenarios
                 await Observe(-1,"reset "+i);
             }
         }
-        await Exercise(300,180);await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
+        await Exercise(300,180);await game.Click(Q("[data-run-developer]"));await game.Fill(Q("[data-run-resolution]"),"custom");await game.Fill(Q("#run-width"),"640");await game.Fill(Q("#run-height"),"360");
         await game.Click(Q("#run-resize"));await game.Wait("canvas.width===640&&canvas.height===360");await game.Click(Q("[data-run-developer]"));
         await Exercise(640,360);await game.Capture(Path.Combine(tools.Evidence,"scroll-picker-play.png"));
     }
