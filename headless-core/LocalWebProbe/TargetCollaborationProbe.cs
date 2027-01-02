@@ -5151,7 +5151,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             FunctionCreation.Panel? requested;
             try{requested=screenDefinition.Deserialize<FunctionCreation.Panel>();}
             catch(JsonException){requested=null;}
-            if(input.LinearRevision!=journal.Revision||!MenuOwner(author.Role)||requested?.ExistingSignature==null||
+            if(input.LinearRevision!=journal.Revision||!MenuOwner(author.Role)||requested?.Linked!=true||
                 !JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(new{screenView=requested}))||
                 NativeEditPlan("game-panel",target,screenDefinition,author.Role) is not {} plan)
             {Cancel(p);return Results.Conflict(new{error="확정 리비전이나 함수 계약이 달라졌습니다. 화면 초안을 유지했습니다."});}
@@ -6245,7 +6245,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     string[]? ConfirmedInputs()=>Widgets?.Bindings.Any()==true?Widgets.InputActions(journal):
         functions!=null&&targetBodies?.Slots(functions.Anchor,journal).Any(s=>journal.Contains(s.Target))!=true?
             functions.PanelKeys(journal):null;
-    internal bool PlayerAvailable{get{lock(gate)return Widgets?.Bindings.Any()==true||ConfirmedInputs() is {Length:>0};}}
+    internal bool PlayerAvailable{get{lock(gate)return Widgets?.Bindings.Any()==true||ConfirmedInputs() is {} inputs&&(inputs.Length>0||functions?.WidgetRoot!=null);}}
     internal long OpenResourceRevision { get { lock(gate)return managedResources?.CurrentRevision??0; } }
     internal object HomeInfo()
     {

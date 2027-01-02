@@ -425,15 +425,15 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     ["y"]=new JsonObject{["type"]="integer",["minimum"]=64,["maximum"]=264},
                     ["binding"]=new JsonObject{["type"]="object",["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("$ref","signature","arguments","result")},new JsonObject{["required"]=new JsonArray("$ref","navigate")})}},
                     "revision","screen","id","label","key","y","binding"));
-            list.Add(Descriptor("workspace_stage_screen","Propose another independent Widget document using widget.addScreen. Use a listed button count with distinct listed keys. For each supply either function (listed unary int ID), or binding as in workspace_stage_button including named outputs where declared. Only confirmed state and screen IDs.",
+            list.Add(Descriptor("workspace_stage_screen","Propose another independent Widget document using widget.addScreen. Use buttons:[] without initial for an empty UI if zero is listed, otherwise provide initial and a listed button count with distinct keys. For each supply either function (listed unary int ID), or binding as in workspace_stage_button including named outputs where declared. Only confirmed state and screen IDs.",
                 new(){["revision"]=Revision(),["root"]=String(512),["id"]=String(32),["title"]=String(60),
                     ["initial"]=new JsonObject{["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue},
-                    ["buttons"]=new JsonObject{["type"]="array",["minItems"]=1,["maxItems"]=FunctionCreation.InitialCapacity,["items"]=new JsonObject{
+                    ["buttons"]=new JsonObject{["type"]="array",["minItems"]=0,["maxItems"]=FunctionCreation.InitialCapacity,["items"]=new JsonObject{
                         ["type"]="object",["properties"]=new JsonObject{["id"]=String(32),["label"]=String(32),["key"]=String(64),["function"]=String(512),
                             ["binding"]=new JsonObject{["type"]="object",["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("$ref","signature","arguments","result")},new JsonObject{["required"]=new JsonArray("$ref","navigate")})}},
                         ["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("function")},new JsonObject{["required"]=new JsonArray("binding")}),
                         ["required"]=new JsonArray("id","label","key"),["additionalProperties"]=false}}},
-                "revision","root","id","title","initial","buttons"));
+                "revision","root","id","title","buttons"));
             list.Add(Descriptor("workspace_stage_state","Propose one independent state using workspace_list.blankPanel.createState.root or widget.createState.root without creating a button or a function. Fresh id [A-Z][a-z0-9]{0,31}, display labels may repeat. Read the qualified ID after owner approval before binding.",
                 new(){["revision"]=Revision(),["root"]=String(512),["id"]=String(32),["label"]=String(32),
                     ["type"]=Choice(FunctionCreation.StateTypes),["initial"]=new JsonObject()},"revision","root","id","label","type","initial"));
@@ -456,15 +456,15 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     ["type"]="object",["additionalProperties"]=false,["required"]=new JsonArray("name","literal"),
                     ["properties"]=new JsonObject{["name"]=String(32),["literal"]=new JsonObject{
                         ["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue}}}};
-            list.Add(Descriptor(tool,(tool=="workspace_stage_widget"?"Editable independent Widget document. For typed buttons use {id,label,key,binding} from blankPanel.functions and blankPanel.wiring, without function, input or expression. To call an existing import, use one button with function, input and signature from blankPanel.actions instead of expression. input reads the state. For editable constants add literals with distinct input names and int32 values; refer to those names in expression, e.g. amount + step when input is amount. ":"Legacy generated entry. ")+"For workspace_list.blankPanel only. Propose a state (use stateTypes for typed bindings, int otherwise), screen and "+(tool=="workspace_stage_widget"?"the listed number of typed or one or two inline":"two")+" button IDs, each with a distinct new public int function and key. Atomic owner review, no execution.",
+            list.Add(Descriptor(tool,(tool=="workspace_stage_widget"?"Editable independent Widget document. For blankPanel.emptyDocument send buttons:[] and omit state, type, initial and states to start without inputs. Otherwise include state, type, initial. For typed buttons use {id,label,key,binding} from blankPanel.functions and blankPanel.wiring, without function, input or expression. To call an existing import, use one button with function, input and signature from blankPanel.actions instead of expression. input reads the state. For editable constants add literals with distinct input names and int32 values; refer to those names in expression, e.g. amount + step when input is amount. ":"Legacy generated entry. ")+"For workspace_list.blankPanel only. Propose a state (use stateTypes for typed bindings, int otherwise), screen and "+(tool=="workspace_stage_widget"?"the listed number of typed or one or two inline":"two")+" button IDs, each with a distinct new public int function and key. Atomic owner review, no execution.",
                 new(){["revision"]=Revision(),["entry"]=String(512),["screen"]=String(32),["state"]=String(32),
                     ["states"]=new JsonObject{["type"]="array",["maxItems"]=tool=="workspace_stage_widget"?FunctionCreation.StateLimit:0,["items"]=new JsonObject{["type"]="object"}},
                     ["type"]=tool=="workspace_stage_widget"?Choice(FunctionCreation.StateTypes):Choice("int"),
                     ["initial"]=tool=="workspace_stage_widget"?new JsonObject():new JsonObject{["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue},
-                    ["buttons"]=new JsonObject{["type"]="array",["minItems"]=tool=="workspace_stage_widget"?1:2,["maxItems"]=tool=="workspace_stage_widget"?FunctionCreation.InitialCapacity:2,["items"]=new JsonObject{
+                    ["buttons"]=new JsonObject{["type"]="array",["minItems"]=tool=="workspace_stage_widget"?0:2,["maxItems"]=tool=="workspace_stage_widget"?FunctionCreation.InitialCapacity:2,["items"]=new JsonObject{
                         ["type"]="object",["properties"]=buttonFields,
                         ["required"]=tool=="workspace_stage_widget"?new JsonArray("id","label","key"):new JsonArray("id","label","key","function","input","expression"),["additionalProperties"]=false}}},
-                "revision","entry","screen","state","type","initial","buttons"));
+                tool=="workspace_stage_widget"?["revision","entry","screen","buttons"]:["revision","entry","screen","state","type","initial","buttons"]));
             }
             JsonObject PortMoves()=>new(){["type"]="array",["maxItems"]=4,["items"]=new JsonObject{["type"]="object",
                 ["properties"]=new JsonObject{["from"]=String(32),["name"]=String(32),["type"]=Choice("int","bool","string")},
@@ -826,7 +826,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     }
                     else if(name=="workspace_stage_screen"){
                         Shape(args,"scopeId","projectId","revision","root","id","title","initial","buttons");
-                        if(args["buttons"] is not JsonArray {Count:>=1 and <=FunctionCreation.InitialCapacity} items)throw new InvalidDataException();
+                        if(args["buttons"] is not JsonArray {Count:<=FunctionCreation.InitialCapacity} items||(items.Count==0)==args.ContainsKey("initial"))throw new InvalidDataException();
                         var controls=items.Select(item=>{
                             if(item is not JsonObject b)throw new InvalidDataException();
                             Shape(b,"id","label","key","function","binding");
@@ -836,7 +836,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                                 typed?null:Text(b,"function"),typed?JsonSerializer.SerializeToElement(b["binding"]):null);
                         }).ToArray();
                         proposal=current.State.McpScreen(new(Text(args,"root"),Text(args,"id",32),Text(args,"title",60),
-                            args["initial"]?.GetValue<int>()??throw new InvalidDataException(),controls),revision);
+                            items.Count==0?null:args["initial"]?.GetValue<int>()??throw new InvalidDataException(),controls),revision);
                     }
                     else if(name=="workspace_stage_state"){
                         Shape(args,"scopeId","projectId","revision","root","id","label","type","initial");
@@ -859,7 +859,8 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     else if(name is "workspace_stage_panel" or "workspace_stage_widget")
                     {
                         Shape(args,"scopeId","projectId","revision","entry","screen","state","type","initial","buttons","states");
-                        if(args["buttons"] is not JsonArray {Count:>=1 and <=FunctionCreation.InitialCapacity} list||name=="workspace_stage_panel"&&list.Count!=2)throw new InvalidDataException();
+                        if(args["buttons"] is not JsonArray {Count:<=FunctionCreation.InitialCapacity} list||name=="workspace_stage_panel"&&list.Count!=2)throw new InvalidDataException();
+                        if(list.Count==0&&(args.ContainsKey("type")||args.ContainsKey("state")||args.ContainsKey("initial")))throw new InvalidDataException();
                         string? signature=null;
                         List<JsonElement> links=[];
                         FunctionCreation.Button ReadButton(JsonNode? node)
@@ -898,7 +899,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                             return new FunctionCreation.StateDefinition(anchor,Text(slot,"id",32),Text(slot,"label",32),
                                 Text(slot,"type",8),JsonSerializer.SerializeToElement(slot["initial"]));
                         }).ToArray();
-                        proposal=current.State.McpPanel(new(anchor,Text(args,"screen",32),Text(args,"state",32),
+                        proposal=current.State.McpPanel(list.Count==0?
+                            new(anchor,Text(args,"screen",32),"","",JsonSerializer.SerializeToElement<object?>(null),[],true,Wiring:new([],[])):
+                            new(anchor,Text(args,"screen",32),Text(args,"state",32),
                             Text(args,"type",8),JsonSerializer.SerializeToElement(args["initial"]),controls,name=="workspace_stage_widget",
                             signature,links.Count==0?null:new(states,links.ToArray())),revision);
                     }

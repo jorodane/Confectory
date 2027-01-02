@@ -17,7 +17,7 @@ internal static class DesktopPlayer
 
     internal static async Task<bool> Run(Process runtime,IReadOnlyDictionary<string,string> launch,string json,Action started,Action<string> closing)
     {
-        if(JsonSerializer.Deserialize<string[]>(json) is not {Length:>0 and <=32} actions)
+        if(JsonSerializer.Deserialize<string[]>(json) is not {Length:<=32} actions)
             throw new InvalidDataException("Approved logical input list required");
         var inputs=WidgetLayouts.InputRoutes(actions);
         var routes=inputs.Routes;

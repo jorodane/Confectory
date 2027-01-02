@@ -35,3 +35,14 @@ Begin consumes the request. Neither a wake nor a queued input authorizes
 work on another thread. If the application's input queue is full it may
 sleep for the remaining frame budget instead, leaving the pending input
 unacknowledged until capacity is available.
+
+## Passive UI documents
+
+An approved empty key list configures an idle input loop. It can wait between
+frames without advertising any keyboard action. A scrollable UI can still
+opt in to tap and scrolling. SetInputActive(owner, active) is an optional
+frame-thread restriction on the existing launch capabilities. Complete
+publishes it with the frame. A passive page hides the input affordance and
+stops new submissions from the host while preserving the sequence, pending
+receipt and launch allowlist. It cannot grant an unbound key or enable tap.
+Older owners without the optional signal retain their launch-wide behavior.

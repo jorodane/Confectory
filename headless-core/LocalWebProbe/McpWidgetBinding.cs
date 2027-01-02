@@ -26,7 +26,9 @@ internal sealed partial class FunctionCreation
     const int ControlFields=17,InitialFields=21,StateFields=3;
     internal const int InitialCapacity=(RevisionJournal.MaxDeclarationRows-InitialFields)/ControlFields;
     int CapacityAfterStates(int count)=>(RevisionJournal.MaxDeclarationRows-InitialFields-StateFields*count)/(ControlFields+(IOSurface?2:0));
-    int[] ScreenCounts=>Enumerable.Range(1,LayoutSurface?CapacityAfterStates(0):2).ToArray();
+    int[] ButtonCounts(int max)=>Enumerable.Range(IOSurface?0:1,max+(IOSurface?1:0)).ToArray();
+    int[] InitialCounts=>ButtonCounts(LayoutSurface?InitialCapacity:LegacyCapacity);
+    int[] ScreenCounts=>ButtonCounts(LayoutSurface?CapacityAfterStates(0):2);
     static int Height(Panel page,int index)=>index<page.Buttons.Length?ButtonHeight:36;
     static int InitialTop(int count,int index)=>index==0||count<=2?index*100:
         FirstTop+(index-1)*(PanelHeight-FirstTop-ButtonHeight)/(count-1);
@@ -37,7 +39,7 @@ internal sealed partial class FunctionCreation
     internal bool HasWidgetScope(RevisionJournal journal,Func<RevisionTarget,bool> visible)=>
         installed!=null&&PanelKeys(journal)!=null&&WidgetDocuments(journal).All(row=>row.Fields.All(f=>visible(new(row.Id,f.Name))||
             f.Name=="Image"||f.Name=="Action"&&IsManagedCall(journal.Get(new(row.Id,f.Name)).Value)));
-    IEnumerable<string> StateIds(Panel first)=>AllPages().Select(Root)
+    IEnumerable<string> StateIds(Panel first)=>AllPages().Where(page=>page.HasState).Select(Root)
         .Concat(instances.Keys.Where(id=>!Archived(id)))
         .Concat(bindings.Where(x=>x.Source==null).Select(x=>Control(first,x.Button)));
 
@@ -147,7 +149,7 @@ internal sealed partial class FunctionCreation
         var id=Control(p,b.Button);
         RevisionChange Item(string field,object value)=>new(new(id,field),0,JsonSerializer.SerializeToElement(value));
         yield return Item(BindingMarker,b);
-        foreach(var row in WidgetRows(p with{Buttons=[p.Buttons[0],b.Button]}).Where(x=>x.Target.ObjectId==id))
+        foreach(var row in WidgetRows(p with{Buttons=[b.Button]}).Where(x=>x.Target.ObjectId==id))
             yield return row.Target.FieldId switch{
                 "Id"=>Item("Id",LayoutSurface?index+p.Buttons.Length:index+2),"Order"=>Item("Order",index+1),"Y"=>Item("Y",b.Y),"Height"=>Item("Height",Height(p,index)),_=>row};
         if(b.Source==null){

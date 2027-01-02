@@ -1829,7 +1829,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             (job.PlayerLease??job.FrameOwner??throw new InvalidOperationException("Frame owner missing")).Apply(info);
             if(job.PlayerWindow)
             {
-                if(job.Snapshot?.InputActions is not {Length:>0 and <=32} keys)throw new InvalidOperationException("No approved widget keys");
+                if(job.Snapshot?.InputActions is not {Length:<=32} keys)throw new InvalidOperationException("No approved widget keys");
                 info.Environment[DesktopPlayer.KeysVariable]=JsonSerializer.Serialize(keys);
                 if(input is not null)info.Environment[DesktopPlayer.LengthVariable]=input.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }

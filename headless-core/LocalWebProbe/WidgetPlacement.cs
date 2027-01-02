@@ -16,6 +16,7 @@ internal sealed partial class FunctionCreation
         var controls=new List<string>();
         var numbers=new List<int>();
         bool pictures=PictureSurface,hasScroll=false;
+        bool sceneInput=ScrollSurface&&deviceCalls.Any(c=>c.Id==InputActive);
         foreach(var page in docs){
             string root=Root(page);
             string[] ids=PageButtons(page).Select(b=>Control(page,b)).ToArray();
@@ -143,6 +144,7 @@ internal sealed partial class FunctionCreation
             // Transparent artwork follows UIOrder's paint order. Hit keeps
             // its own clipped window masks, including higher siblings.
             var layers=frame.RootElement.TryGetProperty("paint",out var paint)?paint:frame.RootElement.GetProperty("windows");
+            {{(sceneInput?"bool hasInput=offsets[page].Length!=0||controls[page].Length!=0;":"")}}
             {{(ReferenceSurface?BeginComposition:"")}}
             foreach(var window in {{(ReferenceSurface?"sheet":"layers")}}.EnumerateArray())
             foreach(var control in window.GetProperty("controls").EnumerateArray()){
@@ -153,6 +155,7 @@ internal sealed partial class FunctionCreation
                 {{(pictures?PaintLiteral:"")}}
                 int i={{(pictures?"control.GetProperty(\"input\").GetBoolean()?Index(panel,number):-1":"Index(panel,number)")}};
                 {{(pictures?"bool decoration=!control.GetProperty(\"input\").GetBoolean();if(decoration!=(i<0))":"if(i<0)")}}throw new InvalidOperationException("Unlinked control");
+                {{(sceneInput&&ReferenceSurface?"if(i>=0&&regions.GetArrayLength()>0)hasInput=true;":"")}}
                 var bounds=control.GetProperty("bounds");
                 int left=bounds[0].GetInt32(),top=bounds[1].GetInt32(),width=bounds[2].GetInt32(),height=bounds[3].GetInt32();
                 {{(pictures?PictureBounds:"")}}
@@ -169,6 +172,7 @@ internal sealed partial class FunctionCreation
                 {{(ReferenceSurface?"restore?.Invoke(false);":"")}}
             }
             {{(ReferenceSurface?"}":"")}}
+            {{(sceneInput?"if(changed)calls."+PackAlias(InputActive)+".Invoke(loop,hasInput);":"")}}
             {{(status.Length==0?"":"void Status(string text,int x,int y,int width)=>Paint(text,x,y,width,false,0,0,w,h);"+status)}}
         }
         """;

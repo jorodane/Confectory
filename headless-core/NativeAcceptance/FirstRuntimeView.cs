@@ -5,6 +5,7 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    public Task EmptyRuntimeView()=>FirstRuntimeView(false,empty:true);
     public Task FirstRuntimeView()=>FirstRuntimeView(false);
     public Task FirstActorView()=>FirstRuntimeView(false,io:true,actors:true);
     public Task FirstIOView()=>FirstRuntimeView(false,io:true);
@@ -13,9 +14,9 @@ sealed partial class Scenarios
     public Task FirstObjectView()=>FirstRuntimeView(false,true);
     public Task LiveObjectView()=>FirstRuntimeView(false,true,true);
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
-    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false,bool actors=false)
+    async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false,bool actors=false,bool empty=false)
     {
-        int finalRevision=actors?26:io?17:pictures?17:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=empty?7:actors?26:io?17:pictures?17:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -36,7 +37,7 @@ sealed partial class Scenarios
                 That(!Directory.Exists(source)&&!Directory.Exists(store),"Opening Home created a project");
                 await p.PointerClick(card+".querySelector('summary')");
                 await p.PointerClick(card+".querySelector('[data-project-packs]')");
-                if(typed||objects||io)await p.PointerClick(card+".querySelector('[data-function-packs]')");
+                if(typed||objects||io||empty)await p.PointerClick(card+".querySelector('[data-function-packs]')");
             }
             await p.PointerClick(card+".querySelector('[data-open-project]')");
             await p.Wait(model+"?.ready===true",60);
@@ -83,7 +84,17 @@ sealed partial class Scenarios
                 Console.WriteLine("SCREEN reviewed r"+revision);
             }
             const string stage="workspace_stage_widget";
-            if(typed){
+            if(empty){
+                var blank=(await List())["blankPanel"]!;
+                That(blank["emptyDocument"]!.GetValue<bool>(),"Missing empty View");
+                var draft=new{scopeId,projectId,revision=0,entry=blank["entry"].S(),screen="Sheet",buttons=Array.Empty<object>()};
+                await client.Tool(stage,new{draft.scopeId,draft.projectId,draft.entry,draft.screen,draft.revision,draft.buttons,state="Hidden"},true);
+                await Review(await client.Tool(stage,draft),1);
+                var view=(await List())["widget"]!;
+                var second=new{scopeId,projectId,revision=1,root=view["root"].S(),id="Leaf",title="Leaf",buttons=Array.Empty<object>()};
+                await client.Tool("workspace_stage_screen",new{second.scopeId,second.projectId,second.revision,second.root,second.id,second.title,second.buttons,initial=1},true);
+                await Review(await client.Tool("workspace_stage_screen",second),2);
+            }else if(typed){
                 var spec=(await List())["blankPanel"]!;
                 That(spec["stateTypes"]!.AsArray().Any(t=>t.S()=="int[]")&&spec["widgetButtonCounts"]!.AsArray().Any(n=>n.I()==4),
                     "Missing value arrays or layout capacity");
@@ -139,7 +150,7 @@ sealed partial class Scenarios
             }
             var widget=(await List())["widget"]!;
             string root=widget["root"].S();
-            That(Frames(store).Count==2&&widget["controls"]!.AsArray().Count==(typed?3:1),"Wrong initial View");
+            That(Frames(store).Count==2&&widget["controls"]!.AsArray().Count==(empty?0:typed?3:1),"Wrong initial View");
             if(typed){
                 string id=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="Enter")!["id"].S();
                 string waitId=widget["controls"]!.AsArray().Single(c=>c!["key"].S()=="KeyA")!["id"].S();
@@ -209,7 +220,35 @@ sealed partial class Scenarios
                 return Directory.GetFiles(dir,"*.dll").Select(file=>Path.GetFileName(file)+"="+
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
-            if(io){
+            if(empty){
+                That(widget["states"]!.AsArray().Count==0&&widget["screens"]!.AsArray().Count==2,"Implicit screen state");
+                await ReviewPanel(p,false);
+                await Build();
+                await ReviewPanel(p,true);
+                await Review(await client.Tool("workspace_stage_state",new{scopeId,projectId,revision=2,root=widget["createState"]!["root"].S(),
+                    id="Total",label="Total",type="int",initial=4}),3);
+                var current=(await List())["widget"]!;
+                var slot=current["states"]!.AsArray().Single()!["id"].S();
+                var fn=current["functions"]!.AsArray().Single(x=>x!["id"].S()=="Confectory.IntegerOffset::Apply")!;
+                var action=new JsonObject{["$ref"]=fn["id"].S(),["signature"]=fn["signature"].S(),["packVersion"]=fn["packVersion"].S(),
+                    ["arguments"]=JsonNode.Parse(J(new object[]{new{name="amount",source=slot},new{name="step",literal=5}})),["result"]=slot};
+                var add=new{scopeId,projectId,revision=3,screen=root,id="Increase",label="Increase",key="Enter",y=100,binding=action};
+                var invalid=action.DeepClone().AsObject();invalid["result"]=root;
+                await client.Tool("workspace_stage_button",add with{binding=invalid},true);
+                await Review(await client.Tool("workspace_stage_button",add),4);
+                var id=(await List())["widget"]!["controls"]!.AsArray().Single()!["id"].S();
+                var remove=new{scopeId,projectId,revision=4,id,operation="remove"};
+                await Review(await client.Tool("workspace_stage_membership",remove),5);
+                That((await List())["widget"]!["controls"]!.AsArray().Count==0,"Removed button retained");
+                await ReviewPanel(p,false);
+                await Build();
+                await ReviewPanel(p,true);
+                await Review(await client.Tool("workspace_stage_membership",remove with{revision=5,operation="restore"}),6);
+                var destination=widget["screens"]!.AsArray().Single(s=>s!["id"].S()!=root)!["id"].S();
+                await Review(await client.Tool("workspace_stage_button",add with{revision=6,id="Open",label="Open",key="KeyA",y=160,
+                    binding=new JsonObject{["$ref"]=destination,["navigate"]=true}}),7);
+                Console.WriteLine("EMPTY two documents, no implicit states or buttons, approved late binding and membership");
+            }else if(io){
                 await WireIO(p,client,scopeId,source,store,widget,Review,Build,actors);
                 var timing=host.ViewBuildTiming().Last();
                 That(timing["compiled"].I()==0&&timing["calls"]!=null&&(timing["calls"]!["link"]?.GetValue<int>()??0)==0,"IO edits rebuilt the player");
@@ -349,10 +388,22 @@ sealed partial class Scenarios
                 await p.Wait("jobLogs.get("+J(job)+")?.includes("+J(text)+")",25);
                 Console.WriteLine("SCREEN Play "+seq+" "+text);
             }
-            That((await game.Eval("canvas.getContext('2d').getImageData(18,"+(typed?81:101)+",1,1).data[0]!==canvas.getContext('2d').getImageData(0,0,1,1).data[0]"))!.GetValue<bool>(),"Unpainted control");
+            if(!empty)That((await game.Eval("canvas.getContext('2d').getImageData(18,"+(typed?81:101)+",1,1).data[0]!==canvas.getContext('2d').getImageData(0,0,1,1).data[0]"))!.GetValue<bool>(),"Unpainted control");
             const string image="runOutput.tapImage?.sha256";
             string previous=live?(await game.Eval(image)).S():"";
-            if(io)await PlayIO(game,Verify,actors);
+            if(empty){
+                await game.KeyPress("Enter","Enter",13);await Verify(1,"Total = 9");
+                var fit=await game.Eval("surfaceFit(canvas)");
+                await game.PointerClickAt(fit!["left"].D()+fit["width"].D()*90/640,fit["top"].D()+fit["height"].D()*116/360);
+                await Verify(2,"Total = 14");
+                await game.KeyPress("a","KeyA",65);await Verify(3,"Leaf");
+                await game.Wait("job.frame.connected&&!job.frame.inputEnabled&&!job.frame.tapEnabled&&document.getElementById('run-actions').hidden");
+                await game.KeyPress("Enter","Enter",13);
+                await game.PointerClickAt(fit["left"].D()+fit["width"].D()*90/640,fit["top"].D()+fit["height"].D()*116/360);
+                await Task.Delay(350);
+                That((await game.Eval("job.frame.inputAck===3&&!job.frame.inputPending&&job.frame.connected"))!.GetValue<bool>(),"Passive screen accepted input");
+                Console.WriteLine("EMPTY passive page retains receipt 3 and no input hint");
+            }else if(io)await PlayIO(game,Verify,actors);
             else if(pictures){
                 await game.Capture(Path.Combine(tools.Evidence,"picture-play.png"));
                 var colors=(await game.Eval("(()=>{const ctx=canvas.getContext('2d');return [93,112,130,155,169,170].map(x=>[...ctx.getImageData(x,106,1,1).data].join(',')).join('|')})()")).S();
@@ -416,7 +467,7 @@ sealed partial class Scenarios
             Console.WriteLine("SCREEN unchanged confirmed journal through restart and Play");
             await host.GracefulQuit();
         }
-        pass(actors?"Two live argument suppliers, named captions and distinct results":io?"Shared action and sound, two Views, owner edit and Undo, restart, keyboard and pointer audio":pictures?"Blank View, image declaration, approved media, source and layout Undo, detached pixels and hit routing":lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+        pass(empty?"Two empty UI documents, explicit state, first button added, removed and restored, detached Play":actors?"Two live argument suppliers, named captions and distinct results":io?"Shared action and sound, two Views, owner edit and Undo, restart, keyboard and pointer audio":pictures?"Blank View, image declaration, approved media, source and layout Undo, detached pixels and hit routing":lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
     }
 
     async Task WireLive(Page page,string store,NativeMcpClient client,string scopeId,string projectId,JsonNode widget,

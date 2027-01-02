@@ -88,13 +88,14 @@ internal sealed partial class FunctionCreation
     // to the function picker. Link the whole capability even when the
     // current data has no scroll areas, so changing Layout stays data-only.
     const string MeasureText="Confectory.UIOrder::MeasureLabel",PathHit="Confectory.UIOrder::HitPath",ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
-        ScrollEnable="Confectory.FrameControl::EnableScroll";
+        ScrollEnable="Confectory.FrameControl::EnableScroll",InputActive="Confectory.FrameControl::SetInputActive";
     static readonly Dictionary<string,string> DeviceContracts=new(){
         [MeasureText]="(string, int[]) -> int[]",
         [PathHit]="(string, int, int) -> int[]",
         [ScrollArrange]="(string, int[], string[], string[], int[]) -> string",
         [ScrollInput]="(string, int, int, int, int, bool) -> int[]",
-        [ScrollEnable]="(string) -> void"
+        [ScrollEnable]="(string) -> void",
+        [InputActive]="(string, bool) -> void"
     };
     readonly List<PackCall> deviceCalls=[];
     bool ScrollSurface=>GameWidgets?.NestedOnly==true&&deviceCalls.Count(c=>c.Id is ScrollArrange or ScrollInput or ScrollEnable)==3;

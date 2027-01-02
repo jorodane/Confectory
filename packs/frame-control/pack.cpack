@@ -10,6 +10,7 @@ element AttachAudio function "AttachAudio.celem";element AttachAudioBody impleme
 element DetachAudio function "DetachAudio.celem";element DetachAudioBody implementation "DetachAudioBody.celem";
 element EnableInput function "EnableInput.celem"; element EnableInputBody implementation "EnableInputBody.celem";
 element EnableScroll function "EnableScroll.celem"; element EnableScrollBody implementation "EnableScrollBody.celem";
+element SetInputActive function "SetInputActive.celem"; element SetInputActiveBody implementation "SetInputActiveBody.celem";
 element EnableTap function "EnableTap.celem"; element EnableTapBody implementation "EnableTapBody.celem";
 element TakeInput function "TakeInput.celem"; element TakeInputBody implementation "TakeInputBody.celem";
 element WaitInput function "WaitInput.celem"; element WaitInputBody implementation "WaitInputBody.celem";

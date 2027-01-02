@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner) as object[]??throw new ObjectDisposedException("Frame owner");
+if(state.Length<12)throw new InvalidOperationException("Frame owner lacks input visibility");
+((Action<bool>)state[11])(active);

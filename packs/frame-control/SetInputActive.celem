@@ -1,0 +1,1 @@
+function Confectory.FrameControl::SetInputActive (string owner, bool active) -> void {provide Confectory.FrameControl::SetInputActive with Confectory.FrameControl::SetInputActiveBody;}

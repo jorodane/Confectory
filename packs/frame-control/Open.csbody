@@ -2,7 +2,7 @@ string key="Confectory.FrameControl."+Guid.NewGuid().ToString("N");
 string? pipe=Environment.GetEnvironmentVariable("CONFECTORY_FRAME_PIPE"),secret=Environment.GetEnvironmentVariable("CONFECTORY_FRAME_SECRET"),handle=Environment.GetEnvironmentVariable("CONFECTORY_FRAME_HANDLE");
 int thread=Environment.CurrentManagedThreadId;object gate=new();bool resourcesClosed=false,closed=false,inFrame=false,connected=false,stepping=false,leaseLost=false;string mode="running",runtime=Guid.NewGuid().ToString("N"),lastAction="",outcome="";long frame=0;int ack=0,pending=0;string action="";Func<string,string>? surface=null,surfaceCommand=null,audio=null;var clock=System.Diagnostics.Stopwatch.StartNew();long heartbeat=0;
 bool taps=false,scroll=false;System.Text.Json.Nodes.JsonObject? inputTap=null;
-var keys=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);int inputAck=0,inputPending=0;string inputKey="",inputOutcome="";bool inputTaken=false;long inputFrame=0;
+bool configured=false,inputActive=true,nextActive=true;var keys=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);int inputAck=0,inputPending=0;string inputKey="",inputOutcome="";bool inputTaken=false;long inputFrame=0;
 bool enabled=!string.IsNullOrEmpty(pipe);if(enabled&&(OperatingSystem.IsBrowser()||OperatingSystem.IsAndroid()||pipe!.Length>100||secret?.Length!=64||handle?.Length!=32))throw new PlatformNotSupportedException("Local owned frame control requires a desktop execution capability");
 var cancel=new System.Threading.CancellationTokenSource();System.IO.Pipes.NamedPipeServerStream? server=null;System.Threading.Tasks.Task? worker=null;
 // A second instance of the same authenticated local pipe is reserved for
@@ -48,7 +48,7 @@ async System.Threading.Tasks.Task Push(System.IO.Pipes.NamedPipeServerStream sin
 void ThreadCheck(){if(Environment.CurrentManagedThreadId!=thread)throw new InvalidOperationException("Frame callbacks belong to their creating loop thread");if(closed)throw new ObjectDisposedException("Frame owner");}
 void Ack(string result){ack=pending;pending=0;lastAction=action;action="";outcome=result;}
 Func<string,string,string>? Transfer()=>play?AppDomain.CurrentDomain.GetData("Confectory.FrameControl.PrivateTransfer") as Func<string,string,string>:null;
-string Snapshot(string request)=>new System.Text.Json.Nodes.JsonObject{["version"]=1,["handle"]=handle,["runtime"]=runtime,["request"]=request,["connected"]=connected,["mode"]=mode,["frame"]=frame.ToString(System.Globalization.CultureInfo.InvariantCulture),["ack"]=ack,["pending"]=pending,["action"]=pending>0?action:lastAction,["outcome"]=outcome,["privateTransfer"]=Transfer()!=null,["video"]=binary,["inputEnabled"]=keys.Count>0,["tapEnabled"]=taps&&surface!=null,["scrollEnabled"]=scroll&&surface!=null,["inputAck"]=inputAck,["inputPending"]=inputPending,["inputOutcome"]=inputOutcome,["inputFrame"]=inputFrame.ToString(System.Globalization.CultureInfo.InvariantCulture)}.ToJsonString();
+string Snapshot(string request)=>new System.Text.Json.Nodes.JsonObject{["version"]=1,["handle"]=handle,["runtime"]=runtime,["request"]=request,["connected"]=connected,["mode"]=mode,["frame"]=frame.ToString(System.Globalization.CultureInfo.InvariantCulture),["ack"]=ack,["pending"]=pending,["action"]=pending>0?action:lastAction,["outcome"]=outcome,["privateTransfer"]=Transfer()!=null,["video"]=binary,["inputActive"]=inputActive,["inputEnabled"]=keys.Count>0||scroll,["tapEnabled"]=taps&&surface!=null,["scrollEnabled"]=scroll&&surface!=null,["inputAck"]=inputAck,["inputPending"]=inputPending,["inputOutcome"]=inputOutcome,["inputFrame"]=inputFrame.ToString(System.Globalization.CultureInfo.InvariantCulture)}.ToJsonString();
 async System.Threading.Tasks.Task<byte[]> Read(System.IO.Stream stream,int count,System.Threading.CancellationToken token){var bytes=new byte[count];await stream.ReadExactlyAsync(bytes,token);return bytes;}
 if(enabled){
  server=Listener();
@@ -129,7 +129,7 @@ Func<int> begin=()=>{ThreadCheck();lock(gate){if(inFrame)throw new InvalidOperat
  if(leaseLost||connected&&clock.ElapsedMilliseconds-heartbeat>2000){if(clock.ElapsedMilliseconds-heartbeat>2000)connected=false;mode="paused";leaseLost=false;if(inputPending!=0){inputAck=inputPending;inputPending=0;inputTap=null;inputKey="";inputTaken=false;inputOutcome="interrupted";inputFrame=frame;}}
  if(pending!=0&&!stepping){if(action=="pause"){mode="paused";Ack("applied");}else if(!connected){mode="paused";Ack("interrupted");}else if(action=="resume"){mode="running";Ack("applied");}else{stepping=true;mode="paused";}}
  if(!connected||mode=="paused"&&!stepping)return 0;inFrame=true;return stepping?2:1;}};
-Action complete=()=>{ThreadCheck();lock(gate){if(!inFrame)throw new InvalidOperationException("No actual frame to complete");inFrame=false;if(enabled){frame=checked(frame+1);if(inputTaken){inputAck=inputPending;inputPending=0;inputTap=null;inputKey="";inputTaken=false;inputOutcome="applied";inputFrame=frame;System.Threading.Monitor.PulseAll(gate);}
+Action complete=()=>{ThreadCheck();lock(gate){if(!inFrame)throw new InvalidOperationException("No actual frame to complete");inFrame=false;inputActive=nextActive;if(enabled){frame=checked(frame+1);if(inputTaken){inputAck=inputPending;inputPending=0;inputTap=null;inputKey="";inputTaken=false;inputOutcome="applied";inputFrame=frame;System.Threading.Monitor.PulseAll(gate);}
  if(staged is {} image){
     staged=null;
     bool signal=ready is null;
@@ -143,13 +143,14 @@ Action<object,bool> outputBinding=(reader,remove)=>{ThreadCheck();var typed=read
 Action<object,bool> outputCommandBinding=(reader,remove)=>{ThreadCheck();var typed=reader as Func<string,string>??throw new ArgumentException("Local output command receiver required");lock(gate){if(remove){if(ReferenceEquals(surfaceCommand,typed))surfaceCommand=null;else if(surfaceCommand is not null)throw new InvalidOperationException("Output command owner changed");}else{if(surfaceCommand is not null)throw new InvalidOperationException("One explicit output command binding per frame owner");surfaceCommand=typed;}}};
 Action<object,bool> audioBinding=(reader,remove)=>{ThreadCheck();var typed=reader as Func<string,string>??throw new ArgumentException("Bounded local audio reader required");lock(gate){if(remove){if(ReferenceEquals(audio,typed))audio=null;else if(audio is not null)throw new InvalidOperationException("Audio output owner changed");}else{if(audio is not null)throw new InvalidOperationException("One explicit audio output per frame owner");audio=typed;}}};
 Action<string[]> enableInput=allowed=>{ThreadCheck();lock(gate){
- if(inFrame||frame!=0||keys.Count!=0||allowed is null||allowed.Length<1||allowed.Length>32)throw new ArgumentException("Explicit initial logical input binding required");
+ if(inFrame||frame!=0||configured||allowed is null||allowed.Length>32)throw new ArgumentException("Explicit initial logical input binding required");
  var seen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
  foreach(string value in allowed){if(string.IsNullOrEmpty(value)||value.Length>64||System.Linq.Enumerable.Any(value,char.IsControl)||!seen.Add(value))throw new ArgumentException("Bounded logical input keys required");}
  foreach(string value in seen)keys.Add(value);
+ configured=true; // An approved empty binding supports idle frames and scrollable documents.
 }};
 Action enableTap=()=>{ThreadCheck();lock(gate){
- if(inFrame||frame!=0||keys.Count==0||taps)throw new InvalidOperationException("Enable tap once after logical bindings and before Begin");
+ if(inFrame||frame!=0||!configured||taps)throw new InvalidOperationException("Enable tap once after logical bindings and before Begin");
  taps=true;
 }};
 Func<string> takeInput=()=>{ThreadCheck();lock(gate){
@@ -167,7 +168,7 @@ Action enableScroll=()=>{ThreadCheck();lock(gate){
 // Only the creating thread can wait. Check the pending slot under the same
 // lock as acceptance so a press arriving before Wait cannot lose its signal.
 Action<int> waitInput=milliseconds=>{ThreadCheck();lock(gate){
- if(inFrame||keys.Count==0)throw new InvalidOperationException("Wait between frames after EnableInput");
+ if(inFrame||!configured)throw new InvalidOperationException("Wait between frames after EnableInput");
  if(milliseconds is <0 or >1000)throw new ArgumentOutOfRangeException(nameof(milliseconds));
  long deadline=clock.ElapsedMilliseconds+milliseconds;
  // Only Begin consumes a frame command. Wake it even when paused.
@@ -177,4 +178,10 @@ Action<int> waitInput=milliseconds=>{ThreadCheck();lock(gate){
     System.Threading.Monitor.Wait(gate,(int)remaining);
  }
 }};
-AppDomain.CurrentDomain.SetData(key,new object[]{begin,complete,close,outputBinding,outputCommandBinding,audioBinding,enableInput,takeInput,enableTap,enableScroll,waitInput});return key;
+// Publish the current scene's availability with the completed frame. Never
+// modify the launch allowlist, or invalidate an outstanding input receipt.
+Action<bool> setInputActive=active=>{ThreadCheck();lock(gate){
+ if(!configured||!inFrame)throw new InvalidOperationException("Set input visibility inside an actual frame");
+ nextActive=active;
+}};
+AppDomain.CurrentDomain.SetData(key,new object[]{begin,complete,close,outputBinding,outputCommandBinding,audioBinding,enableInput,takeInput,enableTap,enableScroll,waitInput,setInputActive});return key;

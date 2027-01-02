@@ -22,6 +22,7 @@ internal sealed partial class FunctionCreation
         var seeds=new System.Text.StringBuilder();
         for(int n=0;n<docs.Length;n++){
             var page=docs[n];
+            if(!page.HasState){cases.AppendLine($"case {n}:return null;");continue;}
             var state="state_"+DefaultSymbol(page);
             string Copy(string value)=>page.Type.EndsWith("[]",StringComparison.Ordinal)?
                 "("+page.Type+")"+value+".Clone()":value;

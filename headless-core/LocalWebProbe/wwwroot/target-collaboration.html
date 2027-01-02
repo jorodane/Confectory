@@ -2657,8 +2657,11 @@ function widgetSourceButton(id,field,owner){
     const ticket=session,serial=layoutState.serial,version=field.saved.version,basis=layoutValue(id,key);
     const trigger=()=>$('layout-editor').querySelector('[data-widget-'+(wave?'wave':'picture')+'-source="'+CSS.escape(id)+'"]');
     const clipKey=wave?soundRegion(id).key:null;
+    const draft=pendingWidgets.get(id);
     const eligible=()=>connected&&session===ticket&&layoutState.open&&layoutState.serial===serial&&!layoutState.loading&&
-      canWrite&&layoutState.pictureOwner&&documents.get(id)?.fields.get(key)===field&&field.canWrite&&
+      canWrite&&layoutState.pictureOwner&&layoutRow(id)?.fields.get(key)===field&&
+      (!draft||pendingWidgets.get(id)===draft&&widgetDrafts.offered(draft.schema.replace('::','/'))&&
+        !!draft.contract&&draft.contract===widgetDrafts.contract(draft.schema,id))&&field.canWrite&&
       !field.row.deleted&&!field.row.semanticRetired&&!field.row.reconnectBlocked&&!field.row.reloading&&
       !field.pending&&!field.incoming&&!field.workerGroupLock&&!field.input.disabled&&!tableGroup&&
       field.saved.version===version&&(!field.dirty||field.base===version)&&layoutValue(id,key)===basis&&(!wave||soundRegion(id).key===clipKey)&&
@@ -2675,8 +2678,10 @@ function widgetSourceButton(id,field,owner){
       title:wave?'원본 소리 선택 · '+shortName(id):'원본 그림 선택 · '+widgetTitle(id),
       path:'/api/widget-picture',choices:()=>items,
       async verify(item){
-        const live=(await readSnapshot(id)).fields[key];
-        if(!eligible()||!live?.canWrite||live.version!==version)throw Error('대상 변경');
+        // An unregistered widget has no server snapshot. Check the exact
+        // local row and current creation contract, then verify the same asset.
+        const live=draft?null:(await readSnapshot(id)).fields[key];
+        if(!eligible()||!draft&&(!live?.canWrite||live.version!==version))throw Error('대상 변경');
         if(!item)return;
         if(wave){await verifiedWave(item);return}
         const source=item.sprite?item.item:item;
@@ -8650,7 +8655,7 @@ async function editStatusLabels(f){
       }
       index=items.push(row)-1;render();
     });
-    more.disabled=items.length>=6;tabs.append(more);
+    more.disabled=!spec.states.length||items.length>=6;tabs.append(more);
     const row=items[index];
     if(row){
       const state=add(add(body,'label','표시할 상태'),'select');
@@ -8779,10 +8784,14 @@ function firstViewPins(host,form,notify){
     const label=document.createElement('label');label.style.display='block';label.textContent=title;
     label.append(node);parent.append(label);return node;
   };
-  const stateType=row(box,'상태 타입',document.createElement('select'));
+  // The first input is optional on a UIOrder document. Keep the same
+  // typed pin editor when an author elects to attach a function at creation.
+  let started=false;
+  const first=document.createElement('div');box.append(first);
+  const stateType=row(first,'상태 타입',document.createElement('select'));
   stateType.dataset.part='view-type';
-  row(box,'상태 변수',form.state);
-  const initial=document.createElement('div');box.append(initial);
+  row(first,'상태 변수',form.state);
+  const initial=document.createElement('div');first.append(initial);
   function seed(parent,type){
     const editor=FunctionInputs.create({type,name:'초깃값'},{initial:type.endsWith('[]')?[]:type==='int'?0:type==='bool'?false:''});
     if(type.endsWith('[]'))parent.append(editor.input);
@@ -8795,15 +8804,17 @@ function firstViewPins(host,form,notify){
     primary.input.dataset.part='view-initial';
   }
   stateType.onchange=()=>{resetPrimary();refresh();notify()};
-  const addState=row(box,'상태 추가',document.createElement('select'));
+  const addState=row(first,'상태 추가',document.createElement('select'));
   addState.append(new Option('타입 선택',''));
-  box.append(stateRows);
+  first.append(stateRows);
   const localStates=()=>spec?.root?spec.states:[{id:form.state.value,type:stateType.value},...slots.map(s=>({id:s.name.value,type:s.type}))]
     .filter(s=>validCreationName(s.id)).map(s=>({...s,name:s.id})).concat(spec?.states||[]);
   let spec,actions=[];
   function refresh(){
     for(const action of actions)action.refresh();
-    append.disabled=actions.length>=capacity();
+    first.hidden=!spec||spec.emptyDocument&&!started;
+    append.disabled=!spec||!first.hidden&&actions.length>=capacity();
+    removeFirst.hidden=!spec?.emptyDocument||actions.length>1;
     addState.disabled=!spec||slots.length>=spec.stateLimit||actions.length>capacity(slots.length+1);
   }
   form.state.addEventListener('input',refresh);
@@ -8882,11 +8893,16 @@ function firstViewPins(host,form,notify){
       return {button:{Id:control.value,Key:key.value,Label:caption.value,Function:fn.id,Input:'',Expression:''},call};
     }};
   }
-  for(const el of [form.control,form.key,form.name,form.action])fixed(box,el,el===form.action?'기능':'');
-  actions.push(event(box,form.control,form.key,form.name,form.action));
+  for(const el of [form.control,form.key,form.name,form.action])fixed(first,el,el===form.action?'기능':'');
+  actions.push(event(first,form.control,form.key,form.name,form.action));
+  const removeFirst=button('− 입력',()=>{
+    started=false;refresh();notify();
+  });
+  first.append(removeFirst);
   const more=document.createElement('div');
   const capacity=(count=slots.length)=>spec?.capacityByStateCount?.[count]??Math.max(0,...(spec?.widgetButtonCounts||[]));
   const append=button('＋ 입력',()=>{
+    if(first.hidden&&spec?.emptyDocument){started=true;refresh();notify();(spec.root?form.control:form.state).focus();return}
     if(actions.length>=capacity())return;
     const group=document.createElement('fieldset');more.append(group);
     const id=row(group,'입력 이름',document.createElement('input')),key=row(group,'입력',form.key.cloneNode(true)),
@@ -8912,11 +8928,16 @@ function firstViewPins(host,form,notify){
       addState.replaceChildren(new Option('타입 선택',''),...types.map(t=>new Option(t,t)));
       append.disabled=actions.length>=capacity();actions.forEach(a=>a.update());refresh();
     },
-    reset(){slots.splice(0);stateRows.replaceChildren();actions.splice(1);more.replaceChildren();
+    reset(){started=false;slots.splice(0);stateRows.replaceChildren();actions.splice(1);more.replaceChildren();
       stateType.replaceChildren();initial.replaceChildren();primary=null;spec=null;actions.forEach(a=>a.update())},
-    draft(){return [...box.querySelectorAll('input,select,textarea')].map(c=>c.type==='checkbox'?c.checked:c.value)},
+    draft(){return [started,...Array.from(box.querySelectorAll('input,select,textarea'),c=>c.type==='checkbox'?c.checked:c.value)]},
     read(){
       const Screen=form.identifier.value,State=form.state.value;
+      if(spec.emptyDocument&&!started){
+        if(!validCreationName(Screen))throw Error('UI 이름은 영문 대문자로 시작하고 뒤에 영문 소문자와 숫자를 사용할 수 있습니다.');
+        return spec.root?{Root:spec.root,Id:Screen,Title:Screen,Initial:null,Buttons:[]}:
+          {Entry:spec.entry,Screen,State:'',Type:'',Initial:null,Buttons:[],Widget:true,Wiring:{States:[],Calls:[]}};
+      }
       const ids=spec.root?[Screen]:[Screen,State,...slots.map(s=>s.name.value)];
       if(actions.length>capacity())throw Error('추가 상태와 입력 수가 한 번에 저장할 수 있는 범위를 넘었습니다.');
       const selected=actions.map(a=>a.read());
@@ -9347,28 +9368,38 @@ function mountEventCall(f){
   const linksSaved=()=>!box.hidden&&rendered?.value.$ref===f.saved.value.$ref&&catalogEntries.has(f.saved.value.$ref);
   return {refresh,report,rebind,linksSaved,present};
 }
-async function editWidgetCall(f,root){
-  const active=session,serial=layoutState.serial,id=f.row.id,version=f.saved.version,original=draftCandidate(f);
+async function editWidgetCall(f,root,creation=null){
+  const active=session,serial=layoutState.serial,id=f?.row.id,version=f?.saved.version,original=creation?{}:draftCandidate(f);
   const snapshot=()=>call('/api/layout-hierarchy',{panels:[root]});
   const layout=layoutState.open;
   const current=()=>connected&&canWrite&&session===active&&layoutState.open===layout&&layoutState.serial===serial&&
+    (creation?creation.current()&&canAddControl(root)&&panelChoices().includes(creation.parent):
     (layout?layoutState.selected.has(id)&&(localControl(id)?.screen===root||layoutState.gameCalls?.controls.some(c=>c.id===id&&c.screen===root)):
       !!latestLocation(f.row,row=>!!documentUnit(row,'Action'))&&callFinder.confirmed(id)?.c.screen===root)&&layoutRow(id)?.fields.get('Action')===f&&
     !f.input.disabled&&!f.row.reloading&&!f.pending&&!f.workerGroupLock&&!f.incoming&&f.saved.version===version&&
-    sameWidgetCall(original,draftCandidate(f));
+    sameWidgetCall(original,draftCandidate(f)));
   const stale='화면이나 권한이 바뀌었습니다. 기존 초안을 유지합니다. 다시 열어 확인하세요.';
   const warn=()=>{if(layout)$('layout-status').textContent=stale;else status(stale)};
   let data;
   try{data=await snapshot()}catch{return warn()}
-  const spec=data.gameCalls,ctrl=spec&&(localControl(id)??spec.controls.find(c=>c.id===id));
-  if(!current()||ctrl?.screen!==root||ctrl?.version!==version||!sameWidgetCall(ctrl.binding,pendingWidgets.has(id)?original:f.saved.value)||$('widget-call-editor'))return warn();
+  const spec=data.gameCalls,ctrl=spec&&!creation&&(localControl(id)??spec.controls.find(c=>c.id===id));
+  const keys=spec?.screens.find(s=>s.id===root)?.addButton?.keys;
+  if(!current()||$('widget-call-editor')||(creation?!keys?.length:
+     ctrl?.screen!==root||ctrl.version!==version||!sameWidgetCall(ctrl.binding,pendingWidgets.has(id)?original:f.saved.value)))return warn();
   const dialog=document.createElement('dialog');dialog.id='widget-call-editor';
   dialog.setAttribute('aria-labelledby','widget-call-title');
   function add(parent,tag,text){
     const el=document.createElement(tag);if(text!==undefined)el.textContent=text;parent.append(el);return el;
   }
-  add(dialog,'h3',ctrl.label+' · '+ctrl.key).id='widget-call-title';
-  add(dialog,'small','버튼 ID · '+id);
+  add(dialog,'h3',creation?widgetTitle(creation.parent)+' · 버튼 추가':ctrl.label+' · '+ctrl.key).id='widget-call-title';
+  let name,key;
+  if(creation){
+    name=add(add(dialog,'label','이름 · 표시 글자'),'input');name.maxLength=32;
+    name.value=uiPanelName('버튼',[...layoutState.ids]);name.dataset.buttonName='';
+    key=add(add(dialog,'label','입력'),'select');key.dataset.buttonKey='';
+    key.append(new Option('입력 선택',''));
+    for(const k of keys)key.append(new Option(PressInput.summary(k),k));
+  }else add(dialog,'small','버튼 ID · '+id);
   const independent=spec.states.filter(s=>s.independent);
   if(independent.length){
     const list=add(dialog,'details');add(list,'summary','독립 상태 · 초기값 편집 열기');
@@ -9398,7 +9429,8 @@ async function editWidgetCall(f,root){
     choose.append(o);
   }
   if(spec.screens.some(s=>s.id!==root))choose.append(new Option('화면 이동 · 호출 없음','@move'));
-  choose.value=original.navigate?'@move':original.$ref;
+  if(creation)choose.prepend(new Option('동작 선택',''));
+  choose.value=creation?'':original.navigate?'@move':original.$ref;
   const identity=add(dialog,'small'),body=add(dialog,'div');
   add(dialog,'p','상태는 버튼을 누를 때 읽습니다. 직접 입력한 값은 고정됩니다. '+(layout?'배치 변경 저장으로 확정하세요.':'객체에서 저장하세요.'));
   const alert=add(dialog,'output');alert.setAttribute('role','alert');
@@ -9412,6 +9444,7 @@ async function editWidgetCall(f,root){
   let enableId=original.enabledWhen??'',nextId=original.next??'',testId=original.nextWhen??'',elseId=original.nextElse??'';
   function render(){
     body.replaceChildren();alert.textContent='';
+    if(!choose.value&&creation){identity.textContent='';apply.disabled=true;return}
     if(choose.value==='@move'){
       identity.textContent='화면만 이동합니다. 함수 호출이나 상태 변경이 없습니다.';
       const dest=add(add(body,'label','이동할 화면'),'select');dest.id='move-target';
@@ -9475,7 +9508,7 @@ async function editWidgetCall(f,root){
     next.append(new Option('현재 화면 유지',''));
     let nextLabel;
     if(spec.screens?.length>1){
-      for(const s of spec.screens)if(s.id!==ctrl.screen)next.append(new Option(s.title+' · '+s.id,s.id));
+      for(const s of spec.screens)if(s.id!==root)next.append(new Option(s.title+' · '+s.id,s.id));
       nextLabel=add(body,'label','함수 실행 후 화면');nextLabel.append(next);
       next.value=nextId;
     }
@@ -9484,7 +9517,7 @@ async function editWidgetCall(f,root){
       for(const [port,title,value] of [['onFault','실패 시 화면',faultId],['onCanceled','취소 확인 시 화면',cancelId]]){
         const dest=add(add(body,'label',title),'select');dest.id='widget-call-'+port;
         dest.append(new Option('현재 화면 유지',''));
-        for(const s of spec.screens)if(s.id!==ctrl.screen)dest.append(new Option(s.title+' · '+s.id,s.id));
+        for(const s of spec.screens)if(s.id!==root)dest.append(new Option(s.title+' · '+s.id,s.id));
         if(value&&![...dest.options].some(o=>o.value===value))dest.append(new Option('연결 끊김 · 다시 선택',value));
         dest.value=value;
         dest.onchange=()=>{if(port==='onFault')faultId=dest.value;else cancelId=dest.value};
@@ -9493,7 +9526,7 @@ async function editWidgetCall(f,root){
     const test=condition('widget-call-when','화면 전환 조건 · 결과 기록 후',testId,fn.result==='bool');
     const otherwise=add(add(body,'label','거짓일 때 화면'),'select');otherwise.id='widget-call-else';
     otherwise.append(new Option('현재 화면 유지',''));
-    for(const s of spec.screens)if(s.id!==ctrl.screen)otherwise.append(new Option(s.title+' · '+s.id,s.id));
+    for(const s of spec.screens)if(s.id!==root)otherwise.append(new Option(s.title+' · '+s.id,s.id));
     otherwise.value=elseId;
     function branches(){
       const byResult=next.value&&test.value==='$result'&&fn.result==='bool';
@@ -9533,6 +9566,25 @@ async function editWidgetCall(f,root){
       const latest=await snapshot();
       if(!dialog.open)return;
       if(!current()||latest.revision!==data.revision||!latest.gameCalls||JSON.stringify(collect())!==JSON.stringify(next))throw Error();
+      if(creation){
+        const label=name.value.trim();
+        if(!validDefinitionName(label)||!validWidgetText(label)||!keys.includes(key.value)){
+          alert.textContent='이름과 입력을 확인하세요.';apply.disabled=false;return;
+        }
+        const ids=[...layoutState.ids].filter(id=>['panel','control'].includes(layoutKind(id)));
+        if(ids.some(id=>widgetTitle(id).normalize('NFKC').toLowerCase()===label.normalize('NFKC').toLowerCase())){
+          alert.textContent='이미 사용 중인 위젯 이름입니다.';apply.disabled=false;return;
+        }
+        const used=new Set(ids.map(id=>layoutValue(id,'Id')));
+        let number=layoutState.firstDecorationId;while(used.has(number))number++;
+        const order=Math.max(0,...ids.map(id=>layoutValue(id,'Order')))+1;
+        const values={Id:number,Name:label,Text:label,Order:order,Width:192,Height:54,X:0,Y:0,
+          AnchorX:50,AnchorY:50,PivotX:50,PivotY:50,Panel:JSON.stringify({$ref:creation.parent}),
+          Action:JSON.stringify(next),KeyCode:key.value,Image:'',InputAction:'',SoundCue:''};
+        dialog.close();
+        revealWidgetDraft(draftWidget(creation.parent,buttonLayoutSchema,controlTypes(root),values));
+        return;
+      }
       dialog.close();
       if(pendingWidgets.has(id)){
         widgetDrafts.touch(id);f.input.value=JSON.stringify(next);f.input.oninput();
@@ -26487,16 +26539,22 @@ const layoutGeometry=['X','Y','Width','Height'],layoutPanelFields=['Id',...layou
 // Unpublished declarations belong to this editor identity. Only the layout
 // projection can see them (never the shared catalog or open-object requests).
 const pendingWidgets=new Map();
-// Game controls use the compact, live ButtonLayout fields. Derive their
-// private edit contract from a visible control on the same screen.
+// A screen can have no controls. Use the compact live ButtonLayout ABI
+// for both new and copied buttons. AppendButtons verifies the exact rows.
 function controlScreen(id){
   return layoutState.gameCalls?.screens.find(s=>id.startsWith(s.id+'__'))?.id;
 }
 function controlTypes(screen){
-  const sample=layoutState.gameCalls?.controls.find(c=>c.screen===screen&&documents.get(c.id)?.fields.has('KeyCode'));
-  if(!sample)return null;
-  return Object.fromEntries(layoutFields(sample.id).filter(f=>f.name!=='Initial').map(f=>
-    [f.name,f.type==='reference'?'fixed:Confectory.UIOrder::ButtonLayout/'+f.name:f.type]));
+  if(!layoutState.containerAuthoring||!layoutState.gameCalls?.screens.some(s=>s.id===screen))return null;
+  return Object.fromEntries([...layoutControlFields,'Order','AnchorX','AnchorY','PivotX','PivotY',
+    'Name','KeyCode','InputAction','SoundCue','Image','Text'].map(name=>[name,
+      ['Panel','Action'].includes(name)?'fixed:Confectory.UIOrder::ButtonLayout/'+name:
+      ['Name','KeyCode','InputAction','SoundCue','Image','Text'].includes(name)?'string':'int']));
+}
+function canAddControl(root){
+  const spec=layoutState.gameCalls;
+  return !!(spec?.screens.find(s=>s.id===root)?.addButton&&controlTypes(root)&&
+    widgetDrafts.offered(buttonLayoutSchema)&&(spec.screens.length>1||spec.states.length));
 }
 function localControl(id){
   const row=pendingWidgets.get(id);
@@ -33368,7 +33426,7 @@ const widgetPicker=(()=>{
       layoutState.textAuthoring&&schemaEditBootstrap.has(textLayoutSchema),
       layoutState.imageAuthoring&&schemaEditBootstrap.has(imageLayoutSchema),
       layoutState.embedAuthoring&&schemaEditBootstrap.has(embedLayoutSchema),
-      layoutState.buttonActions?.length&&schemaEditBootstrap.has(buttonLayoutSchema)
+      canAddControl(uiCatalog.root)||layoutState.buttonActions?.length&&schemaEditBootstrap.has(buttonLayoutSchema)
     ];
   }
   function authorized(){
@@ -33503,6 +33561,7 @@ function widgetPictureOptions(select,sprites){
 }
 async function createLayoutDecoration(parent,image=false,embed=false,pick=null){
   const panel=pick?.panel,isButton=pick?.isButton;
+  if(isButton&&canAddControl(uiCatalog.root))return editWidgetCall(null,uiCatalog.root,{parent,current:pick.current});
   const schema=isButton?buttonLayoutSchema:panel?documentLayoutSchema:embed?embedLayoutSchema:image?imageLayoutSchema:textLayoutSchema;
   const allowed=()=>isButton?layoutState.buttonActions?.length&&panelChoices().includes(parent):panel?canAddPanel():embed?layoutState.embedAuthoring:image?layoutState.imageAuthoring:layoutState.textAuthoring;
   const keyFor=part=>(isButton?'button':panel?'panel':embed?'embed':image?'image':'text')+part;

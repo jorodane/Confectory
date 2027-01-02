@@ -15,7 +15,13 @@ internal sealed partial class FunctionCreation
     internal sealed record Panel(string Entry,string Screen,string State,string Type,JsonElement Initial,Button[] Buttons,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Widget=false,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ExistingSignature=null,
-        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FirstWiring? Wiring=null);
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FirstWiring? Wiring=null)
+    {
+        // A View is allowed to have neither state nor any execution pins.
+        // Derive this from its receipt. Do not add fields to older receipts.
+        internal bool HasState=>State!="";
+        internal bool Linked=>Wiring!=null||ExistingSignature!=null;
+    }
     const string Header="// button-panel-v1 ";
     static readonly string[] Keys=["Enter","Space",..Enumerable.Range(0,26).Select(i=>"Key"+(char)('A'+i)),
         "ArrowLeft","ArrowRight","ArrowUp","ArrowDown",..Enumerable.Range(0,10).Select(i=>"Digit"+i),
@@ -116,17 +122,21 @@ internal sealed partial class FunctionCreation
         }
     }
     internal object PanelSpec(Func<RevisionTarget,bool> visible)=>new{entry=Anchor,
-        functions=FirstContracts(visible),states=FirstStates(visible),stateTypes=StateTypes,stateLimit=managed==null?StateLimit-instances.Count:0,
+        emptyDocument=IOSurface&&ProjectWidgetScope,functions=FirstContracts(visible),states=FirstStates(visible),stateTypes=StateTypes,stateLimit=managed==null?StateLimit-instances.Count:0,
         capacityByStateCount=LayoutSurface?Enumerable.Range(0,StateLimit+1).Select(CapacityAfterStates).ToArray():null,
         wiring="For typed buttons up to widgetButtonCounts (capacityByStateCount indexed by new state count when present) use binding {$ref, signature, packVersion for packs, arguments, result, outputs if declared}. Use local names or confirmed states[].id in source/result/state. For async bindings use frameContract from frame.contract and optional cancelOnRepeat or cancelAfterMilliseconds only for cooperative calls. Optional states [{id,label,type,initial}].",
-        actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?Enumerable.Range(1,LayoutSurface?InitialCapacity:LegacyCapacity).ToArray():null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
+        actions=FirstActions(visible).Select(f=>new{function=f.Name,input=f.Input,signature=f.Signature}),createState=NewStateSpec(),recipe="button-panel-v1",editableDocument=EditableDocument,type="int",buttons=2,widgetButtonCounts=ProjectWidgetScope?InitialCounts:null,keys=ProjectWidgetScope?Keys:Keys[..4],inlineKeys=Keys[..4],
         names="[A-Z][a-z0-9]{0,31} distinct within screen",input="[a-z][A-Za-z0-9_]{0,31}",
         expression="Named int inputs -> int. Decimal integers, (), + - * comparisons, bool tests and ?: only.",
         widgetInputs=ProjectWidgetScope?"workspace_stage_widget: use widgetButtonCounts for typed bindings or one or two inline buttons. Start with one to add existing project or pack actions via workspace_stage_button after approval. input reads state. Put editable numeric settings in buttons[].literals as [{name,literal}] (1-3 unique extra int32 arguments). Use their names in expression. After approval edit widget.controls[].binding.arguments via workspace_stage or Home.":null,
         imports=PanelImports};
     internal RevisionChange[]? PanelPlan(Panel panel,Func<RevisionTarget,bool> contains,RevisionValue entry)
     {
-        if(!EmptyPanel(entry)||panel.Entry!=Anchor||!StateInitial(panel.Type,panel.Initial)||panel.Wiring==null&&panel.Type!="int"||panel.Buttons is not {Length:>=1 and <=InitialCapacity}||!LayoutSurface&&panel.Buttons.Length>LegacyCapacity||panel.Wiring==null&&panel.Buttons.Length>2||
+        if(!EmptyPanel(entry)||panel.Entry!=Anchor)return null;
+        if(panel.Buttons is {Length:0})
+            return IOSurface&&panel is {State:"",Type:"",ExistingSignature:null,Initial.ValueKind:JsonValueKind.Null,
+                Wiring:{States.Length:0,Calls.Length:0} empty}?FirstPanelPlan(panel,empty,contains,entry):null;
+        if(!StateInitial(panel.Type,panel.Initial)||panel.Wiring==null&&panel.Type!="int"||panel.Buttons is not {Length:>=1 and <=InitialCapacity}||!LayoutSurface&&panel.Buttons.Length>LegacyCapacity||panel.Wiring==null&&panel.Buttons.Length>2||
             (!panel.Widget&&panel.Buttons.Length!=2)||panel.Buttons.Any(b=>b==null||(panel.Widget&&b.Id=="Viewport"))||
             panel.Buttons.Select(b=>b.Key).Distinct().Count()!=panel.Buttons.Length)return null;
         if(panel.Wiring!=null)return FirstPanelPlan(panel,panel.Wiring,contains,entry);
@@ -197,7 +207,7 @@ internal sealed partial class FunctionCreation
             if(commit.Author is not ("owner" or "writerA")||commit.WorkerOrigin is not (null or {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null})||
                !state.TryGetValue(EntryBody,out var current))return false;
             try{
-                return commit.Changes[1].Value.Deserialize<Panel>() is {ExistingSignature:not null} first&&
+                return commit.Changes[1].Value.Deserialize<Panel>() is {Linked:true} first&&
                     PanelPlan(first,state.ContainsKey,current) is {} rows&&rows.Length==commit.Changes.Length&&
                     rows.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&
                         JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
@@ -584,11 +594,12 @@ internal sealed partial class FunctionCreation
             return 0;
         }
         int w=0,h=0;
+        string loop="",surface="",{{(packed?"":"pixels=\"\",")}}layout="";{{(packed?"long basisRevision=0;":"")}}
         {{renderer}}
-        string loop=calls.Open.Invoke(),surface="",{{(packed?"":"pixels=\"\",")}}layout="";{{(packed?"long basisRevision=0;":"")}}
+        loop=calls.Open.Invoke();
         try{
             calls.EnableInput.Invoke(loop,{{inputKeys}});
-            calls.EnableTap.Invoke(loop);{{(scroll?"if(allowScroll)calls."+PackAlias(ScrollEnable)+".Invoke(loop);":"")}}
+            {{(scroll?"if("+inputKeys+".Length!=0||allowScroll)":"")}}calls.EnableTap.Invoke(loop);{{(scroll?"if(allowScroll)calls."+PackAlias(ScrollEnable)+".Invoke(loop);":"")}}
             surface=calls.OpenSurface.Invoke(loop);
             {{(io?"LoadSounds();if(sounds.Count>0){audioHandle=calls.Audio.Invoke(loop);calls.AppendAudio.Invoke(audioHandle,\"AAA=\");}":"")}}
             calls.ConfigureSize.Invoke(surface,{{(placement==null?"480,300":"initialWidth,initialHeight")}});
@@ -672,8 +683,8 @@ internal sealed partial class TargetCollaborationProbe
     {
         lock(gate)
         {
-            if(functions is null||panel.Buttons is not [{} first,..])throw new InvalidOperationException("An initial action is required");
-            return CaptureNativeMcp("game-panel",panel.ExistingSignature==null?functions.Marker(first.Function):functions.EntryBody,JsonSerializer.SerializeToElement(panel),revision);
+            if(functions is null||!panel.Linked&&panel.Buttons is not [{},..])throw new InvalidOperationException("Invalid screen declaration");
+            return CaptureNativeMcp("game-panel",panel.Linked?functions.EntryBody:functions.Marker(panel.Buttons[0].Function),JsonSerializer.SerializeToElement(panel),revision);
         }
     }
 }

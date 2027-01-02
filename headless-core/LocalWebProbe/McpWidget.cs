@@ -137,7 +137,6 @@ internal sealed partial class FunctionCreation
         yield return Item(root+"__Viewport","Width",width);
         yield return Item(root+"__Viewport","Height",height);
         for(int i=0;i<=p.Buttons.Length;i++){
-            if(newAction!=null&&i==1)continue; // DirectRows requests only slot 2.
             var b=i==0?null:p.Buttons[i-1];
             var id=b==null?root:Control(p,b);
             yield return Item(id,"Name",b?.Id??p.Screen);
@@ -152,11 +151,13 @@ internal sealed partial class FunctionCreation
             if(b==null){
                 yield return Item(id,"ParentId",0);
                 yield return Item(id,"DocumentTitle",p.Screen);
-                yield return Item(id,"State",p.State);
-                yield return Item(id,"Initial",p.Initial);
+                if(p.HasState){
+                    yield return Item(id,"State",p.State);
+                    yield return Item(id,"Initial",p.Initial);
+                }
             }else{
                 yield return Item(id,"Panel",new Dictionary<string,string>{{"$ref",root}});
-                yield return ((i==2?newAction:null)??seeds?[i-1].Binding) is {} call?new RevisionChange(new(id,"Action"),0,call):
+                yield return (newAction??seeds?[i-1].Binding) is {} call?new RevisionChange(new(id,"Action"),0,call):
                     Item(id,"Action",InitialCall(b,root));
                 yield return Item(id,"KeyCode",b.Key);
                 if(IOSurface){

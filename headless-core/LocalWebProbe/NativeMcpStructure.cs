@@ -228,7 +228,7 @@ internal sealed partial class TargetCollaborationProbe
                 if(functions is null||BlankPanel(role)==null||(panel=value.Deserialize<FunctionCreation.Panel>())==null||
                     functions.PanelPlan(panel,journal.Contains,journal.Get(functions.EntryBody)) is not {} bundle||
                     panel.Widget&&Widgets is not (null or {IOEnabled:true})||bundle[0].Target!=target)return null;
-                if(panel.ExistingSignature!=null){
+                if(panel.Linked){
                     if(!functions.VisibleFirstPanel(panel,t=>McpTargetVisible(role,t)))return null;
                     changes=bundle;targets=[BasisOf(bundle[0])];basis=[];affected=[];subject=panel.Screen;break;
                 }
@@ -734,7 +734,7 @@ internal sealed partial class TargetCollaborationProbe
             if(plan.Kind=="composition-edit")label=index==0?plan.Subject+" · 공개 서명 유지":"실행 순서와 핀 연결";
             if(plan.Kind=="widget-presence")label=change.Value.GetProperty("Active").GetBoolean()?"복원":"게임에서 제거 · 선언 보존";
             if(plan.Kind=="widget-button")label=index==0?"화면 · 버튼 · 키 · 배치 · 함수 연결":change.Target.FieldId;
-            if(plan.Kind=="widget-screen")label=index==0?"화면과 버튼 선언":change.Target.ObjectId+" · "+change.Target.FieldId;
+            if(plan.Kind=="widget-screen")label=index==0?(plan.Changes.Any(c=>c.Target.FieldId=="Action")?"화면과 버튼 선언":"빈 UI 문서"):change.Target.ObjectId+" · "+change.Target.FieldId;
             if(plan.Kind=="widget-state")label=index switch{0=>"소유 문서와 독립 상태 ID",1=>"표시 이름",2=>"값 형식",_=>"초기값"};
             if(plan.Kind=="widget-call"){
                 if(Widgets?.IOLink(change.Target)==true){
@@ -752,13 +752,16 @@ internal sealed partial class TargetCollaborationProbe
                 label=index switch{1=>"공개 함수",2=>"공통 구현",3=>"진입점 가져오기",_=>"새 버튼 · 상태 연결"};
                 if(index==4)after=new{link.Root,link.Button.Id,link.Button.Label,link.Button.Key,link.Y,link.Type,link.State,link.Source,link.Initial,function=plan.Subject};
             }
-            if(plan.Panel is {ExistingSignature:null} screen){
+            if(plan.Panel is {Linked:false} screen){
                 int start=screen.Buttons.Length*4;
                 label=index==start&&screen.Widget?"독립 UI 문서 · 상태 · 공개 함수 연결":index==start?"새 화면 · 상태 변수 · 입력 연결":(index%4) switch{1=>"공개 함수",2=>"공통 구현",3=>"진입점 가져오기",_=>"버튼"};
                 if(index==start)after=new{screen.Screen,screen.State,screen.Initial,screen.Type,
                     buttons=screen.Buttons.Select(b=>new{b.Id,b.Label,b.Key,b.Function,b.Input,b.Literals})};
             }
-            if(plan.Panel is {ExistingSignature:not null} existing){
+            if(plan.Panel is {HasState:false} blank){
+                label="빈 UI 문서";
+                after=blank.Screen;
+            }else if(plan.Panel is {ExistingSignature:not null} existing){
                 label="입력 → 공개 함수 → 화면 상태";
                 after=new{existing.Screen,existing.State,existing.Initial,existing.ExistingSignature,existing.Wiring,
                     buttons=existing.Buttons.Select(b=>new{b.Id,b.Label,b.Key,b.Function,b.Input})};
@@ -848,7 +851,7 @@ internal sealed partial class TargetCollaborationProbe
                 relatedId=related is {Length:>0}?ReviewDocument(related,current||applied):null,
                 visible=plan.Kind=="method-module"?index>=2:
                     (plan.Kind is "method-provider" or "method-slot" or "method-forward")?index!=0:
-                    plan.Panel?.ExistingSignature!=null?index==0:(plan.Kind is not ("project-view" or "view-group")||index==0)&&(plan.Adoption==null||index>=4&&(!graphs||index%2==0))&&(!batch||index%2==0)&&!(plan.Kind=="widget-button"&&index!=0)&&!(plan.Kind=="widget-function"&&index==0)&&!(plan.Binding!=null&&(index==0||index>4))&&!(plan.Panel?.Widget==true&&index>4*plan.Panel.Buttons.Length)&&!(plan.Panel!=null&&index<4*plan.Panel.Buttons.Length&&index%4==0)&&!(plan.Site!=null&&index==0)&&!((plan.Kind is "declaration" or "declaration-group" or "object" or "schema-add")&&
+                    plan.Panel?.Linked==true?index==0:(plan.Kind is not ("project-view" or "view-group")||index==0)&&(plan.Adoption==null||index>=4&&(!graphs||index%2==0))&&(!batch||index%2==0)&&!(plan.Kind=="widget-button"&&index!=0)&&!(plan.Kind=="widget-function"&&index==0)&&!(plan.Binding!=null&&(index==0||index>4))&&!(plan.Panel?.Widget==true&&index>4*plan.Panel.Buttons.Length)&&!(plan.Panel!=null&&index<4*plan.Panel.Buttons.Length&&index%4==0)&&!(plan.Site!=null&&index==0)&&!((plan.Kind is "declaration" or "declaration-group" or "object" or "schema-add")&&
                     (index==0||change.Target.FieldId is "$declaration" or "$schema-state"||semantic?.Marker(change.Target) is not null))};
         }).Where(row=>row.visible).ToArray();
         string title=plan.Kind switch{
@@ -863,7 +866,7 @@ internal sealed partial class TargetCollaborationProbe
             "language"=>"언어 정의 선택 · 원문과 구성 함께 저장",
             "composition-batch"=>"공개 서명 유지 · 본문 선택 · "+plan.Subject,
             var kind when MethodReviewLabel(kind) is {} label=>label+" · "+QualifiedName(plan.Subject),
-            "reference-function"=>"객체 참조 함수 선언 · "+plan.Subject,"motion"=>"동작 재생 설정 · "+plan.Subject,"expression-edit"=>"공개 함수 본문 변경 · "+plan.Subject,"composition-edit"=>"합성 함수 호출·입력 변경","widget-presence"=>"버튼·상태 변경 · "+plan.Subject,"widget-button"=>"기존 함수로 버튼 추가 · "+plan.Subject,"widget-screen"=>"게임 화면 추가 · "+plan.Subject,"widget-state"=>"독립 게임 상태 추가 · "+plan.Subject,"widget-call"=>"화면 동작 및 상태 표시 · "+QualifiedName(plan.Subject),"widget-function"=>"공개 함수 추가 · "+plan.Subject,"widget-binding"=>"화면에 상태와 버튼 연결 · "+plan.Subject,"game-panel"=>(plan.Panel!.Buttons.Length==1?"새 게임 화면 및 버튼 한 개 · ":"새 게임 화면 및 버튼 두 개 · ")+plan.Subject,"game-function"=>"새 공개 함수 및 호출 · "+plan.Subject,"declaration"=>"새 "+(semantic!.Marker(plan.Changes[0].Target)?.Kind=="category"?"분류":"개념")+" · "+plan.Subject,
+            "reference-function"=>"객체 참조 함수 선언 · "+plan.Subject,"motion"=>"동작 재생 설정 · "+plan.Subject,"expression-edit"=>"공개 함수 본문 변경 · "+plan.Subject,"composition-edit"=>"합성 함수 호출·입력 변경","widget-presence"=>"버튼·상태 변경 · "+plan.Subject,"widget-button"=>"기존 함수로 버튼 추가 · "+plan.Subject,"widget-screen"=>"게임 화면 추가 · "+plan.Subject,"widget-state"=>"독립 게임 상태 추가 · "+plan.Subject,"widget-call"=>"화면 동작 및 상태 표시 · "+QualifiedName(plan.Subject),"widget-function"=>"공개 함수 추가 · "+plan.Subject,"widget-binding"=>"화면에 상태와 버튼 연결 · "+plan.Subject,"game-panel"=>(plan.Panel!.Buttons.Length==0?"빈 UI 문서 · ":"새 게임 화면 · 입력 "+plan.Panel.Buttons.Length+"개 · ")+plan.Subject,"game-function"=>"새 공개 함수 및 호출 · "+plan.Subject,"declaration"=>"새 "+(semantic!.Marker(plan.Changes[0].Target)?.Kind=="category"?"분류":"개념")+" · "+plan.Subject,
             "declaration-group"=>"새 분류 및 개념 · "+plan.Subject,
             "schema-add"=>"스키마 필드 추가 · "+plan.Subject+" · 기존 객체 "+(plan.Changes.Length-2)+"개",
             "object"=>(newSchema?"새 스키마와 첫 객체 · ":"새 객체 · ")+plan.Subject+" / "+Name(creation!.SchemaFor(creation.MarkerName(plan.Changes[0].Target)!)),

@@ -8,7 +8,7 @@ internal sealed partial class FunctionCreation
     // shared by every root. Never duplicate the viewport.
     internal sealed record ScreenButton(string Id,string Label,string Key,string? Function,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JsonElement? Binding=null);
-    internal sealed record ScreenDefinition(string Root,string Id,string Title,int Initial,ScreenButton[] Buttons);
+    internal sealed record ScreenDefinition(string Root,string Id,string Title,int? Initial,ScreenButton[] Buttons);
     readonly List<Panel> pages=[];
     // Only seed an Action from a receipt at creation. Later edits live in the journal.
     readonly Dictionary<string,ScreenDefinition> screenDeclarations=new(StringComparer.Ordinal);
@@ -29,13 +29,14 @@ internal sealed partial class FunctionCreation
     {
         if(!CanAddScreen||!HasWidgetScope(journal,visible))return null;
         return new{entry=Anchor,root=Root(installed!),editableDocument="workspace_stage_screen",keys=Keys,
-            functions=FirstContracts(visible),widgetButtonCounts=ScreenCounts,stateTypes=new[]{"int"},stateLimit=0,
+            emptyDocument=IOSurface,functions=FirstContracts(visible),widgetButtonCounts=ScreenCounts,stateTypes=new[]{"int"},stateLimit=0,
             states=StateIds(installed!).Select(id=>new{id,name=journal.Get(new(id,"State")).Value,type=ValueType(id)})};
     }
     Panel? MakePage(ScreenDefinition d)
     {
         if(installed==null||Root(installed)!=d.Root||!ScreenName(d.Id)||!WidgetLayouts.ValidDocumentTitle(d.Title)||
-            d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:>=1 and <=InitialCapacity}||d.Buttons.Length>CapacityAfterStates(0)||!LayoutSurface&&d.Buttons.Length>2||
+            d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:<=InitialCapacity}||
+            (d.Buttons.Length==0?(!IOSurface||d.Initial!=null):d.Initial==null)||d.Buttons.Length>CapacityAfterStates(0)||!LayoutSurface&&d.Buttons.Length>2||
             d.Buttons.Any(x=>x==null)||d.Buttons.Select(x=>x.Id).Distinct().Count()!=d.Buttons.Length||
             d.Buttons.Select(x=>x.Key).Distinct().Count()!=d.Buttons.Length)return null;
         var controls=new List<Button>();
@@ -52,7 +53,7 @@ internal sealed partial class FunctionCreation
                 fn.Signature.Return!="int"||fn.Signature.Args.Count!=1||fn.Signature.Args[0].Type!="int")return null;
             controls.Add(new(spec.Id,spec.Label,spec.Key,fn.Name,fn.Signature.Args[0].Name,""));
         }
-        return new(Anchor,d.Id,d.Id,"int",JsonSerializer.SerializeToElement(d.Initial),controls.ToArray(),true);
+        return new(Anchor,d.Id,d.Initial==null?"":d.Id,d.Initial==null?"":"int",JsonSerializer.SerializeToElement(d.Initial),controls.ToArray(),true);
     }
     IEnumerable<RevisionChange> PageRows(Panel p,int index,ScreenDefinition d)
     {
@@ -134,7 +135,7 @@ internal sealed partial class FunctionCreation
             vars.AppendLine(type+" state_"+name+"="+initialize(id)+";");
             if(label!=null)caption.Append("+"+Q(" / "+label+" = ")+"+"+StateText("state_"+name,type));
         }
-        foreach(var page in docs)Variable(Root(page),DefaultSymbol(page),page.Type,null);
+        foreach(var page in docs)if(page.HasState)Variable(Root(page),DefaultSymbol(page),page.Type,null);
         foreach(var (id,d) in instances)if(!Archived(id))Variable(id,Symbol(d),d.Type,d.Label==d.Id?d.Id:d.Label+" ["+d.Id+"]");
         foreach(var link in bindings.Where(b=>b.Source==null))
             Variable(Control(installed!,link.Button),link.State,link.Type,link.State);
@@ -211,8 +212,8 @@ internal sealed partial class FunctionCreation
         int[] owners={ {{string.Join(",",buttons.Select(x=>x.n))}} };
         {{bands}}
         {{(ReferenceSurface?ViewScopes(docs,guard.Mask.Length!=0):"")}}
-        string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = "))+"+"+StateText("state_"+DefaultSymbol(p),p.Type))}}, _=>"" }){{caption}}{{display.Extra}};
-        string Label(int i)=>i switch { {{string.Join(",",labels.Select((s,i)=>i+" => "+s))}}, _=>"" };
+        string Caption()=>(page switch { {{Each(p=>!p.HasState?Data(Root(p),"DocumentTitle","title"):Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = "))+"+"+StateText("state_"+DefaultSymbol(p),p.Type))}}, _=>"" }){{caption}}{{display.Extra}};
+        string Label(int i)=>i switch { {{string.Concat(labels.Select((s,i)=>i+" => "+s+", "))}}_=>"" };
         string Legend(){
             string line="";
             for(int i=0;i<keys.Length;i++)if(owners[i]==page)line+=(line.Length==0?"":" | ")+Label(i);

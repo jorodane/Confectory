@@ -84,7 +84,7 @@ internal sealed partial class FunctionCreation
     {
         if(installed==null||id==null||Archived(id))return null;
         if(instances.TryGetValue(id,out var state))return type==state.Type?Symbol(state):null;
-        if(AllPages().FirstOrDefault(p=>Root(p)==id) is {} page)return type==page.Type?DefaultSymbol(page):null;
+        if(AllPages().FirstOrDefault(p=>Root(p)==id) is {} page)return page.HasState&&type==page.Type?DefaultSymbol(page):null;
         return Extra(id) is {Source:null} owner&&owner.Type==type?owner.State:null;
     }
     static string? StringAt(JsonElement item,string key)=>item.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;

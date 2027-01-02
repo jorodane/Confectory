@@ -99,10 +99,13 @@ internal sealed partial class OwnedFrameControl : IDisposable
         return result;
     }
     static bool Id(string value)=>value.Length==32&&value.All(Uri.IsHexDigit);
+    // A passive scene does not revoke the launch capability or reset the
+    // input sequence. Older adapters have only the launch-level flag.
+    bool ActiveInput=>latest?["inputActive"]?.GetValue<bool>()!=false;
     object StatusLocked()=>new{privateTransfer=latest?["privateTransfer"]?.GetValue<bool>()==true,video=latest?["video"]?.GetValue<bool>()==true,available=latest is not null,connected=!disposed&&attached&&reason==""&&latest?["connected"]?.GetValue<bool>()==true,
         epoch=runtime==""?null:runtime,frame=frame.ToString(CultureInfo.InvariantCulture),sequence=sent,ack,pending=sent!=ack,
         mode=latest?["mode"]?.ToString()??"unavailable",outcome=latest?["outcome"]?.ToString()??"",reason,
-        scrollEnabled=latest?["scrollEnabled"]?.GetValue<bool>()==true,tapEnabled=latest?["tapEnabled"]?.GetValue<bool>()==true,inputEnabled=latest?["inputEnabled"]?.GetValue<bool>()==true,inputSequence=inputSent,inputAck,inputPending=inputSent!=inputAck,
+        scrollEnabled=ActiveInput&&latest?["scrollEnabled"]?.GetValue<bool>()==true,tapEnabled=ActiveInput&&latest?["tapEnabled"]?.GetValue<bool>()==true,inputEnabled=ActiveInput&&latest?["inputEnabled"]?.GetValue<bool>()==true,inputSequence=inputSent,inputAck,inputPending=inputSent!=inputAck,
         inputOutcome=latest?["inputOutcome"]?.ToString()??"",inputFrame=latest?["inputFrame"]?.ToString()??"0"};
     public object Status(){lock(gate)return StatusLocked();}
     public void Observe(CancellationToken cancel){lock(gate){if(surface.Transfer is { } transfer&&Stopwatch.GetElapsedTime(transfer.Started)>TimeSpan.FromSeconds(5))surface.Transfer=null;if(!disposed&&attached&&!cancel.IsCancellationRequested)Exchange("observe",cancel);}}
@@ -145,7 +148,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
         lock(gate)
         {
             if(disposed||cancel.IsCancellationRequested||!attached||runtime!=epoch||reason!=""||
-                latest?["connected"]?.GetValue<bool>()!=true||latest?["inputEnabled"]?.GetValue<bool>()!=true||
+                latest?["connected"]?.GetValue<bool>()!=true||!ActiveInput||latest?["inputEnabled"]?.GetValue<bool>()!=true||
                 sent!=ack||sequence!=inputSent||expectedAck!=inputAck||inputSent!=inputAck||inputSent>=1024)
                 throw new InvalidOperationException("Observe exact current logical input receipt");
             if(tap is not null)

@@ -37,7 +37,7 @@ internal sealed partial class FunctionCreation
         string id=Control(page,button);
         RevisionChange Item(string field,object value)=>new(new(id,field),0,JsonSerializer.SerializeToElement(value));
         // Leave slots 3/4 available for the original v1 binding recipe.
-        foreach(var row in WidgetRows(page with{Buttons=[page.Buttons[0],button]},d.Action).Where(r=>r.Target.ObjectId==id))
+        foreach(var row in WidgetRows(page with{Buttons=[button]},d.Action).Where(r=>r.Target.ObjectId==id))
             yield return row.Target.FieldId switch{
                 "Name"=>Item("Name",page.Screen+"."+d.Id),"Id"=>Item("Id",index+(LayoutSurface?page.Buttons.Length+4:5)),"Order"=>Item("Order",index+(LayoutSurface?page.Buttons.Length+4:5)),
                 "Y"=>Item("Y",d.Y),"Height"=>Item("Height",36),_=>row};

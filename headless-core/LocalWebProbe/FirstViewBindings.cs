@@ -41,13 +41,15 @@ internal sealed partial class FunctionCreation
 
     RevisionChange[]? FirstPanelPlan(Panel p,FirstWiring wiring,Func<RevisionTarget,bool> contains,RevisionValue entry)
     {
-        if(!ProjectWidgetScope||!p.Widget||installed!=null||p.ExistingSignature==null||
+        if(!ProjectWidgetScope||!p.Widget||installed!=null||p.HasState&&p.ExistingSignature==null||
            wiring.Calls==null||wiring.Calls.Length!=p.Buttons.Length||wiring.States==null||
-           wiring.States.Length+instances.Count>StateLimit||!ScreenName(p.Screen)||!ScreenName(p.State))return null;
+           wiring.States.Length+instances.Count>StateLimit||!ScreenName(p.Screen)||p.HasState&&!ScreenName(p.State))return null;
         var namesUsed=new HashSet<string>(StringComparer.Ordinal){p.Screen};
-        if(!namesUsed.Add(p.State))return null;
-        var slots=new Dictionary<string,(string Id,string Type,string Symbol)>(StringComparer.Ordinal){
-            [p.State]=(Root(p),p.Type,p.State)};
+        var slots=new Dictionary<string,(string Id,string Type,string Symbol)>(StringComparer.Ordinal);
+        if(p.HasState){
+            if(!namesUsed.Add(p.State))return null;
+            slots.Add(p.State,(Root(p),p.Type,p.State));
+        }
         foreach(var (id,prior) in instances)
             if(!Archived(id)&&contains(new(id,"Initial")))slots.Add(id,(id,prior.Type,Symbol(prior)));
         List<RevisionChange> stateRows=[];
