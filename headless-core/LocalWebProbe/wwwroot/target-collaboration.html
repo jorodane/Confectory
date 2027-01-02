@@ -18179,7 +18179,7 @@ $('connect').onclick=async()=>{
     sessionIdentity=identity;canWrite=response.canWrite;connected=true;configureNativeViews(response);resetOffice();officeState.available=!!response.workspace3dAvailable;officeState.identity=response.workspaceKey||"";officeState.name=response.projectName||"";$("office-open").hidden=!officeState.available;tableGroupAllowed=!!response.integrated&&!!response.canWrite;$("mixed-save-open").hidden=!tableGroupAllowed;if(!tableGroupAllowed)$("mixed-save-panel").hidden=true;resetMap();$('map-open').hidden=!response.historyAvailable;participantMode=response.participantMode||null;showParticipantMode(participantMode,previousMode);
     durableSession=response.durableSession===true;clearChat(sameIdentity&&(resuming||response.recovered===true||yogiState.scope===identity&&(yogiUnsent()||yogiCheckpoint?.failed)));chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;
     if(chatAvailable)$('chat-scope').textContent=response.chatArchive?'호스트에 보관된 프로젝트 대화와 첨부를 볼 수 있습니다.':'호스트가 기록을 보관합니다. 현재 접속 중 받은 대화와 첨부만 볼 수 있습니다.';
-    removalUndo=response.widgetRemoveUndo??null;widgetUndo=response.widgetCopyUndo??null;resetWidgetCopy();copyEnabled=!!response.copyEnabled;copyUndoRevision=response.copyUndo??null;clearCopyPreview();copyMessage('');
+    widgetOrigin=null;removalUndo=response.widgetRemoveUndo??null;widgetUndo=response.widgetCopyUndo??null;resetWidgetCopy();copyEnabled=!!response.copyEnabled;copyUndoRevision=response.copyUndo??null;clearCopyPreview();copyMessage('');
     contextActions=response.contextActions||[];contextOwners=new Set(response.contextOwners||[]);projectViews=response.projectViews||[];refreshProjectViews();$('finder-create').hidden=!canWrite;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){
@@ -21902,29 +21902,80 @@ function focusWidgetRow(id){
 function returnWidgetFocus(request,id=request.id){
   if(!layoutState.open||request.serial!==layoutState.serial||request.session!==session||request.root!==uiCatalog.root)return;
   const view=request.view;
-  if(!view){focusWidgetRow(id);return}
+  if(!view){
+    focusWidgetRow(id);
+    // The catalog notification for a new declaration may follow its receipt.
+    // Keep focus only while the user remains at the fallback control.
+    layoutState.copyFocus=id&&layoutState.createdPending.has(id)?
+      {id,serial:request.serial,root:request.root,anchor:document.activeElement}:null;
+    return;
+  }
   const pane=view.canvas.isConnected&&view.canvas.getClientRects().length?view:layoutPreviews.main;
   if(!pane.canvas.getClientRects().length)return;
   pane.lastPick=null;
   showLayoutReferences(id||'');
   pane.canvas.focus({preventScroll:true});
 }
+// Freeze just this document's ownership edges and field inputs. SourceUI,
+// Action, pictures and key bindings do not extend the ownership traversal.
+function widgetSnapshot(root){
+  const family=uiCatalog.family(),ids=[],values=[],versions=[];
+  function visit(id){
+    const row=documents.get(id);
+    if(!row||row.deleted||row.reloading||row.reconnectBlocked||family.bad.has(id)||ids.includes(id)||
+       !layoutState.ids.has(id)||!uiCatalog.belongs(id,family)||uiCatalog.standalone(id))
+      throw Error('위젯의 배치와 읽기 권한을 확인하세요.');
+    if(ids.length>=16)throw Error('한 번에 하위 위젯을 포함해 16개까지 복제할 수 있습니다.');
+    ids.push(id);
+    const edits=Object.create(null);
+    for(const f of new Set(layoutFields(id))){
+      versions.push([id,f.name,f.saved.version]);
+      if(f.pending||f.incoming||f.workerGroupLock||f.dirty&&(!f.canWrite||f.base!==f.saved.version||
+          !available(f)||staleBasis(f)||!tableInputValid(f,f.input.value)))
+        throw Error(widgetTitle(id)+' · 변경 중이거나 잘못된 입력을 확인하세요. 초안을 유지합니다.');
+      if(f.dirty)edits[f.name]=draftCandidate(f);
+    }
+    values.push(Object.keys(edits).length?edits:true);
+    for(const child of family.list(id))visit(child);
+  }
+  visit(root);
+  return {ids,values,versions};
+}
+function checkWidgetSnapshot(request){
+  if(!request?.snapshot)return;
+  if(request.session!==session||request.serial!==layoutState.serial||request.root!==uiCatalog.root||
+     !layoutState.open||!layoutState.pictureOwner||!canWrite||
+     JSON.stringify(widgetSnapshot(request.id))!==JSON.stringify(request.snapshot))
+    throw Error('복제할 위젯 또는 초안이 바뀌었습니다. 변경을 확인하고 다시 복제하세요.');
+}
 async function previewWidgetCopy(id,remove=false,view=null){
   if(widgetRequest||!canWrite||!copyEnabled||!connected||!layoutState.pictureOwner||tableGroup||layoutState.loading||layoutState.gesture||widgetTreeDrag.active)return;
-  resetWidgetCopy('확정된 위젯 확인 중…');
+  resetWidgetCopy('위젯 확인 중…');
   const request=widgetRequest={serial:layoutState.serial,session,id,remove,view,root:uiCatalog.root};
   try{
-    const plan=await call(remove?'/api/layout-remove-plan':'/api/finder/copy-plan',{ids:[id],widget:true});
+    if(!remove)request.snapshot=widgetSnapshot(id);
+    const plan=await call(remove?'/api/layout-remove-plan':'/api/finder/copy-plan',{ids:[id],widget:true,selection:request.snapshot?.ids});
     if(request!==widgetRequest||request.session!==session||request.serial!==layoutState.serial)return;
     if(request.root!==uiCatalog.root||!layoutState.ids.has(id)||!canWrite||!layoutState.pictureOwner){
       resetWidgetCopy('위젯 또는 권한 변경 · 취소');return;
     }
     request.plan=plan;
-    const root=documents.get(id)?.fields.get('Name')?.saved.value||widgetTitle(id);
+    if(!remove){
+      checkWidgetSnapshot(request);
+      const {ids,values,versions}=request.snapshot;
+      if(plan.targets.length!==ids.length||plan.targets.some((target,i)=>target.id!==ids[i])||
+          versions.some(([id,key,v])=>!plan.versions.some(t=>t.id===id&&t.field===key&&t.version===v)))
+        throw Error('확정된 위젯이 바뀌었습니다. 배치를 새로 고친 뒤 다시 복제하세요.');
+      plan.values=values.slice();
+      // Explicit membership allows a local reparent to exclude a former child.
+      if(values[0]===true)plan.values[0]={};
+    }
+    const confirmed=documents.get(id)?.fields.get('Name')?.saved.value;
+    const root=confirmed&&confirmed!==widgetTitle(id)?confirmed+' → '+widgetTitle(id):widgetTitle(id);
     $('widget-save').textContent=remove?'삭제 묶음 저장':'복제 묶음 저장';
     $('widget-message').textContent=remove?
       '삭제 대상 '+plan.names.length+'개 (선택 및 하위 위젯) · '+plan.names.join(' / ')+' · 공유 원본과 자료는 유지합니다.':
-      root+' · 위젯 '+plan.targets.length+'개를 확정값으로 복제합니다. 원본 초안과 외부 연결은 유지합니다.';
+      root+' · 위젯 '+plan.targets.length+'개 복제 · 내 초안 '+request.snapshot.values.reduce((n,v)=>n+(v===true?0:Object.keys(v).length),0)+'개 반영 · 원본 초안과 공유 연결 유지';
     $('widget-confirm').hidden=false;$('widget-cancel').focus();
   }catch(error){if(widgetRequest===request)resetWidgetCopy(error.message)}
 }
@@ -21933,9 +21984,31 @@ $('widget-cancel').onclick=()=>{
   resetWidgetCopy((request?.remove?'삭제':'복제')+' 취소 · 원본 초안 유지');
   if(request)returnWidgetFocus(request);
 };
-$('widget-remove-undo').onclick=()=>{if(removalUndo)saveCopies(true,{...widgetUndoContext(removalUndo),remove:true})};
+$('widget-remove-undo').onclick=()=>{
+  if(removalUndo)saveCopies(true,{...widgetUndoContext(removalUndo),remove:true,
+    duplication:widgetOrigin?.revision===removalUndo?widgetOrigin.duplication:null});
+};
 $('widget-save').onclick=()=>{if(widgetRequest?.plan)saveCopies(false,widgetRequest)};
-$('widget-undo').onclick=()=>{if(widgetUndo&&widgetUndo===copyUndoRevision)saveCopies(true,widgetUndoContext(widgetUndo))};
+// Use the normal membership inverse, retaining the copied IDs for Redo.
+// A later edit or a different tree cannot be undone with an old receipt.
+$('widget-undo').onclick=async()=>{
+  if(!widgetUndo||tableGroup||widgetRequest||!layoutState.pictureOwner)return;
+  const revision=widgetUndo,context=widgetUndoContext(revision);
+  try{
+    let duplication=widgetOrigin?.revision===revision?widgetOrigin.duplication:null;
+    if(!duplication){
+      const inverse=await call('/api/table-undo?revision='+revision);
+      if(!inverse.targets[0]?.field.endsWith(':widget'))return;
+      duplication={source:inverse.targets[0].id,ids:inverse.targets.map((_,i)=>inverse.basis[2*i+1].id)};
+    }
+    const id=duplication.ids[0],plan=await call('/api/layout-remove-plan',{ids:[id],widget:true});
+    if(context.session!==session||context.serial!==layoutState.serial||context.root!==uiCatalog.root||widgetRequest||tableGroup)return;
+    if(plan.revision!==revision||plan.targets.length!==duplication.ids.length||
+       plan.targets.some(t=>!duplication.ids.includes(t.id)))throw Error('복제 후 배치가 변경되어 되돌릴 수 없습니다.');
+    const request=widgetRequest={...context,id,remove:true,plan,duplication};
+    await saveCopies(false,request);
+  }catch(error){if(context.session===session&&!widgetRequest)resetWidgetCopy(error.message)}
+};
 $('layout-editor').addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||
      e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]'))return;
@@ -21967,6 +22040,7 @@ async function saveCopies(undo=false,widget=null){
     const plan=undo?await call('/api/table-undo?revision='+revision):widget?widget.session===session&&widget.plan:copyPreview?.session===session&&copyPreview.plan;
     if(widget&&(widget.serial!==layoutState.serial||!layoutState.open||undo&&!widget.remove&&!plan?.targets[0].field.endsWith(':widget')))return;
     if(!plan||!connected||active!==session||tableGroup||widget&&widget.root!==uiCatalog.root||!plan.targets.every(t=>t.field.startsWith(widget?.remove?'$widget-remove:':'$duplicate:')))return;
+    checkWidgetSnapshot(widget);
     if(copyConflict(plan))throw Error((widget?.remove?'삭제':'복제')+' 대상에 미저장 초안이 있습니다. 초안을 먼저 처리하세요.');
     if(!widget)clearCopyPreview();
     const group=tableGroup={copy:true,widget,fields:[],locked:[],targets:plan.targets,basis:plan.basis,values:plan.values,
@@ -21995,7 +22069,7 @@ $('copy-cancel').onclick=()=>{clearCopyPreview();copyMessage('복제 취소 · �
 $('copy-undo').onclick=()=>saveCopies(true);
 function renderSelection(){
   $('selection-copy').hidden=!eligibleCopy([...finderSelection]);
-  $('copy-undo').hidden=!copyEnabled||!copyUndoRevision;
+  $('copy-undo').hidden=!copyEnabled||!copyUndoRevision||widgetUndo===copyUndoRevision;
   if(copyPreview&&copyPreview.ids.join('|')!==[...finderSelection].join('|')){clearCopyPreview();copyMessage('')}
 
   $('sheet-new').textContent=[...finderSelection].some(sheetLanguageKind)?'새 표 창 · 번역 비교':'새 표 창';
@@ -22603,6 +22677,8 @@ function handle(event){
     void prepareConceptLabels(true);
     if(layoutState.open&&layoutState.language?.length)void refreshLayoutHierarchy();
   }
+  if(widgetUndo&&event.revision>widgetUndo)widgetUndo=null;
+  if(removalUndo&&event.revision>removalUndo)removalUndo=null;
   if(copyUndoRevision&&event.revision>copyUndoRevision){copyUndoRevision=null;renderSelection()}
   if(event.kind==='managed-owners'){
     for(const row of documents.values())for(const field of row.fields.values()){
@@ -25892,6 +25968,7 @@ async function submitTableGroup(group){
     if(group.workspace&&!mixedBasisMatches(group.basis,true,group.private||group.privateGraph||group.owned))throw Error('영향 기준 변경 · 모든 초안 보존');
     if(group.inline&&(group.locked.some(f=>f.dirty||f.pending||f.incoming||f.row.reloading||f.row.deleted)||
         (group.posePair?group.targets.some(t=>[...(dirtyObjects.get(t.id)||[])].some(item=>item.name===t.field)):group.undoRevision&&inlineUndoConflict(group.basis[0].id))))throw Error('진행 중인 편집이 있습니다. 초안을 보존했습니다.');
+    if(group.copy)checkWidgetSnapshot(group.widget);
     if(group.copy&&copyConflict(group))throw Error('묶음 대상에 새 초안이 있습니다. 초안 보존');
     if(group.structural&&semanticGroupDirty(group.targets))throw Error('그룹 내 새 미저장 초안 · 모두 보존');
     const first=group.targets[0];
@@ -25908,17 +25985,20 @@ async function submitTableGroup(group){
     if(group.copy){
       if(tableGroup!==group)return;
       if(saved.changes?.length!==group.targets.length||saved.changes.some((c,i)=>c.target.objectId!==group.targets[i].id||
-        c.target.fieldId!==group.targets[i].field||c.value!==group.values[i]))throw Error('묶음 확정 상태를 다시 확인하세요.');
+        c.target.fieldId!==group.targets[i].field||JSON.stringify(c.value)!==JSON.stringify(group.values[i])))throw Error('묶음 확정 상태를 다시 확인하세요.');
       removalUndo=null;
-      widgetOrigin=!group.undoRevision&&group.widget?.view?{session,revision:saved.revision,root:group.widget.root,
-        serial:group.widget.serial,view:group.widget.view}:null;
+      const duplication=group.widget?.remove?group.widget.duplication:group.widget&&!group.undoRevision?
+        {source:group.targets[0].id,ids:group.targets.map((_,i)=>group.basis[2*i+1].id)}:null;
+      widgetOrigin=group.widget?{session,revision:saved.revision,root:group.widget.root,
+        serial:group.widget.serial,view:group.widget.view,duplication}:null;
       if(group.widget?.remove){
         widgetUndo=copyUndoRevision=null;
         const {serial,plan}=group.widget,restore=!!group.undoRevision;
         removalUndo=restore?null:saved.revision;
-        finishTableGroup(group,'위젯 '+group.targets.length+'개 '+(restore?'삭제 되돌림':'삭제 저장')+' · r'+saved.revision);
+        if(duplication&&restore)widgetUndo=saved.revision;
+        finishTableGroup(group,'위젯 '+group.targets.length+'개 '+(duplication?(restore?'복제 다시 실행':'복제 되돌림'):restore?'삭제 되돌림':'삭제 저장')+' · r'+saved.revision);
         if(layoutState.open&&serial===layoutState.serial){
-          const next=restore?group.targets[0].id:plan.parent;
+          const next=restore?group.targets[0].id:duplication?.source??plan.parent;
           layoutState.selected.clear();
           if(next)layoutState.selected.add(next);
           if(restore){
@@ -25928,7 +26008,11 @@ async function submitTableGroup(group){
             await refreshLayoutHierarchy();
           }
           if(layoutState.open&&serial===layoutState.serial){
-            layoutState.selected.clear();if(next)layoutState.selected.add(next);
+            layoutState.selected.clear();
+            // Redo restores the same checked set as the original copy even
+            // when some catalog notices arrive after the submit response.
+            if(restore&&duplication)for(const id of duplication.ids)layoutState.selected.add(id);
+            else if(next)layoutState.selected.add(next);
             layoutState.referenceId=next||'';
             renderLayoutPreview();
             returnWidgetFocus(group.widget,next);
@@ -33444,7 +33528,8 @@ const widgetCommands=(()=>{
 function renderLayoutTree(family){
   widgetCommands.beforeTree();
   widgetTreeDrag.clear();
-  $('widget-undo').hidden=!widgetUndo||widgetUndo!==copyUndoRevision||!canWrite||!layoutState.pictureOwner;
+  $('widget-undo').hidden=!widgetUndo||!canWrite||!layoutState.pictureOwner;
+  $('widget-remove-undo').textContent=widgetOrigin?.duplication&&widgetOrigin.revision===removalUndo?'위젯 복제 Redo':'위젯 삭제 Undo';
   $('widget-undo').disabled=!!tableGroup;
   $('widget-remove-undo').hidden=!removalUndo||!canWrite||!layoutState.pictureOwner;
   $('widget-remove-undo').disabled=!!tableGroup;
@@ -34267,7 +34352,20 @@ function renderLayoutPreview(){
     selector.value=screen;
   }
   canvas.style.width=(validSize(viewport)?viewport[0]:1)+'px';canvas.style.height=(validSize(viewport)?viewport[1]:1)+'px';
+  // A late hierarchy notification can replace the focused row between
+  // returning from Save and the next key. Restore only that exact row.
+  const focusedWidget=focus?.dataset.widgetMove;
   renderLayoutTree(family);widgetCommands.afterTree();
+  if(focusedWidget&&!focus.isConnected&&document.activeElement===document.body)
+    $('layout-tree').querySelector('[data-widget-move="'+CSS.escape(focusedWidget)+'"]')?.focus({preventScroll:true});
+  const pendingFocus=layoutState.copyFocus;
+  if(pendingFocus){
+    if(pendingFocus.serial!==layoutState.serial||pendingFocus.root!==uiCatalog.root||
+        document.activeElement!==pendingFocus.anchor)layoutState.copyFocus=null;
+    else if(documents.has(pendingFocus.id)){
+      layoutState.copyFocus=null;focusWidgetRow(pendingFocus.id);
+    }
+  }
   const panelIds=new Set();let errors=family.bad.size;
   if(screen){
     const names=new Set(),sizes=new Set();

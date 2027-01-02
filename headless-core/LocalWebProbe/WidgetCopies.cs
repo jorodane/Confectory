@@ -42,14 +42,16 @@ internal sealed partial class WidgetLayouts
 
     // Only ownership edges participate. A SourceUI, Action, image or external
     // PressedBinding is never a child, even when its target is also selected.
-    internal string[]? CopyTree(string source,Func<RevisionTarget,RevisionValue?> get)
+    internal string[]? CopyTree(string source,Func<RevisionTarget,RevisionValue?> get,ISet<string>? selection=null)
     {
         if(CopyType(source)==null||DocumentRoots.Contains(source))return null;
         var children=Children(get);
         var result=new List<string>();
         void Visit(string id){
+            if(result.Count>16)return;
+            if(result.Contains(id))throw new InvalidDataException("Invalid widget hierarchy");
             result.Add(id);
-            foreach(var child in children[id])Visit(child);
+            foreach(var child in children[id])if(selection==null||selection.Contains(child))Visit(child);
         }
         Visit(source);
         return result.Count<=16?result.ToArray():null;
@@ -115,15 +117,47 @@ internal sealed partial class WidgetLayouts
 internal sealed partial class ObjectCreationSpec
 {
     internal static bool WidgetHead(RevisionTarget t)=>t.FieldId.EndsWith(":widget",StringComparison.Ordinal);
-    internal bool ExactWidgetCopies(RevisionTarget[] targets,Func<RevisionTarget,RevisionValue?> get)=>
-        targets.Length>0&&WidgetHead(targets[0])&&targets.Skip(1).All(t=>t.FieldId.EndsWith(":child",StringComparison.Ordinal))&&
-        typed?.Widgets?.CopyTree(targets[0].ObjectId,get) is {} ids&&ids.SequenceEqual(targets.Select(t=>t.ObjectId));
+    // Planning and peer voting see only identities. Membership is resolved
+    // against the owner's submitted values under the same revision lock.
+    internal bool WidgetSelection(RevisionTarget[] targets)=>targets.Length>0&&WidgetHead(targets[0])&&
+        targets.Skip(1).All(t=>t.FieldId.EndsWith(":child",StringComparison.Ordinal))&&
+        typed?.Widgets is {} widgets&&targets.All(t=>widgets.CopyType(t.ObjectId)!=null&&!widgets.DocumentRoots.Contains(t.ObjectId));
+
+    internal RevisionChange[]? WidgetEdits(RevisionTarget[] targets,JsonElement[] values,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(!WidgetSelection(targets)||values.Length!=targets.Length)return null;
+        var edits=new Dictionary<RevisionTarget,RevisionChange>();
+        for(int i=0;i<targets.Length;i++)
+        {
+            if(values[i].ValueKind==JsonValueKind.True)continue;
+            if(values[i].ValueKind!=JsonValueKind.Object)return null;
+            var id=targets[i].ObjectId;
+            foreach(var property in values[i].EnumerateObject())
+            {
+                var t=new RevisionTarget(id,property.Name);
+                if(property.Name is "Id" or "DocumentTitle"||get(t) is not {} prior||
+                    !edits.TryAdd(t,new(t,prior.Version,property.Value)))return null;
+            }
+        }
+        return edits.Values.ToArray();
+    }
 
     bool AppendWidgetCopies(List<(string Source,string Key,SchemaView Schema)> keys,Dictionary<string,string> map,
         Func<RevisionTarget,RevisionValue?> get,List<RevisionChange> changes)
     {
         var widgets=typed!.Widgets!;
-        if(widgets.AllocateCopies(keys[0].Source,map,get) is not {} allocated)return false;
+        var heads=changes.Select(c=>c.Target).ToArray();
+        var valuesByHead=changes.Select(c=>c.Value).ToArray();
+        if(WidgetEdits(heads,valuesByHead,get) is not {} edits)return false;
+        var schemas=keys.ToDictionary(row=>row.Source,row=>row.Schema);
+        if(edits.Any(c=>!schemas[c.Target.ObjectId].Fields.ContainsKey(c.Target.FieldId)))return false;
+        var overlay=edits.ToDictionary(c=>c.Target,c=>new RevisionValue(c.BaseVersion,c.Value));
+        RevisionValue? Read(RevisionTarget t)=>overlay.GetValueOrDefault(t)??get(t);
+        // A child moved out in this draft is not part of the copy. Every
+        // included descendant must still have an unbroken ownership path.
+        var selection=valuesByHead[0].ValueKind==JsonValueKind.Object?map.Keys.ToHashSet(StringComparer.Ordinal):null;
+        if(widgets.CopyTree(keys[0].Source,Read,selection) is not {} tree||!tree.SequenceEqual(map.Keys))return false;
+        if(widgets.AllocateCopies(keys[0].Source,map,Read) is not {} allocated)return false;
         var pending=new Dictionary<string,(string,JsonElement)>();
         var parentIds=keys.Where(k=>k.Schema.Id==WidgetLayouts.Panel).ToDictionary(k=>get(new(k.Source,"Id"))!.Value.GetInt32(),k=>allocated[k.Source].Id);
         foreach(var (source,key,schema) in keys)
@@ -132,7 +166,7 @@ internal sealed partial class ObjectCreationSpec
             if(get(Marker(key))!=null||get(new(dest,Claim))!=null)return false;
             var values=new Dictionary<string,JsonElement>();
             foreach(var (field,type) in schema.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal)){
-                var current=get(new(source,field));
+                var current=Read(new(source,field));
                 if(current==null&&WidgetLayouts.OptionalLayoutField(field))continue;
                 if(current==null&&(schema.Id,field) is (WidgetLayouts.Panel,"DocumentTitle") or (WidgetLayouts.Button,"Text"))continue;
                 if(current==null)return false;

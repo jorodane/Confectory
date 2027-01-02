@@ -818,6 +818,7 @@ internal sealed partial class ObjectCreationSpec
     public bool ValidField(RevisionTarget target, JsonElement value) =>
         typed?.Widgets?.IOTrack(target)==true&&typed.Widgets.CaptionBudget(value)||
         ((CopyTarget(target)||RemovalTarget(target))&&value.ValueKind is JsonValueKind.True or JsonValueKind.False)||
+        (CopyTarget(target)&&value.ValueKind==JsonValueKind.Object&&typed?.Widgets?.CopyType(target.ObjectId)!=null)||
         (DynamicPaths&&ObjectName(target.ObjectId) is not null&&target.FieldId.StartsWith(TypedDataCatalog.PathPrefix,StringComparison.Ordinal)&&TypedDataCatalog.Shape(value))||
         ((importedSchemas.ContainsKey(target.ObjectId)||fixedSchemas.ContainsKey(target.ObjectId))&&target.FieldId==Evolution&&value.ValueKind==JsonValueKind.Object)||
         (importedConsumers.ContainsKey(target.ObjectId)&&CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value)))||

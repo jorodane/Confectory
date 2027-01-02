@@ -107,7 +107,7 @@ internal sealed partial class ObjectCreationSpec
         return JsonSerializer.SerializeToElement(result);
     }
 
-    internal RevisionChange[]? CopyChanges(RevisionTarget[] targets,long revision,string author,bool undo,Func<RevisionTarget,RevisionValue?> get)
+    internal RevisionChange[]? CopyChanges(RevisionTarget[] targets,long revision,string author,bool undo,Func<RevisionTarget,RevisionValue?> get,JsonElement[]? submitted=null)
     {
         if(!NominalAuthoring||targets.Length is <1 or >16||undo&&(LastCopy is not {} receipt||receipt.Author!=author||
             receipt.Revision!=revision||!receipt.Targets.SequenceEqual(targets)))return null;
@@ -117,7 +117,7 @@ internal sealed partial class ObjectCreationSpec
             var keys=new List<(string Source,string Key,SchemaView Schema)>();
             var changes=new List<RevisionChange>();
             bool widget=targets.Any(t=>typed!.Widgets?.CopyType(t.ObjectId)!=null||WidgetHead(t));
-            if(widget ? !ExactWidgetCopies(targets,get) : CopySemantics?.ExactCopies(targets)==false)return null;
+            if(widget ? !WidgetSelection(targets) : CopySemantics?.ExactCopies(targets)==false)return null;
             foreach(var target in targets)
             {
                 if(!CopyAddress(target,revision-(undo?1:0),out string name)||
@@ -133,7 +133,8 @@ internal sealed partial class ObjectCreationSpec
                        schema.Deleted is {Length:>0}||schema.Removed is {Count:>0})return null;
                     keys.Add((target.ObjectId,key,schema));
                 }
-                changes.Add(new(target,undo?1:0,JsonSerializer.SerializeToElement(!undo)));
+                var value=widget&&!undo&&submitted!=null?submitted[changes.Count]:JsonSerializer.SerializeToElement(!undo);
+                changes.Add(new(target,undo?1:0,value));
             }
             if(map.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=map.Count)return null;
             if(!undo&&CopySemantics!=null)
@@ -167,7 +168,7 @@ internal sealed partial class ObjectCreationSpec
     {
         var heads=commit.Changes.TakeWhile(c=>CopyTarget(c.Target)).Select(c=>c.Target).ToArray();
         var expected=commit.WorkerOrigin==null?CopyChanges(heads,commit.Revision-1,commit.Author,
-            commit.Changes[0].Value.ValueKind==JsonValueKind.False,t=>state.GetValueOrDefault(t)):null;
+            commit.Changes[0].Value.ValueKind==JsonValueKind.False,t=>state.GetValueOrDefault(t),commit.Changes.Take(heads.Length).Select(c=>c.Value).ToArray()):null;
         return expected!=null&&expected.Length==commit.Changes.Length&&expected.Zip(commit.Changes).All(pair=>
             pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&
             JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
@@ -175,7 +176,7 @@ internal sealed partial class ObjectCreationSpec
     void ObserveCopies(RevisionCommit commit)
     {
         var heads=commit.Changes.TakeWhile(c=>CopyTarget(c.Target)).Select(c=>c.Target).ToArray();
-        bool active=commit.Changes[0].Value.GetBoolean();
+        bool active=commit.Changes[0].Value.ValueKind!=JsonValueKind.False;
         LastCopy=active?new(commit.Author,commit.Revision,heads):null;
         var frame=commit.Changes.ToDictionary(change=>change.Target,change=>change.Value);
         foreach(var target in heads)
@@ -198,13 +199,12 @@ internal sealed partial class ObjectCreationSpec
 
 internal sealed partial class TargetCollaborationProbe
 {
-    internal sealed record FinderCopyRequest(string[] Ids,bool Widget=false);
+    internal sealed record FinderCopyRequest(string[] Ids,bool Widget=false,string[]? Selection=null);
     static bool CopyGroup(TargetBasis[] group)=>group.Length>0&&(group.All(t=>ObjectCreationSpec.CopyTarget(new(t.Id,t.Field)))||group.All(t=>ObjectCreationSpec.RemovalTarget(new(t.Id,t.Field))));
     bool CopyAccess(Role role)=>integrated&&role.Write&&FullRole(role)&&!role.Scoped&&creation?.NominalAuthoring==true&&role.Read.Contains(creation.Anchor);
     long? CopyUndo(Role role)=>CopyAccess(role)&&creation!.LastCopy is {} receipt&&receipt.Author==role.Name&&receipt.Revision==journal.Revision?receipt.Revision:null;
 
-    // An exact revision pins the source snapshot. Neither the planner nor the
-    // peer proposal ever accepts field values from the selection.
+    // Pin the confirmed baseline. Proposals never carry the local values.
     GroupUndoPlan? CopyPlan(Session author,TargetBasis[] group)
     {
         var role=author.Role;
@@ -214,7 +214,7 @@ internal sealed partial class TargetCollaborationProbe
         bool undo=group[0].Version==1;
         var heads=group.Select(t=>new RevisionTarget(t.Id,t.Field)).ToArray();
         bool widget=heads.Any(t=>Widgets?.CopyType(t.ObjectId)!=null||ObjectCreationSpec.WidgetHead(t));
-        if(widget ? !WidgetOwner(role)||!creation!.ExactWidgetCopies(heads,t=>journal.Contains(t)?journal.Get(t):null) : semantic?.ExactCopies(heads)==false)return null;
+        if(widget ? !WidgetOwner(role)||!creation!.WidgetSelection(heads) : semantic?.ExactCopies(heads)==false)return null;
         if(undo&&(CopyUndo(role)==null||!creation!.LastCopy!.Targets.SequenceEqual(heads)))return null;
         var basis=new List<TargetBasis>();
         foreach(var item in group)
@@ -258,6 +258,11 @@ internal sealed partial class TargetCollaborationProbe
         if(request.Ids is not {Length:>=1 and <=16} ids||ids.Any(string.IsNullOrEmpty)||ids.Distinct().Count()!=ids.Length)return Invalid();
         var expanded=request.Widget?(ids.Length==1?Widgets!.CopyTree(ids[0],t=>journal.Contains(t)?journal.Get(t):null):null):
             semantic==null?ids:semantic.ExpandCopies(ids);
+        if(request.Selection is {} selected){
+            if(!request.Widget||ids.Length!=1||selected.Length is <1 or >16||selected[0]!=ids[0]||
+                selected.Any(string.IsNullOrEmpty)||selected.Distinct().Count()!=selected.Length)return Invalid();
+            expanded=selected;
+        }
         if(expanded==null)return Invalid();
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var targets=new List<TargetBasis>();
@@ -294,16 +299,27 @@ internal sealed partial class TargetCollaborationProbe
             }
         }
         if(CopyPlan(author,targets.ToArray()) is not {} plan)return Invalid();
-        if(request.Widget&&creation!.CopyChanges(plan.Targets.Select(t=>new RevisionTarget(t.Id,t.Field)).ToArray(),
+        if(request.Widget&&request.Selection==null&&creation!.CopyChanges(plan.Targets.Select(t=>new RevisionTarget(t.Id,t.Field)).ToArray(),
             journal.Revision,author.Role.Name,false,t=>journal.Contains(t)?journal.Get(t):null)==null)
             return Results.Conflict(new{error="위젯 이름, 형식, 배치 순서 또는 수량을 확인하세요. 원본과 초안을 유지합니다."});
-        return Results.Json(new{targets=plan.Targets,basis=plan.Basis,values=plan.Inverse.Select(change=>change.Value),revision=journal.Revision});
+        var versions=request.Selection==null?null:expanded.SelectMany(id=>objectFields[id].Select(field=>new RevisionTarget(id,field.Name))
+            .Where(t=>journal.Contains(t)&&CanReadField(author.Role,t))
+            .Select(t=>new TargetBasis(id,t.FieldId,journal.Get(t).Version))).ToArray();
+        return Results.Json(new{targets=plan.Targets,basis=plan.Basis,values=plan.Inverse.Select(change=>change.Value),versions,revision=journal.Revision});
     }
     IResult SubmitCopies(Session author,Proposal p,RevisionChange[] requested,Guid id)
     {
         bool undo=p.UndoRevision!=null;
-        var changes=creation!.CopyChanges(requested.Select(c=>c.Target).ToArray(),journal.Revision,author.Role.Name,undo,
-            t=>journal.Contains(t)?journal.Get(t):null);
+        var heads=requested.Select(c=>c.Target).ToArray();
+        var values=requested.Select(c=>c.Value).ToArray();
+        if(ObjectCreationSpec.WidgetHead(heads[0])&&!undo)
+        {
+            if(!WidgetOwner(author.Role)||creation!.WidgetEdits(heads,values,RemovalRead) is not {} edits||
+               edits.Any(c=>!CanReceive(author.Role,c.Target)||!MayWrite(author,c.Target)||!Valid(c.Target,c.Value))||
+               !ValidWidgetSave(author.Role,edits,true))
+            {Cancel(p);return Results.Conflict(new{error="위젯의 입력값·자료·참조 또는 쓰기 권한을 확인하세요. 원본 초안을 유지했습니다."});}
+        }
+        var changes=creation!.CopyChanges(heads,journal.Revision,author.Role.Name,undo,RemovalRead,values);
         if(changes==null||!SameChanges(changes.Take(requested.Length).ToArray(),requested)||!ValidWidgetSave(author.Role,changes,true))
         {Cancel(p);return Results.Conflict(new{error="객체 값, 참조 또는 확정 상태가 달라 전체 복제를 취소했습니다."});}
         var recipients=Viewers(p).ToArray();

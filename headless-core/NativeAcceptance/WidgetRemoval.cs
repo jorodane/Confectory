@@ -37,7 +37,7 @@ sealed partial class Scenarios
         async Task Play(Page p,HomeHost host,int revision,bool exists){
             await CheckTextPlay(p,host,revision,ns+(exists?"Startcopy":"Start"),row=>{
                 var v=row["typedData"]!;
-                That(v["Panel"]!["reference"].S()==ns+(exists?"Leftcopy":"Left")&&v["Text"]!["scalar"].S()==""&&v["Image"]!["scalar"].S()==image&&v["Action"]!["reference"].S()==ns+"ActivateBody","Missing action or image");
+                That(v["Panel"]!["reference"].S()==ns+(exists?"Leftcopy":"Left")&&v["Text"]!["scalar"].S()==(exists?"original draft":"")&&v["Image"]!["scalar"].S()==image&&v["Action"]!["reference"].S()==ns+"ActivateBody","Missing action or image");
             },async game=>{
                 await game.Wait("!window.opener&&runOutput?.tapImage?.width===300&&runOutput.tapImage.height===180&&job.frame.inputEnabled&&runOutput.tapSend");
                 var box=await game.Eval("(()=>{const r=canvas.getBoundingClientRect(),s=Math.min(r.width/canvas.width,r.height/canvas.height);return {x:r.left+(r.width-canvas.width*s)/2,y:r.top+(r.height-canvas.height*s)/2,s}})()");
@@ -127,7 +127,7 @@ sealed partial class Scenarios
             That(Frames(store).Count==6,"Dirty child bypass");
             if(!(await p.Eval(Select("Startcopy")+".checked"))!.GetValue<bool>())await p.Click(Select("Startcopy"));
             await p.Wait(Field("Startcopy","Text")+".value==='pending child'");
-            await p.Fill(Field("Startcopy","Text"),"");
+            await p.Fill(Field("Startcopy","Text"),"original draft");
             var invite=await host.ParticipantReply("invite screens Peer editor",true);
             await using(var peer=await browser.NewPage(host.Url+"project/screens/")){
                 await peer.Fill(Q("#token"),invite["invitation"].S());await peer.Click(Q("#join"));await peer.Wait("connected");
