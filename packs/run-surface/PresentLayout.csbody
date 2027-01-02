@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner) as object[]??throw new ObjectDisposedException("Software surface");
+if(state.Length<8||state[7] is not Func<int,int,int[],string,long,int[],long> publish)throw new InvalidOperationException("Layout output provider unavailable");
+return publish(width,height,rgba,layoutHash,basis,rectangles);

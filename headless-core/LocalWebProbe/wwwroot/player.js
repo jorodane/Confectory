@@ -6,8 +6,13 @@ const job={id:selected,kind:'frame',state:'running'},player={id:selected,jobs:[j
 const editors=new Map([[selected,player]]);
 let homeToken='',ended=false,socket,focused=false;
 const canvas=$('run-surface'),listen=$('listen'),guide=$('guide');
-async function request(path,body){
-  const result=await fetch(path,{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function request(path,body,signal){
+  const options={signal,cache:'no-store',headers:{Authorization:'Bearer '+homeToken}};
+  if(body!==undefined){
+    options.method='POST';options.headers['Content-Type']='application/json';
+    options.body=JSON.stringify(body);
+  }
+  const result=await fetch(path,options);
   if(!result.ok)throw Error('게임 요청 거부 '+result.status);
   return result.json();
 }

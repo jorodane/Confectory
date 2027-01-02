@@ -83,6 +83,7 @@ sealed partial class Scenarios
             string writer="document.querySelector('iframe[data-project="+project+"]').contentWindow.eval('token')";
             var unauthorized=await p.Eval(post.Replace("homeToken",writer,StringComparison.Ordinal)+J(Body(0,profile.Width,profile.Height))+"});return r.status})()");
             That(unauthorized.I()==401,project+" project writer got native size control");
+            await p.Click("document.querySelector('[data-run-developer]')");
             await p.Fill("document.querySelector('#run-width')",profile.Width.ToString());await p.Fill("document.querySelector('#run-height')",profile.Height.ToString());
             await p.Click("document.querySelector('#run-resize')");
             await p.Wait("runOutput?.resize?.sequence===1&&runOutput.resize.ack===0",30);

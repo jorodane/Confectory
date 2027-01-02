@@ -586,16 +586,16 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p>실행 중 스칼라 값은 프로젝트 데이터나 편집 초안이 아닙니다.</p><span id="stage-status"></span><div id="stage-slots"></div><button id="stage-finish">모든 Stage 닫기 / 종료</button></aside>
 <aside id="frame-controls" hidden aria-label="실행 중 네이티브 프레임"><strong>편집기 미리보기 · 네이티브 런타임</strong>
 <p>실행 팩이 제공한 소프트웨어 영상과 오디오만 표시합니다. 실행물이 허용한 키·탭만 현재 게임 화면에서 전달됩니다.</p>
-<span id="frame-status"></span><button id="frame-pause">일시정지</button><button id="frame-resume" hidden>계속 재생</button><button id="frame-step">다음 프레임</button><button id="frame-disconnect">Disconnect</button><button id="frame-reconnect">Reconnect</button>
+<span id="frame-status"></span><button id="frame-pause">일시정지</button><button id="frame-resume" hidden>계속 재생</button><button id="frame-step">다음 프레임</button><button id="frame-disconnect">연결 끊기</button><button id="frame-reconnect" hidden>다시 연결</button>
 <div id="scene-live-input" hidden tabindex="0" role="group" aria-label="실험 A/B 공유 입력" style="border:1px solid var(--line);padding:.4rem;margin:.4rem 0"><span id="scene-live-input-status"></span><div id="scene-live-input-buttons"></div><small>이 영역에 초점을 둔 상태의 허용 키만 A/B에 전달됩니다.</small></div>
-<button id="run-output-toggle">Hide output</button><div id="run-output-content"><div id="run-surface-status"></div><small id="run-fit"></small>
+<button id="run-output-toggle">화면 접기</button><div id="run-output-content"><div id="run-surface-status"></div><small id="run-fit"></small>
 <div id="run-actions" hidden><small id="run-keys"></small></div>
 <div style="position:relative;width:fit-content;max-width:100%"><canvas id="run-surface" hidden style="max-width:100%;max-height:24rem;object-fit:contain;image-rendering:pixelated" aria-label="실제 RunSurface 픽셀"></canvas>
 <output id="run-captions" hidden style="position:absolute;bottom:6%;left:4%;right:4%;text-align:center;pointer-events:none;overflow-wrap:anywhere;max-height:90%;overflow:hidden;background:#000d;color:white;padding:.25rem;font-size:1rem"></output></div>
 <div id="run-size-controls" hidden><label>Width <input id="run-width" type="number" min="240" step="1" style="width:6rem"></label>
 <label>Height <input id="run-height" type="number" min="240" step="1" style="width:6rem"></label>
 <button id="run-resize">Apply size</button> <span id="run-size-status"></span></div>
-<button id="run-audio-toggle" disabled>Audio Off</button><span id="run-audio-status"></span>
+<button id="run-audio-toggle" disabled>소리 켜기</button><span id="run-audio-status"></span>
 <label id="run-caption-options" hidden>자막 <select id="run-caption-mode"><option value="both">모두</option><option value="standard">일반</option><option value="closed">폐쇄</option><option value="off">끄기</option></select></label></div></aside>
 <aside id="scene-experiment-panel" hidden aria-label="독립 Experiment 장면">
 <strong>Experiment · 독립 장면 배치 및 동일 논리 입력</strong> <button id="scene-experiment-close">닫기</button>
@@ -7958,9 +7958,12 @@ function renderFrame(editor,job){
   }
   if(!active)return;
   const receipt=job.frame,ready=job.state==='running'&&!editor.frameSending;
-  $('frame-status').textContent='r'+job.revision+' · '+job.state+' · '+(receipt?.available?(receipt.mode+' · 완료 프레임 '+receipt.frame+' · ack '+receipt.ack):'실제 프레임 응답 대기')+
+  $('frame-status').textContent='r'+job.revision+' · '+(receipt?.available?
+    (receipt.connected?(receipt.mode==='paused'?'일시 정지':'재생 중'):'연결 끊김')+' · '+receipt.frame+' 프레임 ':'프레임 대기 중 ')+
     (receipt?.pending?' · 명령 완료 대기':'')+(receipt?.outcome&&receipt.outcome!=='applied'?' · 결과 '+receipt.outcome:'')+(receipt?.reason?' · '+receipt.reason:'')+(editor.frameCommandError?.id===job.id?' · '+editor.frameCommandError.message:'');
   renderFrameControls(editor,job);
+  $('frame-disconnect').hidden=!receipt?.connected;
+  $('frame-reconnect').hidden=!receipt||!!receipt.connected;
   $('frame-disconnect').disabled=!ready||!receipt?.connected;
   $('frame-reconnect').disabled=!ready||!receipt||receipt.connected;
   for(const op of ['disconnect','reconnect'])$('frame-'+op).onclick=()=>sendFrame(editor,job.id,op);

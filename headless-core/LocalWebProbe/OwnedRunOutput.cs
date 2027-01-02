@@ -295,7 +295,7 @@ internal sealed partial class OwnedFrameControl
         JsonObject? bounds = null;
         if (frame["bounds"] is not null)
         {
-            var value = frame["bounds"]!.AsObject(); if (value["space"]?.GetValue<string>() != "rgba8-pixels-v1") throw new InvalidDataException("Pixel bounds space required"); var rectangles = value["rectangles"]?.AsArray() ?? throw new InvalidDataException("Pixel rectangles required"); if (rectangles.Count > 64 || rectangles.Count % 4 != 0) throw new InvalidDataException("Bounds count budget"); var safe = new JsonArray();
+            var value = frame["bounds"]!.AsObject(); if (value["space"]?.GetValue<string>() != "rgba8-pixels-v1") throw new InvalidDataException("Pixel bounds space required"); var rectangles = value["rectangles"]?.AsArray() ?? throw new InvalidDataException("Pixel rectangles required"); if (rectangles.Count > (frame["inputLayout"] is null ? 64 : 1024) || rectangles.Count % 4 != 0) throw new InvalidDataException("Bounds count budget"); var safe = new JsonArray();
             for (int i = 0; i < rectangles.Count; i += 4) { int x = rectangles[i]?.GetValue<int>() ?? -1, y = rectangles[i + 1]?.GetValue<int>() ?? -1, w = rectangles[i + 2]?.GetValue<int>() ?? 0, h = rectangles[i + 3]?.GetValue<int>() ?? 0; if (x < 0 || y < 0 || w < 1 || h < 1 || (long)x + w > width || (long)y + h > height) throw new InvalidDataException("Bounds exceed actual pixels"); safe.Add(x); safe.Add(y); safe.Add(w); safe.Add(h); }
             bounds = new() { ["space"] = "rgba8-pixels-v1", ["rectangles"] = safe };
         }

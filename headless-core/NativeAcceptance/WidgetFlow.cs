@@ -543,7 +543,7 @@ sealed partial class Scenarios
                             That(box.ToJsonString()==J(new[]{left,right,top,top+(offsetTest?76:77),(right-left)*(offsetTest?76:77)}),"Independent pixel mismatch");
                         }
                         if(offsetTest)await Pixels(300,180,199,245,52);else await Pixels(300,180,100,200,51);
-                        await game.Click(Q("summary"));await game.Wait("!"+Q("#run-size-controls")+".hidden");
+                        await game.Click(Q("[data-run-developer]"));await game.Wait("!"+Q("#run-size-controls")+".hidden");
                         await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");await game.Click(Q("#run-resize"));
                         if(!offsetTest)await Pixels(480,270,160,320,96);
                         else{
@@ -916,6 +916,7 @@ sealed partial class Scenarios
             else{
                 await Tap(320,180,112,71,1,0,false); // old cell now contains a panel
                 await Tap(320,180,112,141,2,1,true);await Tap(320,180,248,71,3,2,false);
+                await page.Click("document.querySelector('[data-run-developer]')");
                 await page.Fill(Q("#run-width"),"480");await page.Fill(Q("#run-height"),"270");await page.Click(Q("#run-resize"));
                 await Tap(480,270,152,209,4,3,false);await Tap(480,270,368,94,5,4,true);
             }

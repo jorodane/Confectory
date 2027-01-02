@@ -166,8 +166,8 @@ sealed partial class Scenarios
                     }
                 }
                 await Screen(300,180);
-                await game.Click(Q("summary"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
-                await game.Click(Q("#run-resize"));await game.Wait("canvas.width===480&&canvas.height===270");await game.Click(Q("summary"));
+                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
+                await game.Click(Q("#run-resize"));await game.Wait("canvas.width===480&&canvas.height===270");await game.Click(Q("[data-run-developer]"));
                 await Screen(480,270);await game.Capture(Path.Combine(tools.Evidence,"label-play.png"));
             });
             await Size(p,start,12,8);await Size(p,label,1,1);That(Frames(store).Count==4,"Play saved a draft");

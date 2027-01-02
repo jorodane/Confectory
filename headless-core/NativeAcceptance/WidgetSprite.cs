@@ -506,6 +506,7 @@ sealed partial class Scenarios
             foreach(int w in new[]{320,480}){
                 int h=w==320?180:270;
                 if(w==480){
+                    await p.Click("document.querySelector('[data-run-developer]')");
                     await p.Fill(Q("#run-width"),"480");await p.Fill(Q("#run-height"),"270");await p.Click(Q("#run-resize"));
                 }
                 await p.Wait($"runOutput?.surfaceCursor&&{canvas}.width==={w}&&{canvas}.height==={h}&&{canvas}.getContext('2d').getImageData(60,{h/2},1,1).data[2]===150",60);

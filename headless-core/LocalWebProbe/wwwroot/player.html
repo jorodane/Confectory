@@ -13,7 +13,7 @@ button{cursor:pointer}button:disabled{opacity:.6;cursor:default}button:hover{bor
 .stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;grid-template:100% / 100%;margin:.7rem}
 canvas{height:100%;width:100%;object-fit:contain;image-rendering:pixelated;outline:0}
 canvas:focus-visible{outline:1px solid #74edcc}#run-captions{position:absolute;bottom:6%;max-width:90%;max-height:90%;overflow:hidden;overflow-wrap:anywhere;padding:.25rem .6rem;background:#000d;pointer-events:none;text-align:center}
-footer{font-size:.87rem;justify-content:space-between;color:#c0cfdd}details{width:100%}summary{cursor:pointer}
+footer{font-size:.87rem;justify-content:space-between;color:#c0cfdd}
 .options{padding:.5em 0}#run-keys{font-size:inherit}#run-actions{flex:1}
 #transfer{background:#132131;color:#e0f4ff;border:1px solid #577088;border-radius:12px;width:min(26rem,80vw);overflow-wrap:anywhere}
 #transfer::backdrop{background:#061021aa}#transfer input{width:min(13rem,80%)}#transfer button{margin:.3rem .15rem}#transfer p{line-height:1.45}#transfer-open{color:#74edcc}
@@ -42,12 +42,11 @@ footer{font-size:.87rem;justify-content:space-between;color:#c0cfdd}details{widt
 <footer>
 <div id="run-actions" hidden><small id="run-keys"></small></div>
 <label id="run-caption-options" hidden>자막 <select id="run-caption-mode"><option value="both">모두</option><option value="standard">일반</option><option value="closed">폐쇄</option><option value="off">끄기</option></select></label>
-<details><summary>실행 정보 · 해상도</summary>
-<div class="options"><span id="run-surface-status"></span><small id="run-fit"></small><span id="run-audio-status"></span></div>
+<span id="run-surface-status"></span><small id="run-fit"></small><span id="run-audio-status"></span>
 <div class="options" id="run-size-controls" hidden>
 <label>너비 <input id="run-width" type="number" min="240"></label>
 <label>높이 <input id="run-height" type="number" min="240"></label>
-<button id="run-resize">적용</button><span id="run-size-status"></span></div></details>
+<button id="run-resize">적용</button><span id="run-size-status"></span></div>
 </footer></section>
 <button hidden id="run-audio-toggle" disabled></button><button hidden id="run-output-toggle"></button>
 </main><script src="/press-input.js"></script><script src="/player.js"></script><script src="/run-output.js"></script></body></html>

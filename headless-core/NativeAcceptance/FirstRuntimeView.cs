@@ -6,19 +6,20 @@ using static Check;
 sealed partial class Scenarios
 {
     public Task EmptyRuntimeView()=>FirstRuntimeView(false,empty:true);
-    async Task CheckPlayerFrames(Page game,bool audio)
+    static async Task<long> PlayerControl(Page game,string op,string mode,int commands=1)
     {
         const string acknowledged="!player.frameSending&&!job.frame.pending&&job.frame.connected&&job.frame.outcome==='applied'";
-        async Task<long> Control(string op,string mode,int commands=1)
-        {
-            int previous=(await game.Eval("job.frame.ack")).I();
-            string button="document.getElementById('frame-"+op+"')";
-            await game.Wait("!"+button+".disabled&&"+button+".offsetWidth>0");
-            await game.PointerClick(button);
-            await game.Wait(acknowledged+"&&job.frame.mode==="+J(mode)+"&&job.frame.ack==="+(previous+commands),20);
-            return long.Parse((await game.Eval("job.frame.frame")).S());
-        }
+        int previous=(await game.Eval("job.frame.ack")).I();
+        string button="document.getElementById('frame-"+op+"')";
+        await game.Wait("!"+button+".disabled&&"+button+".offsetWidth>0");
+        await game.PointerClick(button);
+        await game.Wait(acknowledged+"&&job.frame.mode==="+J(mode)+"&&job.frame.ack==="+(previous+commands),20);
+        return long.Parse((await game.Eval("job.frame.frame")).S());
+    }
 
+    async Task CheckPlayerFrames(Page game,bool audio)
+    {
+        Task<long> Control(string op,string mode,int commands=1)=>PlayerControl(game,op,mode,commands);
         long paused=await Control("pause","paused");
         if(audio)await game.Wait("runOutput.context.state==='suspended'");
         var rect=await game.Eval("surfaceFit(canvas)");

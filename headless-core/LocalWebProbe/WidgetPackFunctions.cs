@@ -87,9 +87,12 @@ internal sealed partial class FunctionCreation
     // Device imports are available only to the generated View loop, never
     // to the function picker. Link the whole capability even when the
     // current data has no scroll areas, so changing Layout stays data-only.
+    const string PresentLayout="Confectory.RunSurface::PresentLayout";
+    bool LayoutBounds=>LayoutSurface&&deviceCalls.Any(c=>c.Id==PresentLayout);
     const string MeasureText="Confectory.UIOrder::MeasureLabel",PathHit="Confectory.UIOrder::HitPath",ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
         ScrollEnable="Confectory.FrameControl::EnableScroll",InputActive="Confectory.FrameControl::SetInputActive";
     static readonly Dictionary<string,string> DeviceContracts=new(){
+        [PresentLayout]="(string, int, int, int[], string, long, int[]) -> long",
         [MeasureText]="(string, int[]) -> int[]",
         [PathHit]="(string, int, int) -> int[]",
         [ScrollArrange]="(string, int[], string[], string[], int[]) -> string",
@@ -130,7 +133,8 @@ internal sealed partial class FunctionCreation
             // That import does not reserve the language pack as a device driver.
             bool device=entryImports.Any(i=>PackPaths.Namespace(i.Value.Id)==ns&&
                     !(i.Key=="FormatCaption"&&ns=="Confectory.Language"&&SpokenImports(entryImports)));
-            if(device&&(preview!=null||!IOSurface||pack.Version!="0.1.0"||ns is not ("Confectory.UIOrder" or "Confectory.FrameControl")))continue;
+            if(device&&(preview!=null||pack.Version!="0.1.0"||
+                (ns=="Confectory.RunSurface"?!LayoutSurface:!IOSurface||ns is not ("Confectory.UIOrder" or "Confectory.FrameControl"))))continue;
             foreach(var (name,_) in pack.Elements.Where(x=>x.Value.Kind=="function").OrderBy(x=>x.Key,StringComparer.Ordinal)){
                 var id=ns+"::"+name;
                 if(device&&!DeviceContracts.ContainsKey(id))continue;
@@ -223,6 +227,6 @@ internal sealed partial class FunctionCreation
         return AllPages().SelectMany(page=>PageButtons(page).Select(b=>Control(page,b)))
             .Select(id=>journal.Get(new(id,"Action")).Value)
             .Select(v=>packCalls.GetValueOrDefault(v.GetProperty("$ref").GetString()!))
-            .OfType<PackCall>().Concat(ScrollSurface?deviceCalls:[]).DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
+            .OfType<PackCall>().Concat(deviceCalls.Where(c=>c.Id==PresentLayout||ScrollSurface)).DistinctBy(p=>p.Id).OrderBy(p=>p.Id,StringComparer.Ordinal).ToArray();
     }
 }

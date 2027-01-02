@@ -2,6 +2,50 @@ using System.Text.Json;
 
 internal sealed partial class FunctionCreation
 {
+    // Use the very same regions consumed by Draw, including the case
+    // where a source bitmap is reused for a second embedded occurrence.
+    // Map half-open source edges through the inverse pixel-centre sampler
+    // in DrawReference at each level, then intersect with the parent clip.
+    const string PlacementBounds="""
+        bool reportBounds=Environment.GetEnvironmentVariable("CONFECTORY_FRAME_BOUNDS")=="rgba8-pixels-v1";
+        int[] visibleBounds=Array.Empty<int>();
+        static int[] PaintBounds(System.Text.Json.JsonElement frame,System.Text.Json.JsonElement layers){
+            static int Edge(int origin,int extent,int value,int source)=>
+                origin+(int)((2L*value*extent+source-1)/(2L*source));
+            System.Collections.Generic.List<int> Project(System.Text.Json.JsonElement rows){
+                var result=new System.Collections.Generic.List<int>();
+                void Add(int x,int y,int right,int bottom){
+                    if(x>=right||y>=bottom||result.Count>=1024)return;
+                    result.Add(x);result.Add(y);result.Add(right-x);result.Add(bottom-y);
+                }
+                foreach(var window in rows.EnumerateArray())
+                foreach(var item in window.GetProperty("controls").EnumerateArray()){
+                    var clips=item.GetProperty("regions");
+                    if(clips.GetArrayLength()==0)continue;
+                    for(int k=0;k<clips.GetArrayLength();k+=4){
+                        if(result.Count>=1024)return result;
+                        int x=clips[k].GetInt32(),y=clips[k+1].GetInt32();
+                        int r=x+clips[k+2].GetInt32(),d=y+clips[k+3].GetInt32();
+                        Add(x,y,r,d);
+                        if(!item.TryGetProperty("sourcePanel",out var panel))continue;
+                        var key=item.TryGetProperty("surface",out var variant)?variant:panel;
+                        var source=frame.GetProperty("sources").GetProperty(key.GetRawText());
+                        var b=item.GetProperty("bounds");
+                        int X(int v)=>Edge(b[0].GetInt32(),b[2].GetInt32(),v,source.GetProperty("w").GetInt32());
+                        int Y(int v)=>Edge(b[1].GetInt32(),b[3].GetInt32(),v,source.GetProperty("h").GetInt32());
+                        var child=Project(source.GetProperty("layers"));
+                        for(int j=0;j<child.Count;j+=4){
+                            int l=child[j],t=child[j+1];
+                            Add(Math.Max(x,X(l)),Math.Max(y,Y(t)),Math.Min(r,X(l+child[j+2])),Math.Min(d,Y(t+child[j+3])));
+                        }
+                    }
+                }
+                return result;
+            }
+            return Project(layers).ToArray();
+        }
+        """;
+
     // Project only confirmed fields, never an author-supplied arrangement or hit map.
     // DocumentTitle marks a reusable source in UIOrder. Here each page is its
     // live root instance, so only geometry and the actual parent edge travel.
@@ -104,6 +148,7 @@ internal sealed partial class FunctionCreation
         {{(pictures?PictureRenderer():"")}}
         int lastPage=-1,lastWidth=0,lastHeight=0;
         string snapshot="";
+        {{(LayoutBounds?PlacementBounds:"")}}
         {{scrolling}}
         int Index(int panel,int number){
             for(int i=0;i<numbers.Length;i++)if({{(pictures?"panelOwners[panel]":"page")}}==owners[i]&&numbers[i]==number)return i;
@@ -144,6 +189,7 @@ internal sealed partial class FunctionCreation
             // Transparent artwork follows UIOrder's paint order. Hit keeps
             // its own clipped window masks, including higher siblings.
             var layers=frame.RootElement.TryGetProperty("paint",out var paint)?paint:frame.RootElement.GetProperty("windows");
+            {{(LayoutBounds?"if(reportBounds&&changed)visibleBounds=PaintBounds(frame.RootElement,layers);":"")}}
             {{(sceneInput?"bool hasInput=offsets[page].Length!=0||controls[page].Length!=0;":"")}}
             {{(ReferenceSurface?BeginComposition:"")}}
             foreach(var window in {{(ReferenceSurface?"sheet":"layers")}}.EnumerateArray())

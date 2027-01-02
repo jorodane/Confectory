@@ -286,6 +286,7 @@ sealed partial class Scenarios
                 await p.Wait("runOutput?.tapSend!=null&&runOutput.tapImage.width===320");
                 await p.TouchContact(rect["left"].D()+216,rect["top"].D()+160);
                 await Press("","compact stretch",0,3,12,Expected("bell",50));
+                await p.Click("document.querySelector('[data-run-developer]')");
                 await p.Fill(Q("#run-width"),"480");await p.Fill(Q("#run-height"),"270");await p.Click(Q("#run-resize"));await Frame(480,270);
                 await p.Wait("runOutput?.tapSend!=null&&runOutput.tapImage.width===480&&runOutput.resize.sequence===runOutput.resize.ack");
                 await p.Eval(canvas+".scrollIntoView({block:'center'})");

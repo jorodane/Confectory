@@ -257,9 +257,48 @@ sealed partial class Scenarios
         Console.WriteLine("IMAGE paired references, private drafts, grouped Undo/Redo, stable source and DLLs");
     }
 
+    async Task ShowGuides(Page game)
+    {
+        long paused=await PlayerControl(game,"pause","paused");
+        Task Click(string selector)=>game.PointerClick("document.querySelector("+J(selector)+")");
+        const string same="[job.frame.frame,job.frame.inputSequence,job.frame.inputAck,JSON.stringify(runOutput.tapImage),canvas.toDataURL()].join('|')";
+        var before=(await game.Eval(same)).S();
+        await Click("[data-run-developer]");
+        await game.Wait("document.querySelector('#run-development:popover-open')&&runOutput.guideRects?.length>0");
+        await game.Wait("Array.from(document.querySelectorAll('[data-run-debug]')).every(c=>!c.checked)");
+        await Click("[data-run-debug=bounds]");await Click("[data-run-debug=grid]");
+        await game.Capture(Path.Combine(tools.Evidence,"picture-development.png"));
+        await Click("#run-development>div button");
+        await game.Wait("""
+            (()=>{
+              const fit=surfaceFit(canvas),layer=document.querySelector('.run-guides.grid');
+              if(!layer||!layer.childElementCount)return false;
+              const r=layer.getBoundingClientRect();
+              return ['top','left','width','height'].every(k=>Math.abs(r[k]-fit[k])<1)&&
+                getComputedStyle(layer).backgroundSize==='10% 10%, 10% 10%'&&
+                getComputedStyle(layer.firstChild).outlineStyle==='dashed'&&
+                document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===canvas;
+            })()
+            """);
+        That(before==(await game.Eval(same)).S(),"Developer guides modified pixels, layout or input");
+        await game.Capture(Path.Combine(tools.Evidence,"picture-guides.png"));
+        That(await PlayerControl(game,"step","paused")==paused+1,"Guided step");
+        await PlayerControl(game,"resume","running");
+        await game.Wait("document.activeElement===canvas&&job.frame.inputAck===5");
+        Console.WriteLine("GUIDES local paused toggles, actual surface fit, pixels, layout, step and input preserved");
+    }
+
     async Task ScrollPlay(Page game,Func<int,string,Task> verify)
     {
         await game.Wait("job.frame.scrollEnabled&&runOutput.scrollEnabled&&runOutput.tapImage.layout");
+        await ShowGuides(game);
+        const string geometry="runOutput.guideRects.join(',')";
+        var initial=(await game.Eval(geometry)).S();
+        // Check both mapped instances, not just their two outer outlines.
+        const string references="0,180,320,180,8,230,96,27,127,206,66,12,320,180,320,180,328,230,96,27,447,206,66,12";
+        That(initial.StartsWith("16,100,154,48,",StringComparison.Ordinal)&&
+            initial.EndsWith(","+references,StringComparison.Ordinal),"Incorrect clipped or repeated UI bounds");
+        Console.WriteLine("GUIDES visible "+initial);
         var fit=await game.Eval("surfaceFit(canvas)");
         double X(int x)=>fit!["left"].D()+fit["width"].D()*x/640;
         double Y(int y)=>fit!["top"].D()+fit["height"].D()*y/360;
@@ -274,6 +313,9 @@ sealed partial class Scenarios
         await game.Wait("("+ink+")(80,195,160,30)&&("+strip+")(80)===("+strip+")(400)");
         await game.WheelAt(X(112),Y(106),1200);
         await Ack(6);await Pixel(112,6,green);await Pixel(112,106,empty);
+        var moved=(await game.Eval(geometry)).S();
+        That(moved.StartsWith("16,0,154,",StringComparison.Ordinal)&&moved.Contains(",72,0,54,54,",StringComparison.Ordinal)&&
+            moved.EndsWith(","+references,StringComparison.Ordinal),"Scroll changed the wrong regions");
         await game.Wait("("+ink+")(22,12,43,22)&&!("+ink+")(22,112,43,22)");
         Console.WriteLine("TEXT nested label scrolled 100 pixels, clipped and repeated source labels matched");
         // Both edges inside the same button at the limit. Never a press.
@@ -292,6 +334,7 @@ sealed partial class Scenarios
         await game.Capture(Path.Combine(tools.Evidence,"picture-scrolled.png"));
         await game.TouchSwipe(X(112),Y(8),X(112),Y(132));
         await Ack(13);await Pixel(112,106,green);await Pixel(112,6,empty);
+        That(initial==(await game.Eval(geometry)).S(),"Restored scroll changed geometry");
         await game.PointerClickAt(X(112),Y(106));await verify(14,"[Station] = 27");
         await game.KeyPress("b","KeyB",66);await verify(15,"[Station] = 31");
         // Both placements use the same source control and the same logical

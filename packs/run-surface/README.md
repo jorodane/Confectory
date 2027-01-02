@@ -75,3 +75,21 @@ selects a new pack. Timed Widget documents opt in with this additional import
 on the approved entry implementation.
 
     import Confectory.RunSurface::PresentWords as PresentWords (string,int,int,int[],string,long) -> long;
+
+### Optional packed layout metadata
+
+    import Confectory.RunSurface::PresentLayout as PresentLayout (string,int,int,int[],string,long,int[]) -> long;
+
+This provider follows the PresentWords pixel, layout digest, owner and basis
+contract. For a new frame the final argument contains up to 256 visible
+rectangles in pixel coordinates (flat x, y, width, height, positive extents
+inside the published frame). Empty rectangles here mean an empty list. To
+reuse a frame, pass empty arrays for **both** pixels and geometry and the
+exact prior revision. The bounds travel with the original image. Updating
+geometry requires a new frame. The existing PresentBounds limit remains 16.
+
+Only an editor-owned View requests the UIOrder projection. No names,
+values, project coordinates, draft state or visibility preferences travel
+in these rectangles. They confer no input authority. The Home/Play viewer
+draws the optional guides outside the game bitmap. Unannotated providers
+still support the viewport grid.

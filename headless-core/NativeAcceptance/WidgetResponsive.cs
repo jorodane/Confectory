@@ -161,8 +161,8 @@ sealed partial class Scenarios
                         }
                     }
                     await Pixels(300,180);
-                    await game.Click(Q("summary"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
-                    await game.Click(Q("#run-resize"));await game.Wait("canvas.width===480&&canvas.height===270");await game.Click(Q("summary"));
+                    await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
+                    await game.Click(Q("#run-resize"));await game.Wait("canvas.width===480&&canvas.height===270");await game.Click(Q("[data-run-developer]"));
                     await Pixels(480,270);await game.Capture(Path.Combine(tools.Evidence,"fit-play.png"));
                 });
                 That(Frames(store).Count==3,"Unconfirmed fit edits saved");
@@ -250,8 +250,8 @@ sealed partial class Scenarios
                     }
                 }
                 await Pixels(300,180,49,81,120);
-                await game.Click(Q("summary"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
-                await game.Click(Q("#run-resize"));await game.Wait("canvas.width===480&&canvas.height===270");await game.Click(Q("summary"));
+                await game.Click(Q("[data-run-developer]"));await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");
+                await game.Click(Q("#run-resize"));await game.Wait("canvas.width===480&&canvas.height===270");await game.Click(Q("[data-run-developer]"));
                 await Pixels(480,270,71,126,180);
                 await game.Capture(Path.Combine(tools.Evidence,"sizing-play.png"));
             });

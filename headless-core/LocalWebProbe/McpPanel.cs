@@ -334,7 +334,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false,bool scroll=false,bool references=false)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false,bool scroll=false,bool references=false,bool layoutBounds=false)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -561,6 +561,9 @@ internal sealed partial class FunctionCreation
             layoutKey+=" + \"|\" + scrollRevision";
             dirty+="||scrolled";
         }
+        string submit=packed?"basisRevision=calls.PresentWords.Invoke(surface,w,h,basisRevision==0?scratch:Array.Empty<int>(),layout,basisRevision);":"calls.Present.Invoke(surface,w,h,pixels,layout);";
+        if(layoutBounds&&packed)submit="if(reportBounds)basisRevision=calls."+PackAlias(PresentLayout)+
+            ".Invoke(surface,w,h,basisRevision==0?scratch:Array.Empty<int>(),layout,basisRevision,basisRevision==0?visibleBounds:Array.Empty<int>());else "+submit;
         var renderer=placement??$$"""
         int Hit(int x,int y){
             if(x<16||x>=w-16)return -1;
@@ -627,7 +630,7 @@ internal sealed partial class FunctionCreation
                         {{layoutDigest??Q(WorkerSourceRecipe.Hash(spec))}}{{layoutKey}}{{mask}}+"|"+w+"|"+h))).ToLowerInvariant();
                     {{(packed?"Draw();basisRevision=0;":"pixels=Draw();")}}
                 }
-                {{(timed?"long drawn=Stamp();":"")}}{{(packed?"basisRevision=calls.PresentWords.Invoke(surface,w,h,basisRevision==0?scratch:Array.Empty<int>(),layout,basisRevision);":"calls.Present.Invoke(surface,w,h,pixels,layout);")}}
+                {{(timed?"long drawn=Stamp();":"")}}{{submit}}
                 {{(timed?"long submitted=Stamp();":"")}}calls.Complete.Invoke(loop);{{(timed?"""
                 if(profileFrames){
                     var end=Stamp();

@@ -60,6 +60,15 @@ sealed partial class Scenarios
             That(host.Results==1&&Directory.Exists(packagePath)&&File.ReadAllBytes(Path.Combine(packagePath,"assets",assetId)).AsSpan().SequenceEqual(File.ReadAllBytes(a))&&Directory.GetFiles(Path.Combine(packagePath,"assets")).Length==1,
                 "Approved export consumed later asset revision");
             That((await p.Eval(Inside(field+".dirty&&"+field+".input.value==='99'&&"+field+".saved.value===9")))!.GetValue<bool>()&&Frames(store).Count==1,"Export saved or discarded local draft");
+            var exported=Directory.GetFiles(packagePath,"*",SearchOption.AllDirectories);
+            foreach(string file in exported){
+                That(Path.GetFileName(file) is not ("run-output.js" or "player.html" or "player.js"),"Editor viewer shipped with game");
+                var bytes=File.ReadAllBytes(file);
+                foreach(string marker in new[]{"data-run-debug","run-guides","run-development"})
+                    That(bytes.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(marker))<0&&
+                         bytes.AsSpan().IndexOf(System.Text.Encoding.Unicode.GetBytes(marker))<0,"Development UI in export");
+            }
+            Console.WriteLine("EXPORT checked "+exported.Length+" files without editor guides");
             var receipt=Parse(File.ReadAllText(Path.Combine(packagePath,"runtime-package.json")));
             That(receipt["resourceRevision"].I()==1&&receipt["revision"].I()==1&&receipt["executed"]!.GetValue<bool>()==false,"Export receipt differs");
             var run=await tools.Command(tools.Dotnet,[Path.Combine(packagePath,"Confectory.App.dll")],useTemp:true);

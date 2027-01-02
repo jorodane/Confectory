@@ -1,0 +1,1 @@
+function Confectory.RunSurface::PresentLayout (string owner,int width,int height,int[] rgba,string layoutHash,long basis,int[] rectangles) -> long { provide Confectory.RunSurface::PresentLayout with Confectory.RunSurface::PresentLayoutBody; }

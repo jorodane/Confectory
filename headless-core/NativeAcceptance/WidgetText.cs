@@ -94,10 +94,10 @@ sealed partial class Scenarios
                     return mask;
                 }
                 string first=await Capture(300,180);
-                await game.Click(Q("summary"));
+                await game.Click(Q("[data-run-developer]"));
                 await game.Fill(Q("#run-width"),"480");await game.Fill(Q("#run-height"),"270");await game.Click(Q("#run-resize"));
                 That(first==await Capture(480,270),"Glyph coverage shifted relative to its panel");
-                await game.Click(Q("summary"));
+                await game.Click(Q("[data-run-developer]"));
                 var point=await game.Eval("(()=>{const r=canvas.getBoundingClientRect(),s=Math.min(r.width/480,r.height/270);return {x:r.left+r.width/2-180*s,y:r.top+r.height/2-17*s}})()");
                 await game.PointerClickAt(point!["x"].D(),point["y"].D());
                 await game.Wait("job.frame.inputAck===1&&canvas.getContext('2d').getImageData(0,0,1,1).data.join(',')==='32,208,112,255'");

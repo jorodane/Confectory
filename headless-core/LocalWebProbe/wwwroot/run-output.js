@@ -14,6 +14,110 @@ function surfaceFit(canvas){
   }
   return {left,top,width,height};
 }
+// A job belongs to this browser only. Retain its view across a hidden
+// tab, never carry switches into the next job or any project record.
+const runViews=new WeakMap();
+function runDeveloperMenu(){
+  const menu=document.createElement('section'),button=document.createElement('button');
+  button.type='button';button.dataset.runDeveloper='';button.textContent='개발 ▾';
+  button.setAttribute('aria-haspopup','dialog');
+  menu.popover='auto';menu.id='run-development';menu.setAttribute('role','dialog');
+  menu.setAttribute('aria-label','실행 개발 메뉴');
+  menu.innerHTML=`<div><strong>개발 메뉴</strong><button type="button">닫기</button></div>
+    <fieldset><legend>해상도</legend></fieldset>
+    <fieldset><legend>디버깅</legend>
+      <label><input type="checkbox" data-run-debug="bounds"> 요소 경계 표시</label>
+      <label><input type="checkbox" data-run-debug="grid"> 그리드 표시</label>
+    </fieldset>`;
+  const style=document.createElement('style');
+  style.textContent=`
+    #run-development{box-sizing:border-box;position:fixed;inset:auto;margin:0;padding:1rem;color:#eef5ff;
+      background:#141f2b;border:1px solid #486272;border-radius:.8rem;width:min(23rem,96vw);
+      max-height:94dvh;overflow:auto;overflow-wrap:anywhere;box-shadow:0 8px 30px #0007}
+    #run-development>div{display:flex;align-items:center;justify-content:space-between}
+    #run-development fieldset{min-width:0;border:1px solid #455769;margin:.7rem 0 0;padding:.65rem;border-radius:.5rem}
+    #run-development #run-audio-status{display:block;margin-top:.5rem;color:#bfd1df;font-size:.87em}
+    #run-development label,#run-development small{display:block;margin:.35em 0}
+    #run-development input[type=checkbox]{width:auto;accent-color:#91e5d2}
+    #run-development #run-size-controls:not([hidden]){display:flex;flex-wrap:wrap;gap:.4em;align-items:center}
+    #run-development #run-size-status{font-size:.82em}
+    .run-guides{position:absolute;overflow:hidden;pointer-events:none}
+    .run-guides.grid{background-image:linear-gradient(to right,#91e5d22e 1px,transparent 1px),
+      linear-gradient(to bottom,#91e5d22e 1px,transparent 1px);background-size:10% 10%}
+    .run-guides>i{position:absolute;outline:1px dashed #ffdba3;outline-offset:-1px}`;
+  document.head.append(style);
+  const resolution=menu.querySelector('fieldset');
+  resolution.append($('run-surface-status'),$('run-fit'),$('run-size-controls'));
+  menu.append($('run-audio-status'));
+  $('frame-step').after(button);document.body.append(menu);
+  button.popoverTargetElement=menu;
+  button.setAttribute('aria-controls',menu.id);
+  function position(){
+    if(!menu.matches(':popover-open'))return;
+    const r=button.getBoundingClientRect();
+    menu.style.left=Math.max(4,Math.min(innerWidth-menu.offsetWidth-4,r.right-menu.offsetWidth))+'px';
+    menu.style.top=Math.max(4,Math.min(innerHeight-menu.offsetHeight-4,r.bottom+6))+'px';
+  }
+  menu.addEventListener('toggle',position);
+  new ResizeObserver(position).observe(menu);
+  window.addEventListener('resize',position);
+  menu.onkeydown=e=>e.stopPropagation();
+  menu.querySelector('button').onclick=()=>{
+    menu.hidePopover();
+    (outputApi==='/play'?$('run-surface'):button).focus({preventScroll:true});
+  };
+  const layer=document.createElement('div');
+  layer.className='run-guides';layer.hidden=true;layer.setAttribute('aria-hidden','true');
+  $('run-surface').after(layer);
+  return {button,menu,layer};
+}
+const developerView=runDeveloperMenu();
+function watchRunGuides(state,editor,job){
+  const {button,menu,layer}=developerView,canvas=$('run-surface');
+  // Home replaces job receipt objects on each refresh. Keep a single
+  // preference record per local editor, scoped to its active job ID.
+  let options=runViews.get(editor);
+  if(options?.job!==job.id){
+    options={job:job.id,grid:false,bounds:false};
+    runViews.set(editor,options);
+  }
+  button.hidden=!!job.frame.privateTransfer;
+  const boxes=menu.querySelector('[data-run-debug=bounds]');
+  function draw(){
+    const rects=state.guideRects;
+    boxes.disabled=!rects;
+    boxes.parentElement.title=rects?'':'이 화면에서 제공하는 요소 경계가 없습니다.';
+    layer.replaceChildren();
+    layer.classList.toggle('grid',options.grid);
+    if(!button.hidden&&options.bounds&&rects){
+      for(let i=0;i<rects.length;i+=4){
+        const mark=document.createElement('i');
+        const [x,y,w,h]=rects.slice(i,i+4);
+        Object.assign(mark.style,{left:x*100/canvas.width+'%',top:y*100/canvas.height+'%',
+          width:w*100/canvas.width+'%',height:h*100/canvas.height+'%'});
+        layer.append(mark);
+      }
+    }
+    layer.hidden=button.hidden||canvas.hidden||(!options.grid&&!layer.childElementCount);
+    if(!layer.hidden)state.updateFit();
+  }
+  for(const input of menu.querySelectorAll('[data-run-debug]')){
+    const key=input.dataset.runDebug;
+    input.checked=options[key];
+    input.addEventListener('change',()=>{options[key]=input.checked;draw()},{signal:state.abort.signal});
+  }
+  let signature;
+  state.showGuides=(bounds,resized=false)=>{
+    const rects=bounds?.space==='rgba8-pixels-v1'?bounds.rectangles:null;
+    const next=rects?.join(',')??null;
+    if(next===signature&&!resized)return;
+    signature=next;state.guideRects=rects;draw();
+  };
+  state.abort.signal.addEventListener('abort',()=>{
+    menu.hidePopover();button.hidden=layer.hidden=true;layer.replaceChildren();
+  },{once:true});
+  draw();
+}
 function watchSurfaceFit(state){
   const canvas=$('run-surface'),status=$('run-fit');
   if(!status)return;
@@ -21,6 +125,12 @@ function watchSurfaceFit(state){
     if(!outputCurrent(state))return;
     const fit=surfaceFit(canvas);
     if(!fit||canvas.hidden){status.textContent='';return}
+    const {layer}=developerView;
+    if(!layer.hidden){
+      const parent=canvas.parentElement.getBoundingClientRect();
+      Object.assign(layer.style,{left:fit.left-parent.left+'px',top:fit.top-parent.top+'px',
+        width:fit.width+'px',height:fit.height+'px'});
+    }
     const gcd=(x,y)=>y?gcd(y,x%y):x,g=gcd(canvas.width,canvas.height);
     const text=canvas.width/g+':'+canvas.height/g+' · '+Number((100*fit.width/canvas.width).toFixed(2))+'% · '+
       Math.round(fit.width)+' × '+Math.round(fit.height)+' CSS px';
@@ -28,12 +138,6 @@ function watchSurfaceFit(state){
   }
   const observer=new ResizeObserver(update);
   observer.observe(canvas);
-  // A details toggle can change the stage before ResizeObserver delivery.
-  // Measure it in the first paint after the summary's default action.
-  const afterLayout=()=>requestAnimationFrame(update);
-  const details=status.closest('details');
-  details?.querySelector('summary')?.addEventListener('click',afterLayout,{signal:state.abort.signal});
-  details?.addEventListener('toggle',update,{signal:state.abort.signal});
   window.addEventListener('resize',update,{signal:state.abort.signal});
   state.updateFit=update;
   state.abort.signal.addEventListener('abort',()=>{observer.disconnect();status.textContent=''},{once:true});
@@ -45,7 +149,7 @@ function clearRunOutput(){
   const canvas=$('run-surface');canvas.width=0;canvas.height=0;canvas.hidden=true;
   $('run-surface-status').textContent='';$('run-audio-status').textContent='';
   $('run-size-controls').hidden=true;$('run-size-status').textContent='';
-  $('run-audio-toggle').disabled=true;$('run-audio-toggle').textContent='Audio Off';
+  $('run-audio-toggle').disabled=true;$('run-audio-toggle').textContent='소리 켜기';
 }
 function stopQueue(state){
   cancelAnimationFrame(state.captionFrame);state.captionFrame=0;state.captionBlocks=[];
@@ -64,7 +168,7 @@ function stopRunAudio(state){
 }
 function syncRunOutput(editor,job){
   const outputHidden=!!editor.outputHidden;
-  $('run-output-content').hidden=outputHidden;$('run-output-toggle').textContent=outputHidden?'Show output':'Hide output';
+  $('run-output-content').hidden=outputHidden;$('run-output-toggle').textContent=outputHidden?'화면 펼치기':'화면 접기';
   const active=job?.kind==='frame'&&job.state==='running'&&job.id!==stoppingOutput&&job.frame?.connected&&!document.hidden&&!outputHidden;
   if(!active){if(runOutput)clearRunOutput();return}
   const key=editor.id+':'+job.id+':'+job.frame.epoch;
@@ -81,16 +185,16 @@ function syncRunOutput(editor,job){
   state.cancelInputs=()=>{state.inputs.length=0;state.keyboard.clear();state.resetPad?.();state.cancelTap?.();showHeld(state)};
   state.abort.signal.addEventListener('abort',state.cancelInputs,{once:true});
   for(const target of [window,$('run-surface')])target.addEventListener('blur',state.cancelInputs,{signal:state.abort.signal});
-  watchSurfaceFit(state);
+  watchSurfaceFit(state);watchRunGuides(state,editor,job);
   if(!state.video)pollRunOutput(state);
   pollRunAudio(state);
 }
 function outputCurrent(state){return runOutput===state&&!state.abort.signal.aborted}
 async function outputPacket(state,kind,cursor){
   const query=new URLSearchParams({job:state.job,epoch:state.epoch,cursor});
-  const response=await fetch(outputApi+'/'+kind+'?'+query,{headers:{Authorization:'Bearer '+homeToken},cache:'no-store',signal:state.abort.signal});
-  if(!response.ok)throw Error('Output unavailable '+response.status);
-  return response.json();
+  // Use the owning document's authenticated reader. The desktop Home
+  // additionally binds reads to the launched window. Play has its own API.
+  return request(outputApi+'/'+kind+'?'+query,undefined,state.abort.signal);
 }
 function decodeBytes(encoded,length){
   if(typeof encoded!=='string'||encoded.length!==Math.ceil(length*8/6)||!/^[A-Za-z0-9_-]+$/.test(encoded))throw Error('Output encoding');
@@ -118,14 +222,14 @@ function renderRunSize(state,packet){
   }
   $('run-width').max=$('run-height').max=resize.max;
   $('run-resize').disabled=state.resizeSending||resize.ack!==resize.sequence||resize.sequence>=64;
-  $('run-size-status').textContent='Max '+resize.max+' / '+(resize.maxPixels??262144)+' pixels · ack '+resize.ack+'/'+resize.sequence+
-    (resize.ack!==resize.sequence?' · waiting for actual Present':'');
+  $('run-size-status').textContent=resize.ack!==resize.sequence?'해상도 변경 중…':
+    '한 변 최대 '+resize.max+' px · 총 '+(resize.maxPixels??262144).toLocaleString('ko-KR')+' 픽셀';
 }
 function clearSurface(state,reason){
   state.cancelTap?.();state.tapImage=null;state.surfaceCursor='';state.resize=null;state.resizeBasis=null;state.displayedParts=0;
   $('run-caption-options').hidden=true;
   const canvas=$('run-surface');canvas.width=0;canvas.height=0;canvas.hidden=true;
-  state.updateFit?.();$('run-size-controls').hidden=true;$('run-surface-status').textContent=reason;
+  state.showGuides(null,true);state.updateFit?.();$('run-size-controls').hidden=true;$('run-surface-status').textContent=reason;
 }
 async function drawRunSurface(state,packet,raw){
   if(!outputCurrent(state)||state.video!==!!raw)return;
@@ -182,13 +286,14 @@ async function drawRunSurface(state,packet,raw){
     if(canvas.width!==packet.width||canvas.height!==packet.height){canvas.width=packet.width;canvas.height=packet.height}
     canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer,bytes.byteOffset,bytes.byteLength),packet.width,packet.height),0,0);
     canvas.hidden=false;
+    state.showGuides(packet.bounds,changed);
     if(changed)state.updateFit?.();
   }else if(state.surfaceCursor!==packet.cursor||canvas.hidden||packet.encoding!=='base64url')throw Error('Unknown unchanged output');
   state.tapImage={publisher:packet.runtime,layout:packet.inputLayout??null,sha256:packet.sha256,resize:packet.resize?.sequence??0,width:packet.width,height:packet.height};
   state.surfaceCursor=packet.cursor;state.lastSurface=performance.now();
   const rate=packet.renderRate;
-  label.textContent=packet.width+' × '+packet.height+' · '+packet.revision+
-    (rate?.ready?' · '+(Number(rate.frames)*1000/rate.windowMs).toFixed(1)+' Present/s':'');
+  label.textContent=packet.width+' × '+packet.height+
+    (rate?.ready?' · '+(Number(rate.frames)*1000/rate.windowMs).toFixed(1)+' 프레임/초':'');
   renderRunSize(state,packet);
 }
 $('run-resize').onclick=async()=>{
@@ -196,7 +301,7 @@ $('run-resize').onclick=async()=>{
   if(!observed||state.resizeSending||observed.ack!==observed.sequence||observed.sequence>=64)return;
   const width=Number($('run-width').value),height=Number($('run-height').value);
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<240||height<240||width>observed.max||height>observed.max||width*height>(observed.maxPixels??262144)){
-    $('run-size-status').textContent='Size exceeds the observed profile';return;
+    $('run-size-status').textContent='지원하는 해상도 범위를 확인하세요.';return;
   }
   state.cancelInputs();state.resizeSending=true;$('run-resize').disabled=true;
   try{
@@ -204,7 +309,7 @@ $('run-resize').onclick=async()=>{
     const result=await request(outputApi+'/surface/resize',{job:state.job,epoch:state.epoch,publisher:observed.publisher,command,sequence:observed.sequence,width,height});
     if(!outputCurrent(state))return;
     if(!result.accepted||result.command!==command||result.sequence!==observed.sequence+1)throw Error('Size acceptance differs');
-    $('run-size-status').textContent='Request accepted · waiting for actual Present';
+    $('run-size-status').textContent='해상도 변경 중…';
   }catch(error){if(outputCurrent(state))$('run-size-status').textContent=error.message}
   finally{
     // No automatic replay. Wait for a fresh observation before enabling again.
@@ -236,11 +341,11 @@ async function consumeRunAudio(state,packet,generation){
   const label=$('run-audio-status'),toggle=$('run-audio-toggle');
   if(!packet.available){
     if(packet.reason==='busy')return;
-    stopRunAudio(state);state.audioAvailable=false;toggle.disabled=true;toggle.textContent='Audio Off';label.textContent=packet.reason;return;
+    stopRunAudio(state);state.audioAvailable=false;toggle.disabled=true;toggle.textContent='소리 켜기';label.textContent=outputApi==='/play'?'소리 출력 없음':packet.reason;return;
   }
   state.audioAvailable=true;toggle.disabled=false;
   const context=state.context;
-  if(!context){label.textContent='PCM16 · 16 kHz · mono · Off';return}
+  if(!context){label.textContent='소리 꺼짐 · PCM16 · 16 kHz · 모노';return}
   if(packet.reset){stopQueue(state);state.audioCursor=packet.cursor;label.textContent='Audio On · '+packet.reason;return}
   const decoded=[];
   for(const chunk of packet.chunks){
@@ -258,7 +363,7 @@ async function consumeRunAudio(state,packet,generation){
   if(total>12000||Math.max(0,state.next-now)+total/16000>.75){
     stopQueue(state);state.audioCursor=packet.cursor;label.textContent='Audio On · backlog skipped';return;
   }
-  if(context.state!=='running'){stopRunAudio(state);toggle.textContent='Audio Off';label.textContent='Audio suspended · explicit On required';return}
+  if(context.state!=='running'){stopRunAudio(state);toggle.textContent='소리 켜기';label.textContent='Audio suspended · explicit On required';return}
   for(const [count,raw,position] of decoded){
     const buffer=context.createBuffer(1,count,16000),data=buffer.getChannelData(0),view=new DataView(raw.buffer);
     for(let i=0;i<count;i++)data[i]=view.getInt16(i*2,true)/32768;
@@ -274,7 +379,7 @@ async function consumeRunAudio(state,packet,generation){
     }
     state.samplesScheduled+=count;state.chunksScheduled++;
   }
-  state.audioCursor=packet.cursor;label.textContent='Audio On · '+state.samplesScheduled+' samples';
+  state.audioCursor=packet.cursor;label.textContent='소리 켜짐 · PCM16 · 16 kHz · 모노';
 }
 // Ask for a fresh frame on commit without overlapping surface transfers.
 function requestRunPaint(state){
@@ -299,7 +404,7 @@ async function pollRunAudio(state){
     }
   }catch(error){
     if(outputCurrent(state)){
-      stopRunAudio(state);$('run-audio-toggle').textContent='Audio Off';$('run-audio-status').textContent='Output unavailable · explicit On required';
+      stopRunAudio(state);$('run-audio-toggle').textContent='소리 켜기';$('run-audio-status').textContent='Output unavailable · explicit On required';
     }
   }finally{
     // Stay below a 75 ms publication interval while a clip is audible.
@@ -309,14 +414,14 @@ async function pollRunAudio(state){
 }
 $('run-audio-toggle').onclick=async()=>{
   const state=runOutput;if(!state?.audioAvailable)return;
-  if(state.context){stopRunAudio(state);$('run-audio-toggle').textContent='Audio Off';return}
+  if(state.context){stopRunAudio(state);$('run-audio-toggle').textContent='소리 켜기';return}
   if(state.audioPaused)return;
   try{
     const context=new AudioContext(),generation=++state.audioGeneration;state.context=context;notifyGameAudio(state,true);state.audioCursor='';state.next=0;
     await context.resume();
     if(!outputCurrent(state)||generation!==state.audioGeneration||state.context!==context){context.close().catch(()=>{});return}
-    $('run-audio-toggle').textContent='Audio On';
-  }catch{stopRunAudio(state);$('run-audio-toggle').textContent='Audio Off'}
+    $('run-audio-toggle').textContent='소리 끄기';
+  }catch{stopRunAudio(state);$('run-audio-toggle').textContent='소리 켜기'}
 };
 $('run-output-toggle').onclick=()=>{
   const editor=editors.get(selected);if(!editor)return;editor.outputHidden=!editor.outputHidden;

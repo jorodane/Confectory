@@ -1,0 +1,1 @@
+implementation Confectory.RunSurface::PresentLayoutBody for Confectory.RunSurface::PresentLayout (string owner,int width,int height,int[] rgba,string layoutHash,long basis,int[] rectangles) -> long { body common "PresentLayout.csbody"; }

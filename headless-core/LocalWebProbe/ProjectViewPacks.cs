@@ -110,6 +110,7 @@ internal static class ProjectViewPacks
         foreach(var (files,frame) in Candidates()){
             if(!Same(inputs.Files,files,ReconstructionInputs.ProjectFile))continue;
             MatchFrameEdition(files,inputs.Files);
+            MatchSurfaceEdition(files,inputs.Files);
             var current=Admit(files);
             if(current.Selection==inputs.Selection&&current.Files.Count==inputs.Files.Count&&
                 current.Files.Keys.All(key=>Same(inputs.Files,current.Files,key)))
@@ -134,6 +135,20 @@ internal static class ProjectViewPacks
         files.Remove(dir+"SetInputActive.celem");
         files.Remove(dir+"SetInputActiveBody.celem");
         files.Remove(dir+"SetInputActive.csbody");
+    }
+    // Pre-layout RunSurface has the same semantic version. Admit its exact
+    // original closure without adding new executable providers to old stores.
+    static void MatchSurfaceEdition(Dictionary<string,byte[]> files,Dictionary<string,byte[]> stored)
+    {
+        const string dir="packs/run-surface/",pack=dir+"pack.cpack",open=dir+"OpenProfile.csbody";
+        if(!files.ContainsKey(pack)||!stored.TryGetValue(pack,out var manifest)||
+            JsonData.HashBytes(manifest)!="a9f85e58df723653d9358cf049a86329b0faa96a8991adcd4d511f3f1d191761"||
+            !stored.TryGetValue(open,out var body)||
+            JsonData.HashBytes(body)!="7bad81f0804a32f964f85678d50f8145e9ad4455a7ed0bec644d1f4e0d7fd519")return;
+        files[pack]=manifest;files[open]=body;
+        files.Remove(dir+"PresentLayout.celem");
+        files.Remove(dir+"PresentLayoutBody.celem");
+        files.Remove(dir+"PresentLayout.csbody");
     }
     static Dictionary<string,byte[]> Legacy(string name,bool functions=false,bool legacyValues=false,bool layout=true,bool pictures=true,bool io=true,bool captions=true,bool liveCaptions=true)
     {

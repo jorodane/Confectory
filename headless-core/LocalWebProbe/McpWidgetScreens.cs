@@ -245,6 +245,6 @@ internal sealed partial class FunctionCreation
         string? placement=LayoutSurface?EmitPlacement(docs,read,publish,buttonLabel,guard.Mask.Length!=0,display.Render,ref spec):null;
         return codeText.ReplaceLineEndings("\n")+"\n"+EmitPlayer(spec,"keys.Length",top,"heights[i]",
             "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible,
-            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement,io:IOSurface,spoken:SpokenSurface,scroll:ScrollSurface,references:ReferenceSurface);
+            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement,io:IOSurface,spoken:SpokenSurface,scroll:ScrollSurface,references:ReferenceSurface,layoutBounds:LayoutBounds);
     }
 }

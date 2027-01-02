@@ -1799,6 +1799,8 @@ internal static class OverlayBuild
         var start=new System.Diagnostics.ProcessStartInfo(command[0]){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(string arg in command.Skip(1))start.ArgumentList.Add(arg);
         OwnedFrameControl.RemoveAmbient(start);foreach(var pair in environment)start.Environment[pair.Key]=pair.Value;
+        // Only editor-owned frame launches request numeric paint bounds.
+        start.Environment["CONFECTORY_FRAME_BOUNDS"]="rgba8-pixels-v1";
         if(playerKeys is not null)start.Environment["CONFECTORY_FRAME_STREAM"]="rgba8-v1";
         if(playerKeys!=null)
         {
