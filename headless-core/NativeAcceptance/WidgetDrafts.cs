@@ -41,6 +41,45 @@ sealed partial class Scenarios
         string Select(string key)=>C("[data-layout-select='"+ns+key+"']");
         string Field(string key,string name)=>C("[data-layout-properties='"+ns+key+"'] [data-layout-field='"+name+"']");
         string Box(string key)=>C("#layout-canvas [data-layout-id='"+ns+key+"']");
+        const string duplicate="[data-record-key='edit.duplicate']";
+        async Task Bindings(Page p)
+        {
+            await p.KeyPress(",","Comma",188,2);
+            await p.Wait(Q("#language-preferences")+".open");
+            await p.PointerClick(Q(".shortcut-settings summary"));
+            await p.PointerClick(Q(duplicate));
+            await p.KeyPress("z","KeyZ",90,2);
+            string note=Q("[data-pref-status]")+".textContent";
+            await p.Wait(note+".includes('이미 사용')");
+            await p.KeyPress("c","KeyC",67,2);
+            await p.Wait(note+".includes('기본 편집')");
+            await p.KeyPress("Shift","ShiftLeft",16,8);
+            await p.KeyPress("F5","F5",116);
+            await p.Wait(note+".includes('운영체제')");
+            await p.KeyPress("Escape","Escape",27);
+            await p.Wait(Q(duplicate)+".textContent==='Ctrl + D'&&"+Q("#language-preferences")+".open");
+            await p.PointerClick(Q("[data-clear-key='edit.duplicate']"));
+            await p.Wait(Q(duplicate)+".textContent==='미지정'");
+            await p.PointerClick(Q("[data-reset-key='edit.duplicate']"));
+            await p.Wait(Q(duplicate)+".textContent==='Ctrl + D'");
+            await p.PointerClick(Q(duplicate));
+            await p.KeyPress("H","KeyH",72,10);
+            await p.Wait(Q(duplicate)+".textContent==='Ctrl + Shift + H'");
+            await p.PointerClick(Q("[data-record-key='edit.undo']"));await p.KeyPress("G","KeyG",71,10);
+            await p.PointerClick(Q("[data-record-key='edit.redo']"));await p.KeyPress("b","KeyB",66,2);
+            await p.PointerClick(Q("[data-record-key='edit.save']"));await p.KeyPress("S","KeyS",83,10);
+            await p.Wait(Q("[data-record-key='edit.redo']")+".textContent==='Ctrl + B'");
+            await p.Viewport(390,680);
+            await p.Fill(Q("[data-pref-key-search]"),"복제");
+            await p.Wait(Q(duplicate)+".offsetWidth>0&&"+Q("#language-preferences")+".scrollWidth<="+Q("#language-preferences")+".clientWidth");
+            await p.Capture(Path.Combine(tools.Evidence,"draft-shortcuts.png"));
+            await p.PointerClick(Q(duplicate));await p.KeyPress("Delete","Delete",46);
+            await p.Wait(Q(duplicate)+".textContent==='미지정'");
+            await p.PointerClick(Q(duplicate));await p.KeyPress("H","KeyH",72,10);
+            await p.Viewport(1500,1150);
+            await p.Escape();
+            await p.Wait("!"+Q("#language-preferences")+".open");
+        }
         async Task<Page> Open(HomeHost host,Browser? persistent=null)
         {
             if(persistent==null)await host.ParticipantReply("owner screens "+secret,true);
@@ -105,7 +144,13 @@ sealed partial class Scenarios
                     if(i==1){
                         await p.Wait(Inside("!layoutState.scheduled"));
                         await p.ProjectPointer(Move(boxes[i]));await p.Wait(copy+"?.isConnected");await p.KeyPress("Escape","Escape",27);
+                        await Bindings(p);
+                        await p.Wait(Inside("document.activeElement?.dataset.widgetOptions==="+J(ns+boxes[i])));
+                        That((await peer.Eval(Q(duplicate)+".textContent")).S()=="Ctrl + D","Owner changed peer keyboard");
                         await p.KeyPress("d","KeyD",68,2);
+                        await p.Wait(Inside("pendingWidgets.size===4"));
+                        await p.KeyPress("H","KeyH",72,10);
+                        Console.WriteLine("KEYS collision, reserved, Escape, clear, restore, narrow, focused widget and isolated peer");
                     }
                 }
                 for(int i=0;i<3;i++){
@@ -114,12 +159,12 @@ sealed partial class Scenarios
                 }
                 await p.Wait(Inside("new Set([...pendingWidgets.keys()].map(id=>layoutValue(id,'Id'))).size===6"));
                 await p.ProjectPointer(Move(boxes[2]));await p.Wait(copy+"?.isConnected");await p.KeyPress("Escape","Escape",27);
-                await p.KeyPress("d","KeyD",68,2);
+                await p.KeyPress("H","KeyH",72,10);
                 spare=await Find("Stack 4");child=await Find("Tap 4");
                 async Task History(string key,bool redo,string test){
                     await p.Wait(Inside("!layoutState.scheduled"));
                     await p.ProjectPointer(Move(key));await p.Wait(copy+"?.isConnected");await p.KeyPress("Escape","Escape",27);
-                    await p.KeyPress("z","KeyZ",90,redo?10:2);
+                    if(redo)await p.KeyPress("b","KeyB",66,2);else await p.KeyPress("G","KeyG",71,10);
                     await p.Wait(Inside("!layoutState.scheduled&&("+test+")"),7);
                 }
                 await History(spare,false,"pendingWidgets.size===6");
@@ -149,7 +194,7 @@ sealed partial class Scenarios
                 That(Frames(store).Count==0,"Published local creation");
                 foreach(string name in boxes.Concat(buttons))
                     That(!(await peer.Eval("catalogEntries.has("+J(ns+name)+")"))!.GetValue<bool>(),"Peer read draft");
-                Console.WriteLine("Three private column/button pairs. Context menu and Ctrl+D retain independent text and parents.");
+                Console.WriteLine("Three private column/button pairs. Context menu and remapped duplication retain independent text and parents.");
                 await p.Wait(Inside("privateSave?.Safe()&&!closeNeedsWarning()"));
                 var checkpoint=(await p.Eval(Inside("privateSave.raw"))).S();
                 That(checkpoint.Contains(child)&&!checkpoint.Contains(secret)&&!checkpoint.Contains(host.Token),"Private checkpoint scope");
@@ -161,13 +206,23 @@ sealed partial class Scenarios
             foreach(var name in boxes)await page.Click(Select(name));
             for(int i=0;i<3;i++)await page.Wait(Field(buttons[i],"Text")+".value==="+J(labels[i])+"&&"+Field(buttons[i],"Panel")+".value==="+J(ns+boxes[i]));
             That(Frames(store).Count==0,"Recovery published drafts");
+            That((await page.Eval(Q(duplicate)+".textContent")).S()=="Ctrl + Shift + H","Shortcut lost after browser restart");
+            await page.Eval(Field(buttons[2],"Text")+".focus()");
+            await page.KeyPress("H","KeyH",72,10);await page.KeyPress("G","KeyG",71,10);
+            await page.KeyPress("S","KeyS",83,10);
+            await page.Wait(Inside("pendingWidgets.size===8&&!tableGroup&&!widgetRequest&&document.activeElement?.dataset.layoutField==='Text'"));
+            That(Frames(store).Count==0,"Text shortcut published layout");
+            Console.WriteLine("KEYS restart and text focus protected layout and revision");
             await page.Fill(Field(buttons[2],"Text"),"After restart");
             await page.Wait(Inside("layoutValue("+J(ns+buttons[2])+",'Text')==='After restart'"));
             await page.Fill(Field(buttons[2],"Text"),labels[2]);
             await page.Capture(Path.Combine(tools.Evidence,"draft-recovery.png"));
             Console.WriteLine("Browser process restart recovered exact private IDs and editable links");
             async Task Step(string command,int rev){
-                await page.Click(C(command));
+                if(rev==1){
+                    await page.ProjectPointer(Move(boxes[1]));await page.Wait(C("[data-widget-command=copy]")+"?.isConnected");await page.Escape();
+                    await page.KeyPress("S","KeyS",83,10);
+                }else await page.Click(C(command));
                 try{await page.Wait(model+".info.revision==="+rev+"&&"+Inside("!layoutState.loading&&!tableGroup"),12);}
                 finally{Console.WriteLine("r"+rev+" "+J(await page.Eval(Inside("[$('widget-message').textContent,$('layout-status').textContent,pendingWidgets.size]"))));}
                 That(Frames(store).Count==rev,"Expected one journal commit");
@@ -242,6 +297,9 @@ sealed partial class Scenarios
                 That(v["Panel"]!["reference"].S()==ns+boxes[2]&&v["Action"]!["reference"].S()==ns+"ActivateBody","Parent or external action lost");
             },async game=>{
                 await game.Wait("!window.opener&&runOutput?.tapImage?.width===300&&runOutput.tapImage.height===180&&job.frame.inputEnabled&&runOutput.tapSend");
+                await game.KeyPress(",","Comma",188,2);
+                That((await game.Eval("typeof editorKeys==='undefined'&&!document.getElementById('language-preferences')"))!.GetValue<bool>(),
+                    "Editor shortcut handler in Play");
                 var box=await game.Eval("(()=>{const r=canvas.getBoundingClientRect(),s=Math.min(r.width/canvas.width,r.height/canvas.height);return {x:r.left+(r.width-canvas.width*s)/2,y:r.top+(r.height-canvas.height*s)/2,s}})()");
                 for(int i=0;i<3;i++){
                     await game.PointerClickAt(box!["x"].D()+(22+i*38)*box["s"].D(),box["y"].D()+90*box["s"].D());

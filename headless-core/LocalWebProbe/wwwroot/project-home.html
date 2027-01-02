@@ -619,7 +619,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 </section><button id="resource-import" disabled>사본 보관</button><button id="resource-cancel" disabled>선택 취소</button>
 <div class="helper-row"><select id="resource-filter" aria-label="자료 종류"><option value="">전체 자료</option><option value="image">그림</option><option value="sound">소리</option></select><input id="resource-search" placeholder="이름 검색" aria-label="자료 검색"><button id="resource-refresh">목록 갱신</button><small id="resource-usage"></small></div>
 <div class="helper-row"><label>폴더 <select id="resource-folder"></select></label><button id="resource-up">상위</button></div>
-<div class="helper-row"><button id="resource-duplicate" disabled title="선택한 확정 자료와 폴더의 하위 항목 복제 (Ctrl+D)">선택 복제</button><button id="resource-unmark" disabled>선택 해제</button></div>
+<div class="helper-row"><button id="resource-duplicate" disabled title="선택한 확정 자료와 폴더의 하위 항목 복제">선택 복제</button><button id="resource-unmark" disabled>선택 해제</button></div>
 <div id="resource-list"></div><div id="resource-menu" popover="manual" role="menu" aria-label="자료 작업"></div><p id="resource-selected"></p>
 <div class="helper-row"><button id="resource-folder-open">선택 폴더 열기</button><label>이름 <input id="resource-layout-name" maxlength="180"></label><button id="resource-new-folder">새 폴더</button><button id="resource-rename">이름 변경</button></div>
 <div class="helper-row"><label>이동 위치 <select id="resource-move-parent"></select></label><button id="resource-move">이동</button><button id="resource-remove">삭제</button></div>
@@ -824,6 +824,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 </section>
 </main>
 <script src="/editor-language.js"></script>
+<script src="/editor-shortcuts.js"></script>
 <script src="/helper-companion.js"></script>
 <script src="/editor-guide.js"></script>
 <script src="/function-inputs.js"></script>
@@ -5341,8 +5342,7 @@ function resourceEntry(editor,item,folder,visible,disabled){
 }
 $('resource-unmark').onclick=()=>{const editor=editors.get(selected);if(editor)setResourceMarks(editor,[])};
 $('resource-list').addEventListener('keydown',event=>{
-  if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
-     !(event.ctrlKey||event.metaKey)||event.code!=='KeyD'||event.target.closest('input:not([data-resource-mark]),textarea,select,[contenteditable=true]'))return;
+  if(!editorKeys.matches('edit.duplicate',event))return;
   event.preventDefault();event.stopPropagation();
   if(!event.repeat)$('resource-duplicate').click();
 });
@@ -5972,8 +5972,7 @@ const resourceDocuments=(()=>{
       event.preventDefault();
       if(draftFor(active))$('resource-content-cancel').click();else back();
     }
-    if(active&&draftFor(active)&&panel.contains(event.target)&&!event.isComposing&&!event.altKey&&
-       (event.ctrlKey||event.metaKey)&&event.code==='KeyS'){
+    if(active&&draftFor(active)&&panel.contains(event.target)&&editorKeys.matches('edit.save',event)){
       event.preventDefault();if(!event.repeat)$('resource-content-save').click();
     }
   });
@@ -8183,7 +8182,9 @@ async function requestRun(execute,{context=null,interactiveStage=false,runtimeEx
 }
 async function connectHome(credential,project=null){
   $('home-connect').disabled=true;homeToken=credential;
-  try{homeCatalog=await request('/home/catalog');loadChatLayout();conversationLayout.hidden=false;await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.creationPacks)await openProject(project)}
+  try{homeCatalog=await request('/home/catalog');
+    if(ownerWindow)await editorKeys.pair(body=>request('/home/shortcuts',body));
+    loadChatLayout();conversationLayout.hidden=false;await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.creationPacks)await openProject(project)}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
 }
 $('home-connect').onclick=()=>connectHome($('home-token').value);
@@ -8201,6 +8202,34 @@ async function redeemLaunch(){
     await connectHome(result.token,result.project);
   }catch(error){$('home-connect').disabled=false;status(error.message)}
 }
+// v923 opens the Run panel. Only the user's subsequent Run click can
+// create an owner receipt. Likewise opening Augment never starts a helper.
+function projectShortcut(e){
+  const editor=editors.get(selected);
+  if(!editor?.ready||document.hidden||document.querySelector('dialog[open]'))return;
+  if(e.view!==window&&e.view!==editor.frame.contentWindow)return;
+  // The first press can move focus onto Run. Repeats of the same
+  // chord must not activate the newly focused button.
+  if(e.repeat){
+    if(['project.run','augment.open','yogi.open','edit.find'].some(id=>editorKeys.matches(id,e)))e.preventDefault();
+    return;
+  }
+  if(editorKeys.matches('project.run',e)){
+    const preview=!$('frame-controls').hidden;
+    if(preview&&editor.outputHidden)$('run-output-toggle').click();
+    const target=preview&&!$('run-surface').hidden?$('run-surface'):$('run').disabled?$('run-target'):$('run');
+    e.preventDefault();target.focus();target.scrollIntoView({block:'nearest'});
+  }else if(editorKeys.matches('augment.open',e)&&mayPinOwner(editor,'chief')){
+    e.preventDefault();openHelperCard(editor,'chief',false);
+    $('helper-operations').open=true;$('augment-scope').focus();
+  }else if(editorKeys.matches('yogi.open',e)&&editor.frame.contentWindow.openPersonalBox())e.preventDefault();
+  else if(editorKeys.matches('edit.find',e)&&!editor.frame.hidden&&!e.target.closest('input,textarea,[contenteditable]')){
+    e.preventDefault();editor.frame.contentWindow.locatePanel();
+  }
+}
+window.addEventListener('keydown',e=>{
+  if(!document.querySelector('dialog[open]')&&!editorKeys.settings(e))projectShortcut(e);
+},true);
 $('home-button').onclick=showHome;
 // A preferences modal belongs to Home. Its default focus return goes
 // to the toolbar, even if a project has its own guide open in an iframe.

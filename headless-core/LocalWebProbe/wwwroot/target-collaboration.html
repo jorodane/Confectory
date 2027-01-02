@@ -1385,6 +1385,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <div id="context-menu" hidden aria-label="등록 기능"></div><div id="context-arguments" hidden aria-label="함수 입력"></div><div id="window-popup" role="menu" hidden></div>
 <script src="press-input.js"></script>
 <script src="/editor-language.js"></script>
+<script src="/editor-shortcuts.js"></script>
 <script src="/helper-companion.js"></script>
 <script src="/editor-guide.js"></script>
 <script src="/function-inputs.js"></script>
@@ -12890,7 +12891,7 @@ function openCellFind(row,previous){
       else close(true);
     }
     else if(e.key==='Enter'&&e.target===input){e.preventDefault();step(e.shiftKey?-1:1)}
-    else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();select()}
+    else if(editorKeys.matches('edit.find',e)){e.preventDefault();select()}
   };
   const observer=new ResizeObserver(()=>{if(check())position()});
   activeCellFind={row,source,panel,close,check,select};
@@ -18282,6 +18283,7 @@ $('connect').onclick=async()=>{
     if(chatAvailable)$('chat-scope').textContent=response.chatArchive?'호스트에 보관된 프로젝트 대화와 첨부를 볼 수 있습니다.':'호스트가 기록을 보관합니다. 현재 접속 중 받은 대화와 첨부만 볼 수 있습니다.';
     widgetOrigin=null;removalUndo=response.widgetRemoveUndo??null;widgetUndo=response.widgetCopyUndo??null;resetWidgetCopy();copyEnabled=!!response.copyEnabled;copyUndoRevision=response.copyUndo??null;clearCopyPreview();copyMessage('');
     contextActions=response.contextActions||[];contextOwners=new Set(response.contextOwners||[]);projectViews=response.projectViews||[];refreshProjectViews();$('finder-create').hidden=!canWrite;
+    if(!embeddedWorkspace)editorKeys.local('participant:'+response.workspaceKey+':'+response.participant);
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){
       // A browser-only session has no documents to resume. Restore its panels
@@ -18325,13 +18327,40 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
   privateSave?.Close();privateSave=null;parkedDrafts.clear();checkpointCandidates=[];checkpointProblem='';updateCheckpointStatus();
-  flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();widgetDrafts.reset();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();$('floating-windows').replaceChildren();
+  flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;
+  if(!embeddedWorkspace)editorKeys.local('guest');
+  showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();widgetDrafts.reset();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();$('floating-windows').replaceChildren();
   schemaBootstrap.clear();schemaEditBootstrap.clear();callFinder.invalidate();browserReference.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();pendingCatalogIds.clear();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;refreshVisit();status(message);
 };
 $('checkpoint-close').onclick=async()=>{await $('disconnect').onclick(true);if(homeProjectId&&window.parent!==window&&!connected)
   window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:true},location.origin)};
 // Browser closure is safe only after all local net edits have durable records.
+function openPersonalBox(){
+  const box=$('yogi-box');
+  if(!connected||!homeActive||box.hidden)return false;
+  box.open=true;box.querySelector('summary').focus();return true;
+}
+window.addEventListener('keydown',e=>{
+  if(!homeActive||document.hidden||document.querySelector('dialog[open]')||editorKeys.settings(e)||!connected)return;
+  if(editorKeys.matches('yogi.open',e)){
+    if(!e.repeat&&openPersonalBox())e.preventDefault();
+  }else if(embeddedWorkspace&&(editorKeys.matches('project.run',e)||editorKeys.matches('augment.open',e))){
+    parent.projectShortcut(e);
+  }else if(editorKeys.matches('edit.save',e)&&canWrite){
+    // Save only the focused field or the layout editor's selected group.
+    // Never infer a save target from the last open card.
+    let save;
+    if(e.target.closest('#layout-editor'))save=$('layout-save');
+    else{
+      const row=windows.get(activePanel);
+      if(row?.fields&&row.card.contains(e.target))save=[...row.fields.values()].find(f=>f.section?.contains(e.target))?.save;
+    }
+    if(save?.isConnected&&save.getClientRects().length&&!save.disabled){
+      e.preventDefault();e.stopPropagation();if(!e.repeat)save.click();
+    }
+  }
+},true);
 function setHomeVisibility(project,active){
   if(!embeddedWorkspace||project!==homeProjectId)return;
   const returning=!homeActive&&active===true;
@@ -22149,12 +22178,12 @@ $('widget-undo').onclick=async()=>{
   }catch(error){if(context.session===session&&!widgetRequest)resetWidgetCopy(error.message)}
 };
 $('layout-editor').addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||
+  if(!homeActive||!connected||e.defaultPrevented||e.isComposing||e.keyCode===229||
      e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]'))return;
   if(widgetDrafts.key(e))return;
   if(e.key==='Escape'&&widgetRequest){e.preventDefault();e.stopPropagation();$('widget-cancel').click();return}
-  const remove=e.key==='Delete'&&!e.ctrlKey&&!e.metaKey;
-  if(e.altKey||e.shiftKey||(!remove&&(!(e.ctrlKey||e.metaKey)||e.code!=='KeyD')))return;
+  const remove=e.key==='Delete'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey;
+  if(!remove&&!editorKeys.matches('edit.duplicate',e))return;
   const view=[layoutPreviews.main,...layoutPreviews.others].find(p=>p.canvas.contains(e.target));
   let row=e.target.closest('[data-widget-row]');
   if(view){
@@ -22196,8 +22225,7 @@ async function saveCopies(undo=false,widget=null){
   }catch(error){notify(error.message)}
 }
 $('browse-list').addEventListener('keydown',event=>{
-  if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
-    !(event.ctrlKey||event.metaKey)||event.code!=='KeyD'||event.target.closest('input,textarea,select,[contenteditable=true]'))return;
+  if(!homeActive||!connected||!editorKeys.matches('edit.duplicate',event))return;
   const ids=[...finderSelection];
   if(!eligibleCopy(ids))return;
   event.preventDefault();event.stopPropagation();
@@ -26867,11 +26895,12 @@ const widgetDrafts=(()=>{
     $('layout-status').textContent=forward?'개인 초안 다시 실행':'개인 초안 실행 취소';
   }
   function key(e){
-    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.code!=='KeyZ'||!authorized||!connected||
+    const redo=editorKeys.matches('edit.redo',e);
+    if(!(redo||editorKeys.matches('edit.undo',e))||!authorized||!connected||!homeActive||
        !layoutState.pictureOwner||layoutState.loading||layoutState.gesture||widgetTreeDrag.active||
        tableGroup||widgetRequest||$('layout-editor').querySelector('dialog[open]'))return false;
     e.preventDefault();e.stopPropagation();
-    try{apply(e.shiftKey)}catch(error){$('layout-status').textContent=error.message}
+    if(!e.repeat)try{apply(redo)}catch(error){$('layout-status').textContent=error.message}
     return true;
   }
   return {connect,reset,receive,restore,safe,touch,contract,offered,checkBatch,acknowledge,key};
@@ -37111,7 +37140,7 @@ function setupSpaces(head){
   const strip=document.createElement('div');strip.id='space-strip';
   strip.innerHTML='<button id="space-parent" hidden>↰ 상위</button><nav id="space-tabs" aria-label="작업실"></nav>'+
     '<button id="space-new" title="하위 작업실 만들기" aria-label="하위 작업실 만들기">＋</button>'+
-    '<button id="space-rename" hidden>이름 변경</button><button id="find-placement" title="작업실 검색 · Ctrl+F로 본문 찾기">작업실 검색</button>';
+    '<button id="space-rename" hidden>이름 변경</button><button id="find-placement" title="작업실 검색">작업실 검색</button>';
   head.after(strip);workTabs.setup();deskCanvas.setup(strip);
   const modal=document.createElement('dialog');modal.id='space-editor';modal.setAttribute('aria-labelledby','space-label');
   modal.innerHTML='<form id="space-form"><strong id="space-label"></strong><label>이름 <input id="space-name" maxlength="80" autocomplete="off"></label>'+
@@ -37894,7 +37923,7 @@ const deskFind=(()=>{
     popup.onkeydown=e=>{
       e.stopPropagation();if(e.isComposing)return;
       if(e.key==='Escape'){e.preventDefault();cancelSearch();return}
-      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();input.select();return}
+      if(editorKeys.matches('edit.find',e)){e.preventDefault();input.select();return}
       if(e.target!==input)return;
       const items=choices();if(!items.length)return;
       if(current>=items.length)current=0;
@@ -37915,7 +37944,7 @@ const deskFind=(()=>{
     if(e.key==='F3'&&advance){
       e.preventDefault();advance(e.shiftKey?-1:1);return;
     }
-    if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='f'&&!$('workspace-surface').hidden){
+    if(editorKeys.matches('edit.find',e)&&!e.repeat&&!$('workspace-surface').hidden){
       e.preventDefault();
       const row=[...windows.values()].find(item=>item.blueprintUI&&item.card.contains(e.target));
       if(row&&row.pages?.current==='flow'&&row.blueprintUI.mode==='cells'){

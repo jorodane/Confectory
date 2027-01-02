@@ -6931,6 +6931,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             await next();
         });
         app.MapGet("/editor-language.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-language.js"),"text/javascript"));
+        app.MapGet("/editor-shortcuts.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-shortcuts.js"),"text/javascript"));
         app.MapGet("/helper-companion.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","helper-companion.js"),"text/javascript"));
         app.MapGet("/editor-guide.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-guide.js"),"text/javascript"));
         app.MapGet("/function-inputs.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","function-inputs.js"),"text/javascript"));

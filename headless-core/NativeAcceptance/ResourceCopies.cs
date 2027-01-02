@@ -25,7 +25,7 @@ sealed partial class Scenarios
             await p.Wait(selectedModel+"?.ready===true");
             string Inside(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
             if((await p.Eval(Inside("$('finder').hidden")))!.GetValue<bool>())await p.Click(Inside("$('finder-toggle')"));
-            await p.Click(Inside("[...$('finder-areas').querySelectorAll('button')].find(b=>b.textContent==='자료')"));
+            await p.Click(Inside("[...$('finder-areas').querySelectorAll('button')].find(b=>b.dataset.ui==='자료')"));
             await p.Wait(selectedModel+".resources!=null");return p;
         }
         async Task<string> Stage(Page p,string control,int revision)

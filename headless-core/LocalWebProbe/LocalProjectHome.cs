@@ -2128,7 +2128,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 // The invitation page imports these public UI assets from its origin.
                 // Do not delegate /home, arbitrary static paths or any API to this list.
                 bool script=HttpMethods.IsGet(context.Request.Method)&&
-                    context.Request.Path.Value is "/editor-language.js" or "/editor-guide.js" or "/function-inputs.js" or "/editor-vocabulary.json" or "/helper-companion.js" or "/rig-view.js"&&
+                    context.Request.Path.Value is "/editor-language.js" or "/editor-shortcuts.js" or "/editor-guide.js" or "/function-inputs.js" or "/editor-vocabulary.json" or "/helper-companion.js" or "/rig-view.js"&&
                     home.slots.Values.Any(s=>s.Project.LanEnabled&&s.State?.LanAvailable==true);
                 if(!script&&(!route.Success||!home.slots.TryGetValue(route.Groups[1].Value,out var slot)||
                     !slot.Project.LanEnabled||slot.State?.LanAvailable!=true))
@@ -2175,6 +2175,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         NativeElementViewBundle.Map(app);
         app.MapPost("/home/launch",(HttpContext c,LaunchRequest request)=>home.RedeemLaunch(c,request));
         app.MapGet("/editor-language.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-language.js"),"text/javascript"));
+        app.MapGet("/editor-shortcuts.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-shortcuts.js"),"text/javascript"));
         app.MapGet("/helper-companion.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","helper-companion.js"),"text/javascript"));
         app.MapGet("/editor-guide.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-guide.js"),"text/javascript"));
         app.MapGet("/function-inputs.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","function-inputs.js"),"text/javascript"));
@@ -2305,6 +2306,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapGet("/home/scene-experiment",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&
             slot.State is { } state&&slot.Project.Experiment is { } settings?Results.Json(state.HomeSceneCatalog(settings)):Results.NotFound()));
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request,preferences:request.PlayerWindow?home.ViewScope(c,request.Id):null)));
+        app.MapPost("/home/shortcuts",(HttpContext c,ShortcutRequest request)=>home.Access(c,()=>home.Shortcuts(c,request)));
         app.MapPost("/home/run-presets",(HttpContext c,RunPresets.Request request)=>home.Access(c,()=>RunPresets.Access(home.ViewScope(c,request.Project),request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
         app.MapPost("/home/stage",(HttpContext c,StageRequest request)=>home.Access(c,()=>home.StageControl(request)));
