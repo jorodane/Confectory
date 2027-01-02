@@ -2209,7 +2209,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     viewTargets=target.FieldId==NativeViewSettings.TargetField,compositionModules=target.FieldId==NativeViewComposition.ModuleField?catalog.ViewSettings.CompositionModules(session.Role.Read.Contains):null,previousValue=target.FieldId==NativeViewComposition.Field?catalog.ViewSettings.PreviousComposition(target.ObjectId):null,graph=(object?)null};
             }
             if(field.Type==ObjectCreationSpec.Type&&creation is not null)
-                return (object)new {journal.Get(target).Version,journal.Get(target).Value,field.Type,canWrite=(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id))&&semantic?.TypedTransfer?.Destination(input.Id) is null&&field.Writable,graph=(object?)null,managedPacks=creation.ManagedOwners()};
+                return (object)new {journal.Get(target).Version,journal.Get(target).Value,field.Type,canWrite=(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id))&&semantic?.TypedTransfer?.Destination(input.Id) is null&&field.Writable,graph=(object?)null,managedPacks=creation.ManagedOwners(),
+                    stateOwner=WidgetOwner(session.Role)&&functions?.CanDeclareState==true&&functions.GameWidgets==Widgets&&
+                        functions.HasWidgetScope(journal,t=>McpTargetVisible(session.Role,t))?functions.NewStateSpec():null,
+                    revision=journal.Revision};
             var saved=kinds?.IsMemberTarget(target)==true?kinds.Value(target.ObjectId,journal):contracts?.IsVirtual(target)==true?contracts.VirtualValue(target,journal):target.FieldId==ContractAuthoring.Fields&&contracts?.IsInfo(target.ObjectId)==true?contracts.InfoProjection(target.ObjectId,journal):journal.Get(target);
             if(RigAssetCatalog.IsType(field.Type)){
                 var pair=rigAssets?.Pair(target.ObjectId)??rigAssets?.Primary;
@@ -4190,7 +4193,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(functions?.IsButtonMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-button")return Results.StatusCode(403);
         if(functions?.IsScreenMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-screen"&&
             (review!=null||!functions.CanAddScreen||!WidgetOwner(author.Role)))return Results.StatusCode(403);
-        if(functions?.IsStateMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-state")return Results.StatusCode(403);
+        if(functions?.IsStateMarker(target)==true&&review?.Proposal.Native?.Kind!="widget-state"&&
+            (review!=null||!functions.CanDeclareState||!WidgetOwner(author.Role)))return Results.StatusCode(403);
         if(semantic?.BundleChild(target) is not null&&review?.Proposal.Native?.Kind!="declaration-group")
             return Results.Conflict(new{error="Complete reviewed native declaration bundle required"});
         var affected=review?.Proposal.Native?.Affected??(review?.Proposal.Group is not null?
@@ -4964,7 +4968,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(first.Target==target&&prior.Author==author.Role.Name&&prior.WorkerOrigin is null&&
                 functions?.IsRewire(target)==true&&FunctionCreation.PortReceipt(stored,first.Value))
                 stored=first.Value;
-            if(functions?.IsScreenMarker(target)==true&&prior.WorkerOrigin==null&&input.LinearRevision!=prior.Revision-1)
+            if((functions?.IsScreenMarker(target)==true||functions?.IsStateMarker(target)==true)&&prior.WorkerOrigin==null&&input.LinearRevision!=prior.Revision-1)
                 return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
             if(functions?.UsesExistingAction(prior)==true&&prior.WorkerOrigin==null){
                 if(input.LinearRevision!=prior.Revision-1||
@@ -5157,19 +5161,23 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             {Cancel(p);return Results.Conflict(new{error="확정 리비전이나 함수 계약이 달라졌습니다. 화면 초안을 유지했습니다."});}
             initialView=plan.Changes;stored=initialView[0].Value;
         }
-        if(functions?.IsScreenMarker(target)==true&&p.WorkerReview==null){
-            // The same placement plan checks declared call sites, visibility,
-            // state types and keys for owner edits and reviewed helper proposals.
-            McpNativePlan? screen=null;
-            if(functions.CanAddScreen&&WidgetOwner(author.Role)&&input.LinearRevision==journal.Revision){
+        if(functions!=null&&p.WorkerReview==null&&(functions.IsScreenMarker(target)||functions.IsStateMarker(target))){
+            // The owner and an approved worker must produce exactly the same
+            // declaration and value rows. A proposal contains no draft values.
+            bool state=functions.IsStateMarker(target);
+            McpNativePlan? declaration=null;
+            if((state?functions.CanDeclareState:functions.CanAddScreen)&&WidgetOwner(author.Role)&&input.LinearRevision==journal.Revision){
                 try{
-                    if(stored.Deserialize<FunctionCreation.ScreenDefinition>() is {Root:not null,Id:not null,Title:not null,Buttons:not null} page&&
-                        JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(page)))
-                        screen=NativeEditPlan("widget-screen",target,stored,author.Role);
+                    bool exact=state?
+                        stored.Deserialize<FunctionCreation.StateDefinition>() is {Root:not null,Id:not null,Label:not null,Type:not null} slot&&
+                        slot.Initial.ValueKind!=JsonValueKind.Undefined&&JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(slot)):
+                        stored.Deserialize<FunctionCreation.ScreenDefinition>() is {Root:not null,Id:not null,Title:not null,Buttons:not null} page&&
+                        JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(page));
+                    if(exact)declaration=NativeEditPlan(state?"widget-state":"widget-screen",target,stored,author.Role);
                 }catch(JsonException){}
             }
-            if(screen==null){Cancel(p);return Results.Conflict(new{error="화면 이름, 연결 또는 확정 리비전을 확인하세요. 초안을 유지했습니다."});}
-            initialView=screen.Changes;
+            if(declaration==null){Cancel(p);return Results.Conflict(new{error="이름, 값 타입, 연결 또는 확정 리비전을 확인하세요. 초안을 유지했습니다."});}
+            initialView=declaration.Changes;
         }
         var planned=initialView??(p.WorkerReview?.Proposal.Native is {Adoption:not null} migration?
             (JsonElement.DeepEquals(stored,migration.Changes[0].Value)&&NativeReviewActive(p.WorkerReview)?migration.Changes:null):
@@ -5579,7 +5587,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,revision=commit.Revision,participant=author.Role.Name};
             }
-            else if(functions?.IsScreenMarker(target)==true||p.WorkerReview?.Proposal.Native is {Kind:"widget-button" or "widget-state"}){
+            else if(functions?.IsScreenMarker(target)==true||functions?.IsStateMarker(target)==true||p.WorkerReview?.Proposal.Native is {Kind:"widget-button"}){
                 PublishGameWidgets();
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,createdId=p.WorkerReview?.Proposal.Native?.Subject??planned[1].Target.ObjectId,revision=commit.Revision,participant=author.Role.Name};

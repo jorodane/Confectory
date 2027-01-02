@@ -6740,6 +6740,9 @@ function validCreationName(name){return /^[A-Z][a-z0-9]{0,31}$/.test(name)}
 function objectDraft(field){
   const form=field.objectForm;
   const mode=form.mode?.value||'pair';
+  if(mode==='runtime-state'){
+    try{return runtimeStateDraft(form)}catch{return null}
+  }
   const importedPresence=['delete-object','restore-object'].includes(mode)&&form.definition?.addOnly&&form.definition?.deletable?.includes(form.name.value);
   if(!importedPresence&&!['field','remove','restore','rename'].includes(mode)&&!validCreationName(form.name.value))return null;
   if(form.pair){
@@ -6795,6 +6798,7 @@ function projectOwnedFixed(form){
 }
 function objectTarget(field){
   const form=field.objectForm,mode=form.mode?.value||'pair';
+  if(mode==='runtime-state')return '$widget-state-v1:'+form.name.value;
   if(!form.pair)return 'object:create:'+form.name.value;
   const schema=form.schemaName.value,owner=projectOwnedFixed(form)?'':schema.includes('/')?schema.split('/')[0]+'/':'';
   if(mode==='reuse')return 'reuse:create:'+schema+':'+owner+form.name.value;
@@ -6808,7 +6812,7 @@ function evolutionTarget(target){return target?.startsWith('reuse:create:')||sch
 function creationTarget(target){return target?.startsWith('object:create:')||target?.startsWith('pair:create:')||evolutionTarget(target)}
 function objectOverlap(field,target){
   const local=objectTarget(field);
-  if(!field.objectForm.pair)return local===target;
+  if(!field.objectForm.pair||local.startsWith('$widget-state-v1:'))return local===target;
   if(!creationTarget(target))return false;
   const parts=value=>value.split(':').slice(2);
   const [schema,name]=parts(local),[otherSchema,otherName]=parts(target);
@@ -6820,20 +6824,27 @@ function configureObjectForm(form,row){
   if(!form.pair)return;
   const mode=form.mode.value,definition=row.schemas?.get(form.schemaName.value);
   if(form.pack)form.pack.parentElement.hidden=mode!=='pair'||form.pack.options.length===1;
+  const runtime=mode==='runtime-state';
+  form.schemaName.parentElement.hidden=runtime;
+  if(form.runtime)form.runtime.host.hidden=!runtime;
   const language=mode==='reuse'&&definition?.fixed&&definition.id.startsWith('Confectory.Language::');
-  form.name.parentElement.firstChild.nodeValue=language?'프로젝트 선언 ID · 저장 후 고정':'새 객체 이름';
-  form.definition=definition||null;
+  form.name.parentElement.firstChild.nodeValue=runtime?'선언 ID · 영문 대문자로 시작':language?'프로젝트 선언 ID · 저장 후 고정':'새 객체 이름';
+  form.definition=runtime?null:definition||null;
   form.schemaVersion=definition?.version??0;
   form.reuse.replaceChildren();form.values.clear();
   const lifecycle=mode==='remove'||mode==='restore'||mode==='rename',objectLifecycle=mode==='delete-object'||mode==='restore-object';
   form.name.parentElement.hidden=['field','remove','restore','rename'].includes(mode);
   form.rows.forEach((part,index)=>{
-    part.group.hidden=objectLifecycle||mode==='reuse'||['field','remove','restore'].includes(mode)&&index!==0||mode==='rename'&&index>1;
+    part.group.hidden=runtime||objectLifecycle||mode==='reuse'||['field','remove','restore'].includes(mode)&&index!==0||mode==='rename'&&index>1;
     part.name.parentElement.firstChild.nodeValue=mode==='rename'?(index===0?'기존 필드 이름':'변경할 필드 이름'):'필드 '+(index+1)+' 이름';
     part.type.parentElement.hidden=part.value.parentElement.hidden=lifecycle;
     for(const option of part.type.options)option.disabled=mode==='field'&&row.fields.get('object:new')?.homeCreation
       ?!homeFieldTypes.has(option.value):mode!=='pair'&&(option.value.endsWith('[]')||option.value.startsWith('native:'));
   });
+  if(runtime){
+    form.schemaStatus.textContent='프로젝트의 독립 상태입니다. 호출에서 연결한 곳만 값을 공유합니다.';
+    return;
+  }
   if(mode==='reuse'&&definition){
     for(const [name,type] of Object.entries(definition.fields)){
       let control=document.createElement(type==='bool'?'select':(type.startsWith('fixed:')||type.startsWith('native:'))?'textarea':'input');
@@ -8777,6 +8788,40 @@ function callExecution(body,fn,original){
   };
 }
 
+function stateInput(parent,type){
+  const editor=FunctionInputs.create({type,name:'초깃값'},{initial:type.endsWith('[]')?[]:type==='int'?0:type==='bool'?false:''});
+  if(type.endsWith('[]'))parent.append(editor.input);
+  else{
+    const label=document.createElement('label');label.style.display='block';label.append('초깃값',editor.input);parent.append(label);
+  }
+  return editor;
+}
+// The object form can predate the first UI. Refresh its offer when the
+// declaration is opened, without replacing another in-progress draft.
+function runtimeStateForm(form,offer){
+  if(!form?.pair||!offer||form.runtime)return;
+  const host=document.createElement('div'),label=document.createElement('input'),type=document.createElement('select'),
+    initial=document.createElement('div');
+  host.hidden=true;label.maxLength=32;label.dataset.part='state-label';type.dataset.part='state-type';
+  appendPrimitiveTypes(type);
+  for(const option of [...type.options])if(!offer.types.includes(option.value))option.remove();
+  for(const [caption,input] of [['표시 이름',label],['상태 타입',type]]){
+    const line=document.createElement('label');line.append(caption,input);host.append(line);
+  }
+  host.append(initial);form.reuse.after(host);
+  form.mode.append(new Option('독립 실행 상태','runtime-state'));
+  const state=form.runtime={host,label,type,root:offer.root,reset(){
+    label.value='';type.selectedIndex=0;type.onchange();
+  }};
+  type.onchange=()=>{initial.replaceChildren();state.editor=stateInput(initial,type.value);state.editor.input.dataset.part='state-initial'};
+  state.reset();
+}
+function runtimeStateDraft(form){
+  const {root,label,type,editor}=form.runtime;
+  const id=form.name.value;
+  if(!validCreationName(id))throw Error('선언 ID는 영문 대문자로 시작하고 소문자와 숫자를 포함해 최대 32자입니다.');
+  return {Root:root,Id:id,Label:label.value.trim()||id,Type:type.value,Initial:editor.read()};
+}
 function firstViewPins(host,form,notify){
   const box=document.createElement('fieldset'),slots=[],stateRows=document.createElement('div');
   box.className='first-view-pins';host.append(box);box.hidden=true;
@@ -8792,22 +8837,19 @@ function firstViewPins(host,form,notify){
   stateType.dataset.part='view-type';
   row(first,'상태 변수',form.state);
   const initial=document.createElement('div');first.append(initial);
-  function seed(parent,type){
-    const editor=FunctionInputs.create({type,name:'초깃값'},{initial:type.endsWith('[]')?[]:type==='int'?0:type==='bool'?false:''});
-    if(type.endsWith('[]'))parent.append(editor.input);
-    else row(parent,'초깃값',editor.input);
-    return editor;
-  }
   let primary;
   function resetPrimary(){
-    initial.replaceChildren();primary=seed(initial,stateType.value);
+    initial.replaceChildren();primary=stateInput(initial,stateType.value);
     primary.input.dataset.part='view-initial';
   }
   stateType.onchange=()=>{resetPrimary();refresh();notify()};
   const addState=row(first,'상태 추가',document.createElement('select'));
   addState.append(new Option('타입 선택',''));
   first.append(stateRows);
-  const localStates=()=>spec?.root?spec.states:[{id:form.state.value,type:stateType.value},...slots.map(s=>({id:s.name.value,type:s.type}))]
+  form.identifier.addEventListener('input',refresh);
+  const localStates=()=>spec?.root?[
+    ...(validCreationName(form.identifier.value)?[{id:spec.ownerPrefix+form.identifier.value,type:stateType.value,name:form.identifier.value+' · 이 화면'}]:[]),
+    ...spec.states]:[{id:form.state.value,type:stateType.value},...slots.map(s=>({id:s.name.value,type:s.type}))]
     .filter(s=>validCreationName(s.id)).map(s=>({...s,name:s.id})).concat(spec?.states||[]);
   let spec,actions=[];
   function refresh(){
@@ -8823,7 +8865,7 @@ function firstViewPins(host,form,notify){
     addState.value='';
     const group=document.createElement('fieldset');stateRows.append(group);
     const name=row(group,'상태 이름 · '+type,document.createElement('input'));
-    const editor=seed(group,type);
+    const editor=stateInput(group,type);
     const slot={name,type,editor};slots.push(slot);
     name.oninput=refresh;
     group.append(button('−',()=>{slots.splice(slots.indexOf(slot),1);group.remove();refresh();notify()}));
@@ -8919,7 +8961,7 @@ function firstViewPins(host,form,notify){
   box.append(more,append);
   return {box,update(next){
       spec=next;
-      for(const control of [stateType,form.state,addState])control.closest('label').hidden=!!spec?.root;
+      for(const control of [form.state,addState])control.closest('label').hidden=!!spec?.root;
       stateRows.hidden=!!spec?.root;
       const types=spec?.stateTypes||[],old=stateType.value;
       stateType.replaceChildren(...types.map(t=>new Option(t,t)));
@@ -8945,7 +8987,7 @@ function firstViewPins(host,form,notify){
       if(!ids.every(validCreationName)||new Set(ids).size!==ids.length)throw Error('서로 다른 이름을 사용하세요. 첫 글자는 영문 대문자, 이후에는 소문자와 숫자를 사용합니다.');
       if(!primary||!spec.stateTypes.includes(stateType.value))throw Error('상태 타입을 확인하세요.');
       if(new Set(selected.map(a=>a.button.Key)).size!==selected.length)throw Error('서로 다른 입력을 선택하세요.');
-      if(spec.root)return {Root:spec.root,Id:Screen,Title:Screen,Initial:primary.read(),
+      if(spec.root)return {Root:spec.root,Id:Screen,Title:Screen,Type:stateType.value,Initial:primary.read(),
         Buttons:selected.map(({button:b,call})=>({Id:b.Id,Key:b.Key,Label:b.Label,Function:null,Binding:call}))};
       const States=slots.map(s=>({Root:spec.entry,Id:s.name.value,Label:s.name.value,Type:s.type,Initial:s.editor.read()}));
       return {Entry:spec.entry,Screen,State,Initial:primary.read(),Type:stateType.value,Widget:true,
@@ -8962,7 +9004,7 @@ function pinDestinationSearch(label,filter){
 function callStateOptions(select,spec,type){
   select.append(new Option('선택하세요',''));
   for(const s of spec.states.filter(s=>s.type===type))
-    select.append(new Option(spec.local?s.name:s.name+' · 확정 초기값 '+JSON.stringify(s.initial)+' · '+s.id,s.id));
+    select.append(new Option(spec.local?(spec.states.some(x=>x!==s&&x.name===s.name)?s.name+' · '+shortName(s.id):s.name):s.name+' · 확정 초기값 '+JSON.stringify(s.initial)+' · '+s.id,s.id));
 }
 // The individual pin and the complete binding dialog edit the same typed
 // argument. In particular, interval constraints apply at both entry points.
@@ -9716,7 +9758,7 @@ function clean(field){
   }else if(field.type==='object-create'){
     field.objectForm.name.value='';
     if(field.objectForm.pair){
-      field.objectForm.mode.value='pair';
+      field.objectForm.mode.value='pair';field.objectForm.runtime?.reset();
       field.objectForm.schemaName.value='';if(field.objectForm.pack)field.objectForm.pack.value='';
       for(const row of field.objectForm.rows){row.name.value='';row.type.value='int';row.value.value='0'}
       configureObjectForm(field.objectForm,field.row);
@@ -10017,6 +10059,7 @@ function addField(row,name,saved){
       const pack=document.createElement('select');pack.dataset.part='object-pack';pack.append(new Option('ProjectPack (기본)',''));
       for(const ns of saved.managedPacks||[])pack.append(new Option(ns,ns));add('소유 팩 (새 스키마/객체)',pack);pack.parentElement.hidden=pack.options.length===1;
       objectForm={name,pair,schemaName,rows,mode,values,reuse,schemaStatus,choices,pack};
+      runtimeStateForm(objectForm,saved.stateOwner);
       mode.oninput=schemaName.oninput=()=>configureObjectForm(objectForm,row);
       refreshSchemaChoices(objectForm,row);
     }else for(const [key,type] of Object.entries(saved.value.fields)){
@@ -18482,12 +18525,16 @@ async function openMembership(){
 }
 $('layout-membership').onclick=openMembership;
 $('layout-linear').onclick=()=>editComposition(null);
+function pendingStateClaim(id,field){
+  return field.startsWith('$widget-state-v1:')?dirtyClaims.get(id.split('::')[0]+'::Widget__State___'+field.slice('$widget-state-v1:'.length)):null;
+}
 function nativeMcpLocalConflict(review){
   if(review.nativeKind==='widget-presence'&&membershipConflict(review.deltas[0]?.after?.Id))return true;
   const scope=[...review.targets,...review.basis,...review.affected];
   if(review.nativeKind==='remove-group'&&semanticGroupDirty(review.targets))return true;
   for(const t of scope){
     if(t.field==='$declaration'&&dirtyClaims.get(t.id)?.size)return true;
+    if(review.review&&pendingStateClaim(t.id,t.field)?.size)return true;
     if(t.field==='$schema-state'&&dirtySchemaUses.get(t.id)?.size)return true;
     if((t.field==='$semantic-presence'||t.field.startsWith('$typed-pack:'))&&(dirtyObjects.get(t.id)?.size||dirtySemanticRefs.get(t.id)?.size||dirtySchemaUses.get(t.id)?.size))return true;
     const row=documents.get(t.id),field=row?.fields.get(t.field);
@@ -18656,7 +18703,7 @@ async function submitWorkerGroup(group){
         saved.changes.some((c,i)=>c.target.objectId!==deltas[i].target||c.target.fieldId!==deltas[i].field||
           c.baseVersion!==deltas[i].version||JSON.stringify(c.value)!==JSON.stringify(deltas[i].after))))throw Error('확정 구조 결과 확인 필요');
       if(saved.createdId)addCatalogObject(saved.createdId);
-      const placed=workerGroup===group&&(['game-panel','widget-screen'].includes(group.review.nativeKind)||group.chainStatus?.closest('dialog')?.open)&&group.placed;
+      const placed=workerGroup===group&&(['game-panel','widget-screen','widget-state'].includes(group.review.nativeKind)||group.chainStatus?.closest('dialog')?.open)&&group.placed;
       endWorkerGroup(group,'구조 확정 r'+saved.revision,saved.revision);
       if(placed)void placed(saved);
       return;
@@ -18799,6 +18846,23 @@ async function propose(field,negotiation=null,afterSave=null,replacePicture=unde
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
   if(!connected||checkpointStarting||restoringDrafts||field.row.reloading||field.pending||field.incoming||field.workerGroupLock||!field.dirty||!available(field)||checkpointStale(field))return;
+  if(field.objectForm?.mode?.value==='runtime-state'){
+    if(workerGroup||tableGroup)return;
+    const form=field.objectForm,owner=session;
+    try{
+      const draft=runtimeStateDraft(form),stamp=JSON.stringify(draft);
+      const current=()=>session===owner&&connected&&canWrite&&documents.get(field.row.id)?.fields.get(field.name)===field&&
+        form.mode.value==='runtime-state'&&field.canWrite&&!field.incoming&&!field.pending&&available(field)&&JSON.stringify(objectDraft(field))===stamp;
+      const spec=(await readSnapshot(field.row.id)).fields[field.name];
+      if(!current()||workerGroup||tableGroup)return;
+      if(!spec?.canWrite||spec.stateOwner?.root!==draft.Root||!spec.stateOwner.types.includes(draft.Type))
+        throw Error('상태 선언 권한 또는 사용할 수 있는 타입을 다시 확인하세요.');
+      return saveOwnerFunction('widget-state',{id:draft.Root,field:objectTarget(field),version:0},draft,spec.revision,field.state,current,()=>{
+        if(!current())return;
+        clean(field);renderAffected(field);field.state.textContent='독립 상태를 저장했습니다.';
+      });
+    }catch(error){field.state.textContent=error.message;return}
+  }
   if(field.type==='view-create'&&field.viewForm.mode.value==='screen'){
     const form=field.viewForm,spec=field.screenSpec,definition=spec?.firstView;
     if(!definition||workerGroup||tableGroup){field.state.textContent='확정된 기능과 편집 상태를 확인하세요.';return}
@@ -22261,6 +22325,11 @@ async function declarationField(id,name,valid){
   await openObject(id,true);
   if(!current())return;
   const field=documents.get(id)?.fields.get(name);
+  if(field?.objectForm?.pair&&!field.objectForm.runtime){
+    const snapshot=await readSnapshot(id);
+    if(!current()||documents.get(id)?.fields.get(name)!==field)return;
+    runtimeStateForm(field.objectForm,snapshot.fields[name]?.stateOwner);
+  }
   if(field?.canWrite&&!field.row.deleted&&!field.row.reloading&&!field.input.disabled&&available(field))return field;
 }
 function showDeclaration(field){
@@ -22638,6 +22707,7 @@ function declarationDraftClaims(field){
   if(field.type==='function-create'){const f=field.functionForm;return f.name.value?[(f.pack?.value?f.pack.value+'::':ns)+f.name.value]:[];}
   if(field.type==='object-create'&&field.objectForm?.pair){
     const form=field.objectForm,mode=form.mode.value;
+    if(mode==='runtime-state'&&form.name.value)return [form.runtime.root.split('::')[0]+'::Widget__State___'+form.name.value];
     if(mode==='pair')return [form.schemaName.value,form.name.value].filter(Boolean).map(name=>(form.pack?.value?form.pack.value+'::':ns)+name);
     if(mode==='reuse')return form.name.value?[(form.schemaName.value.includes('/')&&!(projectOwnedFixed(form))?form.schemaName.value.split('/')[0]+'::':ns)+form.name.value]:[];
   }
@@ -22655,6 +22725,9 @@ function aliasTargets(targets){
 }
 function handleProposal(event){
   if(!event.vote)return;
+  if(pendingStateClaim(event.id,event.field)?.size){
+    autoVote(event,false);status('같은 독립 상태 선언에 반박했습니다. 개인 초안은 유지됩니다.');return;
+  }
   const wireAffected=event.affected||[{id:event.id,field:event.field,version:event.version}];
   const affected=aliasTargets(wireAffected);
   // A membership change can invalidate a local child even while the

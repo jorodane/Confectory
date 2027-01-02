@@ -276,6 +276,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     // Generated controls reserve their stable one-based indices (including
     // archived controls). Decorations must not take a future input's ID.
     internal int FirstDecorationId {get;init;}=1;
+    internal bool FitsNewDocument(int controls)=>ids.Count+1+controls<=64&&ids.Values.Count(kind=>kind==Panel)<32;
     internal bool DocumentAuthoring {get;init;}
     internal bool NestedOnly=>IOEnabled&&DocumentAuthoring;
     internal FunctionCreation? Game {get;set;}

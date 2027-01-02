@@ -153,7 +153,7 @@ internal sealed partial class TargetCollaborationProbe
                     value.Deserialize<FunctionCreation.ScreenDefinition>() is not {} page||
                     functions.ScreenPlan(page,journal.Contains,journal.Get) is not {} rows||rows[0].Target!=target||
                     rows.Skip(1).Any(c=>CatalogContains(c.Target.ObjectId))||!MayWrite(author,target)||
-                    page.Buttons.Any(b=>b.Binding is {} call?!functions.CanRoute(call,t=>McpTargetVisible(role,t)):
+                    page.Buttons.Any(b=>b.Binding is {} call?!functions.CanRoute(call,t=>McpTargetVisible(role,t),declaring:page):
                         !functions.VisibleScreenFunction(b.Function!,t=>McpTargetVisible(role,t))))return null;
                 changes=rows;targets=[BasisOf(rows[0])];basis=Basis(target);affected=Affected(target);
                 subject=rows[1].Target.ObjectId;break;

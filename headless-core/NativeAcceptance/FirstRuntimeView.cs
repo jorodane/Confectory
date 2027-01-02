@@ -16,7 +16,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false,bool actors=false,bool empty=false)
     {
-        int finalRevision=empty?7:actors?26:io?17:pictures?17:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=empty?15:actors?26:io?17:pictures?17:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -247,6 +247,36 @@ sealed partial class Scenarios
                 var destination=widget["screens"]!.AsArray().Single(s=>s!["id"].S()!=root)!["id"].S();
                 await Review(await client.Tool("workspace_stage_button",add with{revision=6,id="Open",label="Open",key="KeyA",y=160,
                     binding=new JsonObject{["$ref"]=destination,["navigate"]=true}}),7);
+                // Identical display titles must not alias values. The ninth
+                // document wires its own instance during creation.
+                string[] types=["int[]","bool[]","string[]","string","int","bool","int"];
+                object[] seeds=[new[]{1,2},new[]{false,true},new[]{"a","a"},"first",3,true,4];
+                string prefix=current["addScreen"]!["ownerPrefix"].S();
+                for(int i=0;i<types.Length;i++){
+                    var own=action.DeepClone().AsObject();
+                    own["arguments"]![0]!["source"]=prefix+"Board"+i;
+                    own["result"]=prefix+"Board"+i;
+                    var create=new{scopeId,projectId,revision=7+i,root,id="Board"+i,title="Leaf",type=types[i],initial=seeds[i],
+                        buttons=i==6?new object[]{new{id="Grow",label="Grow",key="KeyB",binding=own}}:Array.Empty<object>()};
+                    if(i==0)await client.Tool("workspace_stage_screen",create with{initial="wrong"},true);
+                    await Review(await client.Tool("workspace_stage_screen",create),8+i);
+                }
+                var expanded=(await List())["widget"]!;
+                That(expanded["screens"]!.AsArray().Count==9&&expanded["states"]!.AsArray().Count==8,"Missing typed screen");
+                await ReviewPanel(p,false);
+                var before=await Build();
+                await ReviewPanel(p,true);
+                var arrayId=prefix+"Board0";
+                var initial=await client.Tool("workspace_read",new{scopeId,projectId,id=arrayId,field="Initial"});
+                That(initial["revision"].I()==14&&initial["proposalKind"].S()=="collection"&&
+                    initial["collection"]!["items"]!.AsArray().Count==2,"Missing typed collection");
+                var edit=new{id=arrayId,field="Initial",version=initial["version"].I(),value=new[]{0,0,20,20}};
+                await client.Tool("workspace_stage",new{scopeId,projectId,changes=new[]{edit with{version=edit.version+1}}},true);
+                await Review(await client.Tool("workspace_stage",new{scopeId,projectId,changes=new[]{edit}}),15,false);
+                var after=await Build();var timing=host.ViewBuildTiming().Last();
+                That(before.Length>0&&before.SequenceEqual(after)&&timing["compiled"].I()==0&&timing["calls"]!=null&&
+                    (timing["calls"]!["link"]?.GetValue<int>()??0)==0,"Array initial edit rebuilt code");
+                Console.WriteLine("SCREEN nine documents, unchanged DLLs "+before.Length+" compiled 0 link 0");
                 Console.WriteLine("EMPTY two documents, no implicit states or buttons, approved late binding and membership");
             }else if(io){
                 await WireIO(p,client,scopeId,source,store,widget,Review,Build,actors);

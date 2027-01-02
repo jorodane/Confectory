@@ -253,8 +253,9 @@ internal sealed partial class FunctionCreation
         }
         return new(f.Name,destination,inputs.ToArray(),enabled,after,destinations.ToArray(),asynchronous,cancelAfter,cancelOnRepeat);
     }
-    internal bool CanRoute(JsonElement value,Func<RevisionTarget,bool> visible,bool media=false)=>
-        Navigation(value) is {} screen?visible(new(screen,"DocumentTitle")):IsManagedCall(value)==media&&ResolveCall(value)!=null&&VisibleArguments(value,visible)&&
+    internal bool CanRoute(JsonElement value,Func<RevisionTarget,bool> visible,bool media=false,ScreenDefinition? declaring=null)=>
+        Navigation(value) is {} screen?visible(new(screen,"DocumentTitle")):IsManagedCall(value)==media&&
+        ResolveCall(value,variable:declaring==null?StateName:(id,type)=>ScreenVariable(declaring,id,type))!=null&&VisibleArguments(value,visible)&&
         new[]{"next","nextElse","onFault","onCanceled"}.All(port=>StringAt(value,port) is not {} to||visible(new(to,"DocumentTitle")))&&CanUseFunction(StringAt(value,"$ref")!,visible);
 
     object[] CallOptions(Func<RevisionTarget,bool> visible,Func<RevisionTarget,bool> siteVisible)=>widgetFunctions.Where(pair=>!frameFunctions.ContainsKey(pair.Key)&&!pair.Value.Signature.Args.Any(a=>a.IsOut))

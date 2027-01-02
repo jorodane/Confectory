@@ -425,9 +425,9 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                     ["y"]=new JsonObject{["type"]="integer",["minimum"]=64,["maximum"]=264},
                     ["binding"]=new JsonObject{["type"]="object",["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("$ref","signature","arguments","result")},new JsonObject{["required"]=new JsonArray("$ref","navigate")})}},
                     "revision","screen","id","label","key","y","binding"));
-            list.Add(Descriptor("workspace_stage_screen","Propose another independent Widget document using widget.addScreen. Use buttons:[] without initial for an empty UI if zero is listed, otherwise provide initial and a listed button count with distinct keys. For each supply either function (listed unary int ID), or binding as in workspace_stage_button including named outputs where declared. Only confirmed state and screen IDs.",
+            list.Add(Descriptor("workspace_stage_screen","Propose a document using widget.addScreen. Use a listed button count with distinct keys. For a blank UI omit type and initial and use buttons:[]. For state provide type from stateTypes and matching initial (legacy buttons default to int). Use function (listed unary int) or binding as in workspace_stage_button. Only confirmed IDs except this declaration's own state (ownerPrefix + id).",
                 new(){["revision"]=Revision(),["root"]=String(512),["id"]=String(32),["title"]=String(60),
-                    ["initial"]=new JsonObject{["type"]="integer",["minimum"]=int.MinValue,["maximum"]=int.MaxValue},
+                    ["type"]=Choice(FunctionCreation.StateTypes),["initial"]=new JsonObject(),
                     ["buttons"]=new JsonObject{["type"]="array",["minItems"]=0,["maxItems"]=FunctionCreation.InitialCapacity,["items"]=new JsonObject{
                         ["type"]="object",["properties"]=new JsonObject{["id"]=String(32),["label"]=String(32),["key"]=String(64),["function"]=String(512),
                             ["binding"]=new JsonObject{["type"]="object",["oneOf"]=new JsonArray(new JsonObject{["required"]=new JsonArray("$ref","signature","arguments","result")},new JsonObject{["required"]=new JsonArray("$ref","navigate")})}},
@@ -825,8 +825,10 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                             JsonSerializer.SerializeToElement(args["binding"])),revision);
                     }
                     else if(name=="workspace_stage_screen"){
-                        Shape(args,"scopeId","projectId","revision","root","id","title","initial","buttons");
-                        if(args["buttons"] is not JsonArray {Count:<=FunctionCreation.InitialCapacity} items||(items.Count==0)==args.ContainsKey("initial"))throw new InvalidDataException();
+                        Shape(args,"scopeId","projectId","revision","root","id","title","type","initial","buttons");
+                        if(args["buttons"] is not JsonArray {Count:<=FunctionCreation.InitialCapacity} items||
+                           (items.Count!=0||args.ContainsKey("type"))!=(args["initial"]!=null)||
+                           args.ContainsKey("initial")&&args["initial"]==null)throw new InvalidDataException();
                         var controls=items.Select(item=>{
                             if(item is not JsonObject b)throw new InvalidDataException();
                             Shape(b,"id","label","key","function","binding");
@@ -836,7 +838,8 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                                 typed?null:Text(b,"function"),typed?JsonSerializer.SerializeToElement(b["binding"]):null);
                         }).ToArray();
                         proposal=current.State.McpScreen(new(Text(args,"root"),Text(args,"id",32),Text(args,"title",60),
-                            items.Count==0?null:args["initial"]?.GetValue<int>()??throw new InvalidDataException(),controls),revision);
+                            args["initial"]==null?null:JsonSerializer.SerializeToElement(args["initial"]),controls,
+                            args.ContainsKey("type")?Text(args,"type",8):null),revision);
                     }
                     else if(name=="workspace_stage_state"){
                         Shape(args,"scopeId","projectId","revision","root","id","label","type","initial");

@@ -8,7 +8,8 @@ internal sealed partial class FunctionCreation
     // shared by every root. Never duplicate the viewport.
     internal sealed record ScreenButton(string Id,string Label,string Key,string? Function,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JsonElement? Binding=null);
-    internal sealed record ScreenDefinition(string Root,string Id,string Title,int? Initial,ScreenButton[] Buttons);
+    internal sealed record ScreenDefinition(string Root,string Id,string Title,JsonElement? Initial,ScreenButton[] Buttons,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Type=null);
     readonly List<Panel> pages=[];
     // Only seed an Action from a receipt at creation. Later edits live in the journal.
     readonly Dictionary<string,ScreenDefinition> screenDeclarations=new(StringComparer.Ordinal);
@@ -24,19 +25,27 @@ internal sealed partial class FunctionCreation
         s.Skip(1).All(c=>char.IsAsciiLetterLower(c)||char.IsAsciiDigit(c));
     internal bool ExpandedDeclaration(RevisionCommit frame)=>UsesExistingAction(frame)||
         LayoutSurface&&frame.Changes is [var first,..]&&IsScreenMarker(first.Target);
-    internal bool CanAddScreen=>LayoutSurface&&installed!=null&&pages.Count<7;
+    string ScreenPrefix=>Qualified("Widget__");
+    internal bool CanAddScreen=>LayoutSurface&&installed!=null&&GameWidgets?.FitsNewDocument(0)==true;
+    // Resolve a prospective page's own value only inside this declaration.
+    // It is not a navigation destination or a visible instance until commit.
+    internal string? ScreenVariable(ScreenDefinition page,string? id,string type)=>
+        id==ScreenPrefix+page.Id?(page.Initial.HasValue&&type==(page.Type??"int")?"page_"+page.Id:null):StateName(id,type);
     internal object? NextScreen(RevisionJournal journal,Func<RevisionTarget,bool> visible)
     {
         if(!CanAddScreen||!HasWidgetScope(journal,visible))return null;
         return new{entry=Anchor,root=Root(installed!),editableDocument="workspace_stage_screen",keys=Keys,
-            emptyDocument=IOSurface,functions=FirstContracts(visible),widgetButtonCounts=ScreenCounts,stateTypes=new[]{"int"},stateLimit=0,
+            emptyDocument=IOSurface,functions=FirstContracts(visible),widgetButtonCounts=ScreenCounts,ownerPrefix=ScreenPrefix,stateTypes=StateTypes,stateLimit=0,
             states=StateIds(installed!).Select(id=>new{id,name=journal.Get(new(id,"State")).Value,type=ValueType(id)})};
     }
     Panel? MakePage(ScreenDefinition d)
     {
         if(installed==null||Root(installed)!=d.Root||!ScreenName(d.Id)||!WidgetLayouts.ValidDocumentTitle(d.Title)||
             d.Title.IndexOfAny(['\u2028','\u2029'])>=0||d.Buttons is not {Length:<=InitialCapacity}||
-            (d.Buttons.Length==0?(!IOSurface||d.Initial!=null):d.Initial==null)||d.Buttons.Length>CapacityAfterStates(0)||!LayoutSurface&&d.Buttons.Length>2||
+            (d.Initial is {} seed?
+                !StateInitial(d.Type??"int",seed)||d.Buttons.Length==0&&(!IOSurface||d.Type==null):
+                !IOSurface||d.Type!=null||d.Buttons.Length!=0)||
+            d.Buttons.Length>CapacityAfterStates(0)||!LayoutSurface&&d.Buttons.Length>2||
             d.Buttons.Any(x=>x==null)||d.Buttons.Select(x=>x.Id).Distinct().Count()!=d.Buttons.Length||
             d.Buttons.Select(x=>x.Key).Distinct().Count()!=d.Buttons.Length)return null;
         var controls=new List<Button>();
@@ -44,16 +53,17 @@ internal sealed partial class FunctionCreation
             if(!ScreenName(spec.Id)||d.Id.Length+spec.Id.Length>=60||spec.Id=="Viewport"||!SafeLabel(spec.Label)||string.IsNullOrWhiteSpace(spec.Label)||
                 !Keys.Contains(spec.Key))return null;
             if(spec.Binding is {} binding){
-                if(spec.Function!=null||!BoundAction(binding))return null;
+                if(spec.Function!=null||Navigation(binding)==null&&
+                    ResolveCall(binding,variable:(id,type)=>ScreenVariable(d,id,type))==null)return null;
                 controls.Add(new(spec.Id,spec.Label,spec.Key,"","",""));
                 continue;
             }
-            if(spec.Function==null||
+            if(spec.Function==null||d.Type is not (null or "int")||
                 !WidgetActions(Root(installed)).Contains(spec.Function)||!widgetFunctions.TryGetValue(spec.Function,out var fn)||
                 fn.Signature.Return!="int"||fn.Signature.Args.Count!=1||fn.Signature.Args[0].Type!="int")return null;
             controls.Add(new(spec.Id,spec.Label,spec.Key,fn.Name,fn.Signature.Args[0].Name,""));
         }
-        return new(Anchor,d.Id,d.Initial==null?"":d.Id,d.Initial==null?"":"int",JsonSerializer.SerializeToElement(d.Initial),controls.ToArray(),true);
+        return new(Anchor,d.Id,d.Initial==null?"":d.Id,d.Initial==null?"":d.Type??"int",JsonSerializer.SerializeToElement(d.Initial),controls.ToArray(),true);
     }
     IEnumerable<RevisionChange> PageRows(Panel p,int index,ScreenDefinition d)
     {
@@ -69,7 +79,7 @@ internal sealed partial class FunctionCreation
     }
     internal RevisionChange[]? ScreenPlan(ScreenDefinition d,Func<RevisionTarget,bool> contains,Func<RevisionTarget,RevisionValue> get)
     {
-        if(pages.Count>=7||MakePage(d) is not {} p||get(EntryBody).Value.GetString()!=WidgetEntry(installed!)||
+        if(!CanAddScreen||MakePage(d) is not {} p||!GameWidgets!.FitsNewDocument(p.Buttons.Length)||get(EntryBody).Value.GetString()!=WidgetEntry(installed!)||
             IsGameRoot(Root(p))||contains(ScreenMarker(d)))return null;
         var rows=PageRows(p,pages.Count,d).ToArray();
         if(!AddKeys(get,p,p.Buttons)||rows.Any(r=>!WidgetSlot(r.Target)||contains(r.Target)||names.Contains(r.Target.ObjectId)||

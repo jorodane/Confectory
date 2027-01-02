@@ -30,6 +30,7 @@ internal sealed partial class FunctionCreation
     string InstanceId(StateDefinition d)=>Qualified("Widget__State___"+d.Id);
     static string Symbol(StateDefinition d)=>"instance_"+d.Id;
 
+    internal bool CanDeclareState=>installed!=null&&IOSurface&&managed==null&&instances.Count<StateLimit;
     internal object? NewStateSpec()=>managed==null&&instances.Count<StateLimit?new{
         tool="workspace_stage_state",root=Anchor,types=StateTypes,remaining=StateLimit-instances.Count,
         rule="Supply this root, revision, id [A-Z][a-z0-9]{0,31}, display label and typed initial. Read widget.states[].id after approval for connections."}:null;
@@ -52,8 +53,9 @@ internal sealed partial class FunctionCreation
 
     bool ValidState(RevisionCommit c,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
-        if(c.WorkerOrigin is not {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null}||
-            c.Changes.Length!=4)return false;
+        if(c.Changes.Length!=4||(c.WorkerOrigin==null?
+            !CanDeclareState||c.Author is not ("owner" or "writerA"):
+            c.WorkerOrigin is not {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null}))return false;
         try{
             return c.Changes[0].Value.Deserialize<StateDefinition>() is {} d&&StatePlan(d,state.ContainsKey,t=>state[t]) is {} plan&&
                 plan.Zip(c.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.Second.BaseVersion==0&&

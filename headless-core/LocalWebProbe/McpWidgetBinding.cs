@@ -11,7 +11,7 @@ internal sealed partial class FunctionCreation
     readonly List<Binding> bindings=[];
     IEnumerable<Button> Buttons(Panel p)=>p.Buttons.Concat(bindings.Select(b=>b.Button));
     Binding? Extra(string id)=>installed is {} p?bindings.SingleOrDefault(b=>Control(p,b.Button)==id):null;
-    internal string ValueType(string id)=>installed is {} page&&Root(page)==id?page.Type:instances.GetValueOrDefault(id)?.Type??Extra(id)?.Type??"int";
+    internal string ValueType(string id)=>AllPages().FirstOrDefault(page=>Root(page)==id)?.Type??instances.GetValueOrDefault(id)?.Type??Extra(id)?.Type??"int";
     static bool SafeLabel(string? text)=>text is {Length:<=32}&&!text.Any(c=>char.IsControl(c)||c is '\u2028' or '\u2029');
     static bool InitialValue(string type,JsonElement value)=>type switch{
         "int"=>value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out _),
@@ -75,9 +75,9 @@ internal sealed partial class FunctionCreation
             displayRule=LayoutSurface?"StatusLabels: up to six non-interactive text overlays at viewport x,y (0..8191), width 1..8192. Use exactly one {value}. Geometry on screens and controls uses workspace_stage, integer Width/Height 1..8192, X/Y offsets, AnchorX/Y and PivotX/Y percentages and sibling Order. Viewport pixel budget 8847360.":"workspace_stage with revision, field StatusLabels, version=displayVersion, value=JSON string of up to six rows [{id,state,type,x,y,width,format}]. id [A-Z][a-z0-9]{0,31}, exact existing state id and type, x>=0, width>=64, x+width<=480, y=5..276, height 24. No overlap with buttons or labels. Exactly one {value} in <=32 chars. Replaces auto heading when present.",
             screens=AllPages().Select(page=>new{id=Root(page),displayVersion=journal.Get(new(Root(page),DisplayField)).Version,
                 labels=Displays(Get(Root(page),DisplayField)),title=Get(Root(page),"DocumentTitle"),addButton=write?ButtonOptions(page,journal):null}).ToArray(),
-            addScreen=write&&pages.Count<7?new{tool="workspace_stage_screen",root=Root(p),keys=Keys,buttonCounts=ScreenCounts,
+            addScreen=write&&CanAddScreen?new{stateTypes=StateTypes,ownerPrefix=ScreenPrefix,tool="workspace_stage_screen",root=Root(p),keys=Keys,buttonCounts=ScreenCounts,
                 functions=WidgetActions(Root(p)).Where(id=>VisibleScreenFunction(id,visible)),
-                rule="Use a listed button count with distinct keys. Use either function (listed unary int) or binding (typed Action with confirmed states, functions and screen IDs only). After approval use screens[].addButton for more."}:null,
+                rule="Use a listed button count with distinct keys. For a typed initial use type and address this screen as ownerPrefix + id. Use either function (listed unary int) or binding (all other state, function and destination IDs must be confirmed). After approval use screens[].addButton for more."}:null,
             inputActions=InputContract(write),
             controls=AllPages().SelectMany(page=>PageButtons(page).Select((btn,i)=>{
                 string id=Control(page,btn);
