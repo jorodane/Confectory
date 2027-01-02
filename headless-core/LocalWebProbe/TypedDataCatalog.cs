@@ -1069,6 +1069,8 @@ internal sealed partial class TypedDataCatalog
             // A confirmed canvas created in this journal has no imported registry entry.
             if(schema.Id==WidgetLayouts.Button&&parts[1]=="Panel"&&datum.Kind=="reference"&&
                 datum.Reference is {} panel&&Widgets!.CreatedParent(owner,panel))return true;
+            if(schema.Id==WidgetLayouts.Embed&&datum.Kind=="reference"&&datum.Reference is {} source&&
+                Widgets?.GameDocument(owner,source)==true)return true;
             _=SchemaContracts.Validate(registry,schema.Id,new Dictionary<string,SchemaDatum>{{parts[1],datum}});
             return true;
         }

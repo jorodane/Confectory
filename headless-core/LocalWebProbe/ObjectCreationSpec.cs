@@ -1181,14 +1181,28 @@ internal sealed partial class ObjectCreationSpec
 
     public void Materialize(string manifest, string name, IReadOnlyDictionary<string,string> definition, IReadOnlyDictionary<string,JsonElement> values, Dictionary<string,byte[]> files,bool present=true)
     {
-        string id = Id(name), objectName=ManagedDeclarationNames.Local(Pair ? Parts(name)[^1] : name), file = FileName(objectName);
+        MaterializeObject(manifest,Id(name),ManagedDeclarationNames.Local(Pair ? Parts(name)[^1] : name),
+            SchemaFor(name),Pair&&!IsReuse(name)?ManagedDeclarationNames.Local(LocalSchema(name)):null,definition,values,files,present);
+    }
+    // Compact game canvases live in the View journal. Materialize only the
+    // confirmed spatial declaration needed by a typed SourceUI reference.
+    internal void MaterializeCanvas(string manifest,string id,Dictionary<string,JsonElement> values,Dictionary<string,byte[]> files){
+        var schema=fixedSchemas[WidgetLayouts.Panel];
+        var fields=values.Keys.ToDictionary(k=>k,k=>schema.Fields[k].Type);
+        foreach(var (key,type) in fields)
+            if(WideNumeric.Type(type))values[key]=WideNumeric.Transport(type,values[key])??throw new InvalidDataException("Invalid canvas coordinate");
+        MaterializeObject(manifest,id,id[(projectNamespace.Length+2)..],schema.Id,null,fields,values,files,true);
+    }
+    void MaterializeObject(string manifest,string id,string objectName,string schemaId,string? schemaName,
+        IReadOnlyDictionary<string,string> definition,IReadOnlyDictionary<string,JsonElement> values,Dictionary<string,byte[]> files,bool present)
+    {
+        string file=FileName(objectName);
         manifest=ManagedDeclarationNames.ManifestFor(manifest,files,PackPaths.Namespace(id));
-        string schemaId=SchemaFor(name);
         byte[] prior = files[manifest];
         string text = LegacyRead.Decode(prior);
-        if(Pair&&!IsReuse(name))
+        if(schemaName!=null)
         {
-            string schemaName=ManagedDeclarationNames.Local(LocalSchema(name)), schemaFile=FileName(schemaName);
+            string schemaFile=FileName(schemaName);
             string schemaSource=SchemaSource(schemaId,definition);
             var parsedSchema=new Parser(schemaSource,"<new-overlay-schema>").ParseElement();
             if(parsedSchema.Id!=schemaId || parsedSchema.Kind!="schema" || parsedSchema.Fields.Count!=definition.Count ||
@@ -1200,7 +1214,7 @@ internal sealed partial class ObjectCreationSpec
         }
         if(!present)
         {
-            if(Pair&&!IsReuse(name))
+            if(schemaName!=null)
             {
                 byte[] schemaManifest=LegacyRead.Encode(text,LegacyRead.HasBom(prior));
                 File.WriteAllBytes(manifest,schemaManifest);files[manifest]=schemaManifest;

@@ -616,6 +616,7 @@ internal static class OverlayBuild
         FunctionCreation.PackCall? approvedPack=null;
         PlatformReadiness.Dimensions[] runtimeScreens=[];
         JsonObject? publicationValues=null;
+        var linkedCanvases=new Dictionary<string,Dictionary<string,JsonElement>>(StringComparer.Ordinal);
         using var pathMeter=new PackPaths.PathCounters();
         using var projection=new ReconstructionInputs.ReadPass();
         var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedRemovals, importedDeleted, functionSpec, createdFunctions, packCalls, createdProviders, providerTexts, targetSpec, specializedBodies, removedBodies, targetGraphEntries, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,nativeDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice,pictureRefs,waveRefs,typedTransfer,presentationEdits,ownedMaterializations,capturedReturnHeaders,privateStructures) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation,activeTransfer,projectConfiguration,viewSettings,presentation) =>
@@ -716,6 +717,15 @@ internal static class OverlayBuild
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
+            if(functions?.GameWidgets is {NestedOnly:true} game){
+                foreach(var (id,kind) in functions.WidgetSchemas){
+                    if(kind!=WidgetLayouts.Embed)continue;
+                    string source=game.SourceDocument(journal.Get(new(id,"SourceUI")).Value);
+                    if(linkedCanvases.ContainsKey(source))continue;
+                    string[] fields=["Name","DocumentTitle","Id","ParentId","Order","Width","Height","X","Y","AnchorX","AnchorY","PivotX","PivotY"];
+                    linkedCanvases.Add(source,fields.ToDictionary(key=>key,key=>journal.Get(new(source,key)).Value.Clone()));
+                }
+            }
             var objects = creation is null ? [] : creation.Created(journal).Where(key=>!creation.WidgetRemoved(creation.Id(key))).Select(name => (Name:name, Present:creation.Present(journal,name), Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>OutputValue(new(creation.Id(name),field.Name),field.Value),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
             var targetBodies=TargetBodySpec.Admit(captured,functions);
@@ -956,6 +966,8 @@ internal static class OverlayBuild
             if(projectConfiguration is not null)foreach(var pack in projectConfiguration.LiveManaged)pack.Materialize(manifest,files);
             KindAuthoring.Materialize(manifest,files,kindDeclarations);
             ContractAuthoring.Materialize(manifest,files,contractDeclarations);
+            foreach(var (id,canvas) in linkedCanvases)
+                creationSpec!.MaterializeCanvas(manifest,id,canvas,files);
             foreach (var item in createdObjects)
                 creationSpec!.Materialize(manifest,item.Name,item.Definition,item.Values,files,item.Present);
             if(newObjects.Count!=0)ApplyValues(true);

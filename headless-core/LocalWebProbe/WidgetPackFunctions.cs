@@ -87,15 +87,17 @@ internal sealed partial class FunctionCreation
     // Device imports are available only to the generated View loop, never
     // to the function picker. Link the whole capability even when the
     // current data has no scroll areas, so changing Layout stays data-only.
-    const string ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
+    const string PathHit="Confectory.UIOrder::HitPath",ScrollArrange="Confectory.UIOrder::ArrangeScrolled",ScrollInput="Confectory.UIOrder::Scroll",
         ScrollEnable="Confectory.FrameControl::EnableScroll";
     static readonly Dictionary<string,string> ScrollContracts=new(){
+        [PathHit]="(string, int, int) -> int[]",
         [ScrollArrange]="(string, int[], string[], string[], int[]) -> string",
         [ScrollInput]="(string, int, int, int, int, bool) -> int[]",
         [ScrollEnable]="(string) -> void"
     };
     readonly List<PackCall> scrollCalls=[];
-    bool ScrollSurface=>GameWidgets?.NestedOnly==true&&scrollCalls.Count==ScrollContracts.Count;
+    bool ScrollSurface=>GameWidgets?.NestedOnly==true&&scrollCalls.Count(c=>c.Id!=PathHit)==3;
+    internal bool ReferenceSurface=>ScrollSurface&&scrollCalls.Any(c=>c.Id==PathHit);
     bool seatPolicy,duplexPolicy;
     void AdmitPackCalls(ReconstructionInputs inputs,string? preview=null)
     {

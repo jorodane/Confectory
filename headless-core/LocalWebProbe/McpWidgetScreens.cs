@@ -210,6 +210,7 @@ internal sealed partial class FunctionCreation
         {{inputs}}
         int[] owners={ {{string.Join(",",buttons.Select(x=>x.n))}} };
         {{bands}}
+        {{(ReferenceSurface?ViewScopes(docs,guard.Mask.Length!=0):"")}}
         string Caption()=>(page switch { {{Each(p=>Data(Root(p),"DocumentTitle","title")+"+"+Q((docs.Length==1?"  /  "+p.State+" = ":" ["+p.Screen+"] = "))+"+"+StateText("state_"+DefaultSymbol(p),p.Type))}}, _=>"" }){{caption}}{{display.Extra}};
         string Label(int i)=>i switch { {{string.Join(",",labels.Select((s,i)=>i+" => "+s))}}, _=>"" };
         string Legend(){
@@ -217,9 +218,11 @@ internal sealed partial class FunctionCreation
             for(int i=0;i<keys.Length;i++)if(owners[i]==page)line+=(line.Length==0?"":" | ")+Label(i);
             return line;
         }
+        {{(ReferenceSurface?"void PressIndex(int index){":"""
         void Press(string key){
             int index=-1;
             for(int i=0;i<keys.Length;i++)if(owners[i]==page&&keys[i]==key){index=i;break;}
+        """)}}
             {{guard.BeforePress}}switch(index){
                 {{actions}}default:return;
             }
@@ -227,10 +230,10 @@ internal sealed partial class FunctionCreation
         }
         """;
         string top="(owners[i]==page?positions[i]*(h-54)/246:-500)";
-        string buttonLabel=interruptible.Length==0?"Label(i)":"FrameLabel(i)";
+        string buttonLabel=interruptible.Length==0?"Label(i)":ReferenceSurface?"FrameLabel(i,path)":"FrameLabel(i)";
         string? placement=LayoutSurface?EmitPlacement(docs,read,publish,buttonLabel,guard.Mask.Length!=0,display.Render,ref spec):null;
         return codeText.ReplaceLineEndings("\n")+"\n"+EmitPlayer(spec,"keys.Length",top,"heights[i]",
             "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible,
-            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement,io:IOSurface,spoken:SpokenSurface,scroll:ScrollSurface);
+            layoutDigest:publish?.Invoke("#layout","digest",JsonSerializer.SerializeToElement(WorkerSourceRecipe.Hash(spec))),placement:placement,io:IOSurface,spoken:SpokenSurface,scroll:ScrollSurface,references:ReferenceSurface);
     }
 }

@@ -25,12 +25,15 @@ internal sealed partial class TypedDataCatalog
             (!WidgetLayouts.FitFields.Contains(f.Key)||Widgets.Fitted.Contains(id)))
             .ToDictionary(f=>f.Key,f=>(object)new{scalar=WideNumeric.ForBuild(f.Value.Type,read(id,f.Key))});
     }
-    internal Dictionary<string,object> ProjectImage(string id,Func<string,string,JsonElement> read){
-        if(!pictureView||Widgets?.Decoration(id)!=WidgetLayouts.Image)throw new InvalidDataException("Expected an image in this View");
-        var fields=registry.Get(WidgetLayouts.Image).Fields;
+    internal Dictionary<string,object> ProjectDecoration(string id,Func<string,string,JsonElement> read){
+        if(!pictureView||Widgets?.Decoration(id) is not {} kind||kind is not (WidgetLayouts.Image or WidgetLayouts.Embed))
+            throw new InvalidDataException("Expected a picture or reference in this View");
+        var fields=registry.Get(kind).Fields;
         // Older instances may omit either optional group even if the schema has it.
-        return WidgetLayouts.DecorationFields(WidgetLayouts.Image,Widgets.SizeToContent,Widgets.Responsive.Contains(id),Widgets.Fitted.Contains(id))
-            .Where(name=>name!="Name").ToDictionary(name=>name,name=>(object)new{scalar=WideNumeric.ForBuild(fields[name].Type,read(id,name))});
+        return WidgetLayouts.DecorationFields(kind,Widgets.SizeToContent,Widgets.Responsive.Contains(id),Widgets.Fitted.Contains(id))
+            .Where(name=>name!="Name").ToDictionary(name=>name,name=>name=="SourceUI"
+                ?(object)new{reference=Widgets.SourceDocument(read(id,name))}
+                :new{scalar=WideNumeric.ForBuild(fields[name].Type,read(id,name))});
     }
     void IndexWidgets()
     {
@@ -244,7 +247,7 @@ internal sealed partial class TypedDataCatalog
                 :row.Value.Kind=="general"&&row.Value.Type==(FractionalField(schema,row.Key)?"double":WidgetLayouts.DecorationType(row.Key))));
     internal bool DocumentSchema(Element schema)=>schema.Id==WidgetLayouts.Panel&&Widgets?.DocumentAuthoring==true&&(pictureView||Widgets.Screens.Any());
     internal bool DecorationSchema(Element schema)=>
-        (pictureView?schema.Id==WidgetLayouts.Image:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
+        (pictureView?schema.Id==WidgetLayouts.Image||schema.Id==WidgetLayouts.Embed&&Widgets?.NestedOnly==true:Widgets?.Screens.Any()==true)&&DecorationContract(schema);
 
     internal bool SpriteSchema(Element schema)=>Widgets is {IOEnabled:false}&&schema.Id==WidgetLayouts.Sprite&&
         registry.Project.Dependencies.TryGetValue("Confectory.RenderAuthoring",out var render)&&render.Version=="0.1.0"&&
@@ -314,6 +317,13 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     readonly HashSet<string> authoredButtons=new(StringComparer.Ordinal);
     internal HashSet<string> ButtonActions {get;}=new(StringComparer.Ordinal);
     internal IEnumerable<string> ButtonParents=>ids.Where(row=>row.Value==Panel).Select(row=>row.Key);
+    internal bool GameDocument(string owner,string id)=>NestedOnly&&DocumentRoots.Contains(id)&&
+        Game?.IsGameRoot(id)==true&&ids.GetValueOrDefault(id)==Panel&&PackPaths.Namespace(owner)==PackPaths.Namespace(id);
+    internal string SourceDocument(JsonElement raw){
+        var source=ReferenceValue(raw).GetProperty("$ref").GetString();
+        return source!=null&&DocumentRoots.Contains(source)&&Game?.IsGameRoot(source)==true?source:
+            throw new InvalidDataException("Unlinked source View");
+    }
     internal bool CreatedParent(string owner,string id)=>authoredPanels.Contains(id)&&
         ids.GetValueOrDefault(id)==Panel&&PackPaths.Namespace(owner)==PackPaths.Namespace(id);
     internal HashSet<string> CaptionedButtons {get;}=new(StringComparer.Ordinal);
@@ -850,6 +860,7 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                         var raw=Get("SourceUI");
                         var reference=raw.ValueKind==JsonValueKind.String?TypedDataCatalog.NativeText(raw):raw;
                         if(reference.GetProperty("$ref").GetString() is not {} sourceId||ids.GetValueOrDefault(sourceId)!=Panel)return false;
+                        if(NestedOnly&&!GameDocument(id,sourceId))return false;
                         embeds.Add((panel,sourceId));
                     }
                 }

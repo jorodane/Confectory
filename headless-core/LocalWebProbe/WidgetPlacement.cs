@@ -30,16 +30,18 @@ internal sealed partial class FunctionCreation
                     if(GameWidgets.ScreenRoot(child,t=>read(t.ObjectId,t.FieldId))==root)panels.Add(child);
             hasScroll|=panels.Any(id=>id!=root&&read(id,"Layout").GetString() is "scroll-x" or "scroll-y" or "scroll-free");
             var parentIds=panels.Select(id=>read(id,"Id").GetInt32()).ToHashSet();
-            var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value==WidgetLayouts.Image&&
+            var leaves=pictures?WidgetSchemas.Where(pair=>pair.Value is WidgetLayouts.Image or WidgetLayouts.Embed&&
                 parentIds.Contains(read(pair.Key,"ParentId").GetInt32())).Select(p=>p.Key):Enumerable.Empty<string>();
             if(ids.Any(id=>!panels.Contains(read(id,"Panel").GetProperty("$ref").GetString()!)))
                 throw new InvalidDataException("Button placement escaped its screen");
             string payload=JsonSerializer.Serialize(panels.Order(StringComparer.Ordinal).Concat(ids).Concat(leaves.Order(StringComparer.Ordinal)).Select<string,object>(id=>{
                 if(id!=root&&WidgetSchemas[id]==WidgetLayouts.Panel)
                     return new{id,typedData=referenceTypes!.ProjectContainer(id,read)};
-                if(WidgetSchemas[id]==WidgetLayouts.Image){
-                    var data=referenceTypes!.ProjectImage(id,read);
-                    return new{id,typedData=data,typedDataContracts=new{Id=new{origin=WidgetLayouts.Image}}};
+                if(WidgetSchemas[id] is WidgetLayouts.Image or WidgetLayouts.Embed){
+                    if(WidgetSchemas[id]==WidgetLayouts.Embed&&!ReferenceSurface)
+                        throw new InvalidDataException("UIOrder HitPath required for linked Views");
+                    var data=referenceTypes!.ProjectDecoration(id,read);
+                    return new{id,typedData=data,typedDataContracts=new{Id=new{origin=WidgetSchemas[id]}}};
                 }
                 string[] fields=["Id","Order","Width","Height","X","Y","AnchorX","AnchorY","PivotX","PivotY"];
                 var typedData=fields.ToDictionary(f=>f,f=>(object)new{scalar=read(id,f).GetInt32()});
@@ -100,15 +102,17 @@ internal sealed partial class FunctionCreation
         int lastPage=-1,lastWidth=0,lastHeight=0;
         string snapshot="";
         {{scrolling}}
-        int Index(int number){
-            for(int i=0;i<numbers.Length;i++)if(owners[i]==page&&numbers[i]==number)return i;
+        int Index(int panel,int number){
+            for(int i=0;i<numbers.Length;i++)if({{(pictures?"panelOwners[panel]":"page")}}==owners[i]&&numbers[i]==number)return i;
             return -1;
         }
+        {{(ReferenceSurface?ReferenceHit.Replace("@HitPath",PackAlias(PathHit),StringComparison.Ordinal):"""
         int Hit(int x,int y){
             var target=calls.Hit.Invoke(snapshot,x,y);
-            int i=target[2]==0?Index(target[1]):-1;
+            int i=target[2]==0&&target[1]>0?Index(target[0],target[1]):-1;
             return {{(guarded?"i>=0&&ButtonEnabled(i)?i:-1":"i")}};
         }
+        """)}}
         void Paint(string text,int left,int top,int width,bool center,int x,int y,int right,int bottom){
             if(text.Length>160)text=text.Substring(0,char.IsHighSurrogate(text[159])?159:160);
             var chars=text.ToCharArray();
@@ -134,14 +138,19 @@ internal sealed partial class FunctionCreation
             // Transparent artwork follows UIOrder's paint order. Hit keeps
             // its own clipped window masks, including higher siblings.
             var layers=frame.RootElement.TryGetProperty("paint",out var paint)?paint:frame.RootElement.GetProperty("windows");
-            foreach(var window in layers.EnumerateArray())
+            {{(ReferenceSurface?BeginComposition:"")}}
+            foreach(var window in {{(ReferenceSurface?"sheet":"layers")}}.EnumerateArray())
             foreach(var control in window.GetProperty("controls").EnumerateArray()){
-                int i=Index(control.GetProperty("id").GetInt32());
+                int panel=window.GetProperty("id").GetInt32();
+                int number=control.GetProperty("id").GetInt32();
+                {{(ReferenceSurface?DrawReference:"")}}
+                int i=Index(panel,number);
                 {{(pictures?"bool decoration=!control.GetProperty(\"input\").GetBoolean();if(decoration!=(i<0))":"if(i<0)")}}throw new InvalidOperationException("Unlinked control");
                 var bounds=control.GetProperty("bounds");
                 int left=bounds[0].GetInt32(),top=bounds[1].GetInt32(),width=bounds[2].GetInt32(),height=bounds[3].GetInt32();
                 {{(pictures?PictureBounds:"")}}
                 var regions=control.GetProperty("regions");
+                {{(ReferenceSurface?"var restore=i>=0?EnterView(i,path):null;":"")}}
                 for(int n=0;n<regions.GetArrayLength();n+=4){
                     int x=regions[n].GetInt32(),y=regions[n+1].GetInt32(),length=regions[n+2].GetInt32(),bottom=y+regions[n+3].GetInt32();
                     {{(pictures?"if(!decoration){":"")}}
@@ -151,7 +160,9 @@ internal sealed partial class FunctionCreation
                     {{(pictures?"}"+PaintPicture:"")}}
                     Paint({{label}},left,top+(height-24)/2,width,true,x,y,x+length,bottom);
                 }
+                {{(ReferenceSurface?"restore?.Invoke(false);":"")}}
             }
+            {{(ReferenceSurface?"}":"")}}
             {{(status.Length==0?"":"void Status(string text,int x,int y,int width)=>Paint(text,x,y,width,false,0,0,w,h);"+status)}}
         }
         """;

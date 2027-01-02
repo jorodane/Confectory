@@ -324,7 +324,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false,bool scroll=false)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null,string? layoutDigest=null,string? placement=null,bool io=false,bool spoken=false,bool scroll=false,bool references=false)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -392,7 +392,7 @@ internal sealed partial class FunctionCreation
             if(outstanding!=null)throw new InvalidOperationException("Frame call already in progress");
             switch(button){
                 {{starts}}
-                default:Press(keys[button]);return;
+                default:{{(references?"PressIndex(button);":"Press(keys[button]);")}}return;
             }
             activeCall=checked(++generation);
             activeButton=button;activePage=page;
@@ -401,7 +401,7 @@ internal sealed partial class FunctionCreation
             changed=false;
             AssertOwner();
             var task=outstanding!;
-            bool current=activeCall==generation&&activePage==page&&ButtonFor(keys[activeButton])==activeButton;
+            bool current=activeCall==generation&&activePage==page&&{{(references?"Available(activeButton,activePage,activePath)":"ButtonFor(keys[activeButton])==activeButton")}};
             if(!task.IsCompleted){
                 if(lifetime!=null&&cancelling==null&&(!current||Environment.TickCount64>=deadline))
                     cancelling=lifetime.CancelAsync();
@@ -423,7 +423,7 @@ internal sealed partial class FunctionCreation
                     }
                 }
                 else if(!current||cancelling!=null)outcome="completed-discarded";
-                else {publish!();changed=true;outcome="applied";Console.WriteLine(Caption());}
+                else { {{(references?"var restore=EnterView(activeButton,activePath);":"")}}publish!();{{(references?"restore?.Invoke(true);":"")}}changed=true;outcome="applied";Console.WriteLine(Caption());}
                 // Only the terminal outcome routes. A cancellation request, a
                 // discarded success or stale owner never publishes an edge.
                 int destination=outcome switch{
@@ -435,7 +435,7 @@ internal sealed partial class FunctionCreation
                 if(current&&destination>=0){page=destination;changed=true;Console.WriteLine(Caption());}
                 Console.WriteLine("FrameCall "+activeCall+" "+outcome);
             }finally{
-                activeCall=0;activeButton=-1;activePage=-1;
+                activeCall=0;{{(references?"activePath=string.Empty;":"")}}activeButton=-1;activePage=-1;
                 outstanding=null;publish=null;cancelling=null;
                 lifetime?.Dispose();lifetime=null;deadline=long.MaxValue;
             }
@@ -449,7 +449,7 @@ internal sealed partial class FunctionCreation
             if(!asyncFrame)throw new InvalidDataException("Cancellation requires a frame call");
             lifetimeCode+="\n"+$$"""
             bool CanInterrupt(int index)=>index is {{string.Join(" or ",interruptible!)}};
-            string FrameLabel(int index)=>index==activeButton&&CanInterrupt(index)
+            string FrameLabel(int index{{(references?",string path":"")}})=>index==activeButton&&{{(references?"path==activePath&&":"")}}CanInterrupt(index)
                 ?(cancelling==null?"[실행 중 · 다시 눌러 취소] ":"[취소 요청 중] ")+Label(index):Label(index);
             bool Interrupt(int index){
                 if(index<0||activeButton!=index||activePage!=page||activeCall!=generation||
@@ -481,29 +481,33 @@ internal sealed partial class FunctionCreation
             int button=ButtonFor(k);
             if(button<0)return;
             if(waits[button]>0)System.Threading.Tasks.Task.Delay(waits[button]).GetAwaiter().GetResult();
-            {{(asyncFrame?"BeginFrame(button);while(outstanding!=null&&!JoinFrame(out _))System.Threading.Thread.Sleep(1);":"Press(k);")}}
+            {{(asyncFrame?"BeginFrame(button);while(outstanding!=null&&!JoinFrame(out _))System.Threading.Thread.Sleep(1);":references?"PressIndex(button);":"Press(k);")}}
         }
-        var scheduled=new System.Collections.Generic.Queue<(int Button,long Due)>();
-        bool AdvanceInput(string k){
+        var scheduled=new System.Collections.Generic.Queue<(int Button,long Due{{(references?",int Screen,string Path":"")}})>();
+        bool AdvanceInput(string k{{(references?",(int Button,string Path) pointer":"")}}){
             long now=System.Environment.TickCount64;
-            if(k.Length>0){
-                int index=ButtonFor(k);
-                if(index>=0{{(manual?"&&!Interrupt(index)":"")}})scheduled.Enqueue((index,now+waits[index]));
+            if(k.Length>0{{(references?"||pointer.Button>=0":"")}}){
+                int index={{(references?"pointer.Button>=0?pointer.Button:":"")}}ButtonFor(k);
+                if({{(references?"Available(index,page,pointer.Path)":"index>=0")}}{{(manual?references?"&&!(pointer.Path==activePath&&Interrupt(index))":"&&!Interrupt(index)":"")}})
+                    scheduled.Enqueue((index,now+waits[index]{{(references?",page,pointer.Path":"")}}));
             }
             {{(asyncFrame?"if(outstanding!=null){if(!JoinFrame(out bool changed)||!changed)return false;}else":"")}}
             {
             if(!scheduled.TryPeek(out var first)||now<first.Due)return false;
             scheduled.Dequeue();
-            string trigger=keys[first.Button];
-            if(ButtonFor(trigger)!=first.Button)return false;
-            {{(io?"SoundFor(first.Button);":"")}}{{(asyncFrame?"BeginFrame(first.Button);if(outstanding!=null)return false;":"Press(trigger);")}}
+            {{(references?"if(!Available(first.Button,first.Screen,first.Path))return false;var restore=EnterView(first.Button,first.Path);":
+                "string trigger=keys[first.Button];if(ButtonFor(trigger)!=first.Button)return false;")}}
+            {{(io?"SoundFor(first.Button);":"")}}
+            {{(asyncFrame?"BeginFrame(first.Button);":references?"PressIndex(first.Button);":"Press(trigger);")}}
+            {{(references?asyncFrame?"restore?.Invoke(outstanding==null);if(outstanding!=null)activePath=first.Path;":"restore?.Invoke(true);":"")}}
+            {{(asyncFrame?"if(outstanding!=null)return false;":"")}}
             }
             // A queued continuation belongs to its original live control.
             // Invalidate at the state commit that disables it, even if a
             // later input re-enables that same key before its deadline.
             for(int remaining=scheduled.Count;remaining>0;remaining--){
                 var next=scheduled.Dequeue();
-                if(ButtonFor(keys[next.Button])==next.Button)scheduled.Enqueue(next);
+                if({{(references?"Available(next.Button,next.Screen,next.Path)":"ButtonFor(keys[next.Button])==next.Button")}})scheduled.Enqueue(next);
             }
             return true;
         }
@@ -529,7 +533,7 @@ internal sealed partial class FunctionCreation
             """ >=ConsoleKey.A and <=ConsoleKey.Z=>"Key"+code,>=ConsoleKey.D0 and <=ConsoleKey.D9=>"Digit"+((int)code-(int)ConsoleKey.D0),ConsoleKey.LeftArrow=>"ArrowLeft",ConsoleKey.RightArrow=>"ArrowRight",ConsoleKey.UpArrow=>"ArrowUp",ConsoleKey.DownArrow=>"ArrowDown",_=>code.ToString()""";
         string terminal=waits==null?"Press":"ConsoleInput";
         string take=waits==null?"calls.TakeInput.Invoke(loop)":"scheduled.Count<16?calls.TakeInput.Invoke(loop):\"{}\"";
-        string pressed=waits==null?"if(key.Length>0)Press(key);":"bool advanced=AdvanceInput(key);";
+        string pressed=waits==null?"if(key.Length>0)Press(key);":references?"bool advanced=AdvanceInput(key,pointer);":"bool advanced=AdvanceInput(key);";
         if(manual)pressed="long priorCall=activeCall;bool priorCancel=cancelling!=null;"+pressed+
             "advanced|=priorCall!=activeCall||priorCancel!=(cancelling!=null);";
         // Only the dedicated Play pipe carries EOF. Neither user input
@@ -594,13 +598,15 @@ internal sealed partial class FunctionCreation
                 {{(waits==null?"if(calls.Begin.Invoke(loop)==0)continue;":"paused=calls.Begin.Invoke(loop)==0;if(paused)continue;")}}
                 {{(timed?"long started=Stamp();":"")}}var size=calls.RequestedSize.Invoke(surface);
                 {{(timed?"string raw="+take+";using var message=raw==\"{}\"?null:System.Text.Json.JsonDocument.Parse(raw);":"using var message=System.Text.Json.JsonDocument.Parse("+take+");")}}
-                string key="";{{(scroll?"bool scrolled=false;":"")}}
+                string key="";{{(references?"""(int Button,string Path) pointer=(-1,"");""":"")}}{{(scroll?"bool scrolled=false;":"")}}
                 if({{(timed?"message!=null&&":"")}}message.RootElement.TryGetProperty("key",out var logical))key=logical.GetString()!;
                 else if({{(timed?"message!=null&&":"")}}w>0&&w==size[0]&&h==size[1]&&message.RootElement.TryGetProperty("tap",out var tap)&&
                     tap.GetProperty("width").GetInt32()==w&&tap.GetProperty("height").GetInt32()==h&&
                     tap.TryGetProperty("layout",out var basis)&&basis.GetString()==layout{{(scroll?"&&!ScrollGesture(tap,out scrolled)":"")}}){
-                    int down=Hit(tap.GetProperty("x").GetInt32(),tap.GetProperty("y").GetInt32());
+                    {{(references?"pointer=ResolveTap(tap);":"""
+        int down=Hit(tap.GetProperty("x").GetInt32(),tap.GetProperty("y").GetInt32());
                     if(down>=0&&down==Hit(tap.GetProperty("upX").GetInt32(),tap.GetProperty("upY").GetInt32()))key=keys[down];
+        """)}}
                 }
                 {{(timed?"long received=Stamp();":"")}}{{pressed}}
                 {{(io?"if(audioDue!=0&&Environment.TickCount64>=audioDue){calls.PumpClip.Invoke(audioHandle,1200);audioDue=Environment.TickCount64+75;}":"")}}

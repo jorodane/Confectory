@@ -4,10 +4,12 @@ internal sealed partial class FunctionCreation
     // resolves an editor path or reads from the project's resource ledger.
     const string PictureRenderer="""
         var rasters=new System.Collections.Generic.Dictionary<string,(int W,int H,byte[] Pixels)>(StringComparer.Ordinal);
+        var panelOwners=new System.Collections.Generic.Dictionary<int,int>();
         var artwork=new System.Collections.Generic.Dictionary<(int Page,int Id),(string Source,string Fit,int[] Size,double Scale)>();
         void LoadPictures(){
             System.Text.Json.JsonDocument? manifest=null;
             try{
+                var links=Array.ConvertAll(roots,_=>new System.Collections.Generic.HashSet<int>());
                 for(int n=0;n<scenes.Length;n++){
                     using var scene=System.Text.Json.JsonDocument.Parse(scenes[n]);
                     var panels=new System.Collections.Generic.List<string>();
@@ -15,6 +17,14 @@ internal sealed partial class FunctionCreation
                     foreach(var row in scene.RootElement.EnumerateArray()){
                         var data=row.GetProperty("typedData");
                         if(!data.TryGetProperty("Image",out var slot)){
+                            if(data.TryGetProperty("SourceUI",out var edge)){
+                                int source=Array.IndexOf(roots,edge.GetProperty("reference").GetString());
+                                if(source<0||source==n)throw new InvalidOperationException("Unlinked UI document");
+                                links[n].Add(source);
+                                leaves.Add(row.GetProperty("id").GetString()!);
+                                continue;
+                            }
+                            panelOwners.Add(data.GetProperty("Id").GetProperty("scalar").GetInt32(),n);
                             panels.Add(row.GetProperty("id").GetString()!);
                             continue;
                         }
@@ -47,6 +57,32 @@ internal sealed partial class FunctionCreation
                     panelsByPage[n]=panels.ToArray();
                     controls[n]=leaves.ToArray();
                 }
+                // Produce each reachable declaration once, regardless of the number
+                // of occurrences. Only the active root is a top-level window.
+                var original=(string[])scenes.Clone();
+                var panelIds=(string[][])panelsByPage.Clone();
+                var leafIds=(string[][])controls.Clone();
+                for(int n=0;n<scenes.Length;n++){
+                    if(links[n].Count==0)continue;
+                    var seen=new System.Collections.Generic.HashSet<int>{n};
+                    var panels=new System.Collections.Generic.List<string>(panelIds[n]);
+                    var leaves=new System.Collections.Generic.List<string>(leafIds[n]);
+                    var rows=System.Text.Json.Nodes.JsonNode.Parse(original[n])!.AsArray();
+                    void Include(int child){
+                        if(child==n)throw new InvalidOperationException("Recursive UI document");
+                        if(!seen.Add(child))return;
+                        panels.AddRange(panelIds[child]);leaves.AddRange(leafIds[child]);
+                        foreach(var row in System.Text.Json.Nodes.JsonNode.Parse(original[child])!.AsArray()){
+                            var copy=row!.DeepClone();
+                            if(copy["id"]!.GetValue<string>()==roots[child])
+                                copy["typedData"]!["DocumentTitle"]=new System.Text.Json.Nodes.JsonObject{["scalar"]=roots[child]};
+                            rows.Add(copy);
+                        }
+                        foreach(int nested in links[child])Include(nested);
+                    }
+                    foreach(int child in links[n])Include(child);
+                    panelsByPage[n]=panels.ToArray();controls[n]=leaves.ToArray();scenes[n]=rows.ToJsonString();
+                }
             }finally{manifest?.Dispose();}
         }
         LoadPictures();
@@ -54,7 +90,7 @@ internal sealed partial class FunctionCreation
     const string PictureBounds="""
         int[]? area=null;
         (int W,int H,byte[] Pixels) bitmap=default;
-        if(artwork.TryGetValue((page,control.GetProperty("id").GetInt32()),out var picture)){
+        if(artwork.TryGetValue((panelOwners[panel],number),out var picture)){
             bitmap=rasters[picture.Source];
             area=calls.ImageBounds.Invoke(new[]{left,top,width,height},new[]{bitmap.W,bitmap.H},picture.Fit,picture.Size,picture.Scale);
         }

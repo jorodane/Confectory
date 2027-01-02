@@ -13,6 +13,18 @@ sealed partial class Scenarios
         string El(string css)=>LayoutElement(css);
         Task Click(string css)=>FlowPointer(page,El(css),css);
         await page.Viewport(1640,1140);
+        var spec=(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
+        var fn=spec["controls"]![0]!["action"].S();
+        var back=new JsonObject{["$ref"]=root,["navigate"]=true};
+        await review(await client.Tool("workspace_stage_screen",new{scopeId,projectId,revision=2,root,
+            id="Detail",title="Detail",initial=2,buttons=new[]{new{id="Use",key="Enter",label="Use",binding=back}}}),3,true);
+        var pages=(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
+        string child=pages["screens"]!.AsArray().Single(x=>x!["id"].S()!=root)!["id"].S();
+        var entry=pages["controls"]!.AsArray().Single(c=>c!["screen"].S()==child)!;
+        var action=new JsonObject{["$ref"]=fn,["signature"]=spec["functions"]!.AsArray().Single(f=>f!["id"].S()==fn)!["signature"].S(),
+            ["arguments"]=JsonNode.Parse(J(new[]{new{name="amount",source=child}})),["result"]=child};
+        await review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=3,
+            changes=new[]{new{id=entry["id"].S(),field="Action",version=entry["version"].I(),value=action}}}),4,true);
         await ReviewPanel(page,false);
         if((await page.Eval(model+".conversation.open"))!.GetValue<bool>())await page.PointerClick(Q("#logs-toggle"));
         await page.Click(Q("#resource-toggle"));await page.Wait(model+".resources?.revision===0");
@@ -62,12 +74,12 @@ sealed partial class Scenarios
         await page.Wait(In("pendingWidgets.size===4&&widgetDrafts.safe()&&document.activeElement.hasAttribute('data-widget-move')"));
         await page.KeyPress("d","KeyD",68,2);
         await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
-        That(Frames(store).Count==2,"An unregistered picture or its copy was published");
+        That(Frames(store).Count==4,"An unregistered picture or its copy was published");
         await page.KeyPress("z","KeyZ",90,2);
         await page.Wait(In("pendingWidgets.size===4&&widgetDrafts.safe()&&!layoutState.scheduled"));
         Console.WriteLine("IMAGE create, duplicate and undo before the first placement commit");
         await SaveNewWidget(page,In);
-        try{await page.Wait(model+".info.revision===3&&"+In("!layoutState.loading&&[...layoutState.selected].some(isLayoutImage)"));}
+        try{await page.Wait(model+".info.revision===5&&"+In("!layoutState.loading&&[...layoutState.selected].some(isLayoutImage)"));}
         catch{Console.WriteLine("IMAGE creation "+await page.Eval(In("[$('layout-status').textContent,[...layoutState.selected]]")));throw;}
         string image=(await page.Eval(In("[...layoutState.selected].find(isLayoutImage)"))).S();
         That(Frames(store).Last().Commit["WorkerOrigin"]==null,"Owner reviewed self");
@@ -89,7 +101,7 @@ sealed partial class Scenarios
         string[] links=list["links"]!.AsArray().Select(row=>row!["link"].S()).ToArray();
         That(links.Length==2&&!list.ToJsonString().Contains(picked),"Incorrect asset grant");
         var request=new{scopeId,projectId,links};
-        await review(await client.Tool("workspace_stage_media",request),4,false);
+        await review(await client.Tool("workspace_stage_media",request),6,false);
         That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,"Partial media review");
         await client.Tool("workspace_stage_media",request,true);
         await ReviewPanel(page,false);
@@ -116,11 +128,11 @@ sealed partial class Scenarios
             foreach(var (key,value) in new[]{("X","72"),("Y","100"),("Width","54"),("Height","54")})await page.Fill(Field(key),value);
             await page.Wait(In("layoutDirty().length===8&&!$('layout-save').disabled"));
             await Click("#layout-save");
-            await page.Wait(model+".info.revision==="+(5+i*2)+"&&"+In("!layoutDirty().length&&!$('layout-undo').disabled"));
+            await page.Wait(model+".info.revision==="+(7+i*2)+"&&"+In("!layoutDirty().length&&!$('layout-undo').disabled"));
             var saved=Frames(store).Last().Commit;
             That(saved["WorkerOrigin"]==null&&saved["Changes"]!.AsArray().Count==8,"Wrong owner group");
             if(i==0){
-                await Click("#layout-undo");await page.Wait(model+".info.revision===6");
+                await Click("#layout-undo");await page.Wait(model+".info.revision===8");
                 That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==8,"Partial picture Undo");
             }
         }
@@ -142,7 +154,7 @@ sealed partial class Scenarios
         await page.Wait(In("pendingWidgets.size===5&&widgetDrafts.safe()&&!layoutState.scheduled"));
         string copy=(await page.Eval(In("[...pendingWidgets.keys()].find(id=>localControl(id))"))).S();
         string outer=(await page.Eval(In("[...pendingWidgets.keys()][0]"))).S();
-        That((await page.Eval(El("#layout-save")+".disabled"))!.GetValue<bool>()&&Frames(store).Count==7,"Duplicate Enter was accepted");
+        That((await page.Eval(El("#layout-save")+".disabled"))!.GetValue<bool>()&&Frames(store).Count==9,"Duplicate Enter was accepted");
         string inner=(await page.Eval(In("[...pendingWidgets.keys()][1]"))).S();
         await page.Fill(Property(inner,"Layout"),"scroll-x");
         await page.Wait("!"+Property(inner,"ScrollContentWidth")+".disabled");
@@ -155,15 +167,49 @@ sealed partial class Scenarios
         async Task Buttons(int revision,int count){
             await page.Wait(model+".info.revision==="+revision+"&&"+In("!layoutState.loading&&!tableGroup"));
             var data=(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!["controls"]!.AsArray();
-            That(data.Count==count&&data[0]!["key"].S()=="Enter"&&(count==1||
+            That(data.Count==count+1&&data[0]!["key"].S()=="Enter"&&(count==1||
                 data[1]!["id"].S()==copy&&data[1]!["key"].S()=="KeyB"&&data[1]!["action"].S()==data[0]!["action"].S()&&
                 data[1]!["result"].S()==root),"Wrong membership, shortcut or shared function");
         }
-        await Buttons(8,2);
-        await Click("#widget-undo");await Buttons(9,1);
-        await Click("#widget-remove-undo");await Buttons(10,2);
+        await Buttons(10,2);
+        await Click("#widget-undo");await Buttons(11,1);
+        await Click("#widget-remove-undo");await Buttons(12,2);
         await Click("#layout-close");
         Console.WriteLine("IMAGE bound subtree saved, undone and restored, verified both calls via MCP");
+        // The extra live control changes dispatch. Measure only the reference placements from here.
+        var code=await build();
+        await Click("#layout-open");
+        await page.Wait(In("uiCatalog.root==="+J(root)+"&&!layoutState.loading&&layoutState.embedAuthoring"));
+        await Click("#layout-add");await Click("#layout-picker-ui");
+        That((await page.Eval(In("Array.from(document.querySelectorAll('[data-source-ui]'),row=>row.dataset.sourceUi)")))!.AsArray()
+            .Select(row=>row.S()).SequenceEqual(new[]{child}),"Wrong readable sources or self offered");
+        await Click("[data-widget-choice=ui]");
+        await page.Fill(El("[data-embed-name]"),"Left");
+        await Click("[data-embed-create]");
+        await page.Wait(In("pendingWidgets.size===1&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        string left=(await page.Eval(In("[...pendingWidgets.keys()][0]"))).S();
+        await page.Fill(Property(left,"SizeToContent"),"false");
+        foreach(var (key,value) in new[]{("Width","320"),("Height","180"),("X","-160"),("Y","90")})
+            await page.Fill(Property(left,key),value);
+        await FlowPointer(page,El("[data-widget-move='"+left+"']"),"Copy UI reference",context:true);
+        await Click("[data-widget-command=copy]");
+        await page.Wait(In("pendingWidgets.size===2&&widgetDrafts.safe()&&!layoutState.scheduled"));
+        string right=(await page.Eval(In("[...pendingWidgets.keys()][1]"))).S();
+        await page.Fill(Property(right,"X"),"160");
+        await page.Fill(Property(right,"Y"),"90");
+        await page.Wait(In("!layoutState.scheduled&&!$('layout-save').disabled&&document.querySelectorAll('[data-embedded-ui]').length>=2"));
+        That(Frames(store).Count==12,"Unpublished references escaped");
+        await page.Capture(Path.Combine(tools.Evidence,"picture-references.png"));
+        await SaveNewWidget(page,In);
+        async Task References(int revision,int count){
+            await page.Wait(model+".info.revision==="+revision+"&&"+In("!layoutState.loading&&!tableGroup&&[...layoutState.ids].filter(isLayoutEmbed).length==="+count));
+            That((await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!["controls"]!.AsArray().Count==3,
+                "References duplicated the source binding");
+        }
+        await References(13,2);await Click("#widget-undo");await References(14,0);
+        await Click("#widget-remove-undo");await References(15,2);await Click("#layout-close");
+        That(code.SequenceEqual(await build()),"Adding UI references rebuilt executable code");
+        Console.WriteLine("IMAGE paired references, private drafts, grouped Undo/Redo, stable source and DLLs");
     }
 
     async Task ScrollPlay(Page game,Func<int,string,Task> verify)
@@ -183,7 +229,7 @@ sealed partial class Scenarios
         await game.MouseContact(X(112),Y(10),false);
         await Ack(7);
         await game.PointerClickAt(X(112),Y(106));await Ack(8);
-        await game.PointerClickAt(X(112),Y(10));await verify(9,"Energy = 23");
+        await game.PointerClickAt(X(112),Y(10));await verify(9,"[Station] = 23");
         // The inner horizontal row consumes the wheel, including at its
         // limit. Neither its vertical parent nor the first tree may move.
         await game.WheelAt(X(432),Y(106),1200);await Ack(10);await Pixel(432,106,empty);
@@ -193,8 +239,28 @@ sealed partial class Scenarios
         await game.Capture(Path.Combine(tools.Evidence,"picture-scrolled.png"));
         await game.TouchSwipe(X(112),Y(8),X(112),Y(132));
         await Ack(13);await Pixel(112,106,green);await Pixel(112,6,empty);
-        await game.PointerClickAt(X(112),Y(106));await verify(14,"Energy = 27");
-        await game.KeyPress("b","KeyB",66);await verify(15,"Energy = 31");
+        await game.PointerClickAt(X(112),Y(106));await verify(14,"[Station] = 27");
+        await game.KeyPress("b","KeyB",66);await verify(15,"[Station] = 31");
+        // Both placements use the same source control and the same logical
+        // key as the main page. Only the exact occurrence may change.
+        const string sample="x=>Array.from(canvas.getContext('2d').getImageData(x+8,230,96,27).data).join(',')";
+        async Task<string> Pixels(int x)=>(await game.Eval("("+sample+")("+x+")")).S();
+        var seed=await Pixels(0);
+        That(seed==await Pixels(320),"Inconsistent initial Views");
+        await game.MouseContact(X(55),Y(240),true);
+        await game.MoveHeld(X(375),Y(240));
+        await game.MouseContact(X(375),Y(240),false);await Ack(16);
+        That(seed==await Pixels(0)&&seed==await Pixels(320),"Cross-placement release activated a View");
+        await game.PointerClickAt(X(55),Y(240));await Ack(17);
+        await game.Wait("("+sample+")(0)!==("+sample+")(320)");
+        var updated=await Pixels(0);
+        That(updated!=seed&&seed==await Pixels(320),"Shared state between occurrences");
+        await game.Capture(Path.Combine(tools.Evidence,"picture-occurrences.png"));
+        await game.PointerClickAt(X(375),Y(240));await Ack(18);
+        await game.Wait("("+sample+")(0)===("+sample+")(320)");
+        That(updated==await Pixels(320),"Wrong second occurrence");
+        await game.KeyPress("Enter","Enter",13);await verify(19,"[Station] = 35");
+        That(updated==await Pixels(0)&&updated==await Pixels(320),"Keyboard dispatched twice");
         Console.WriteLine("SCROLL nested clipping, wheel, edge drag, independent copies, touch, tap and key");
     }
 }
